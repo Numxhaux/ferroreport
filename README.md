@@ -104,7 +104,7 @@ ferroreport.render_to_file("invoice.jrxml", "invoice.xlsx", rows)  # format from
 ferroreport.render_to_file("sales.jrxml", "sales.pdf", data_file="sales.jsonl")
 ```
 
-**Java** (Quarkus, Spring, plain Java 11+; [details](bindings/java/README.md)):
+**Java** (Quarkus, Spring, plain Java 11+; [binding details](bindings/java/README.md), [runnable Spring Boot invoice example](examples/integrations/spring-boot)):
 
 ```java
 Ferroreport reports = Ferroreport.local();
