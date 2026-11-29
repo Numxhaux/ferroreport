@@ -126,7 +126,7 @@ jobs:
         env:
           FERROREPORT_BIN: ${{ github.workspace }}/target/release/ferroreport
         run: |
-          ./mvnw -B -q package
+          sh ./mvnw -B -q package
           java -jar target/invoice-service-1.0-SNAPSHOT.jar &
           app=$!
           trap 'kill "$app" 2>/dev/null || true' EXIT
