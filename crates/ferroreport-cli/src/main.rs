@@ -369,7 +369,7 @@ fn compare_with_jasper(
     let separator = if cfg!(windows) { ";" } else { ":" };
     let classpath = format!("{}{separator}{}", lib.join("*").display(), work.display());
     let mut child = std::process::Command::new("java")
-        .args(["-Djava.awt.headless=true", "-cp", &classpath])
+        .args(["-Djava.awt.headless=true", "-Duser.language=en", "-Duser.country=US", "-cp", &classpath])
         .arg(&program)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
