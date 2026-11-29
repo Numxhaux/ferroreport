@@ -13,7 +13,7 @@ set `FERROREPORT_BIN` to the absolute path of the executable before starting the
 Download the sample invoice in either format:
 
 ```sh
-curl --fail http://localhost:8080/invoices/1?format=pdf -o invoice.pdf
+curl --fail 'http://localhost:8080/invoices/1?format=pdf' -o invoice.pdf
 curl --fail 'http://localhost:8080/invoices/1?format=xlsx' -o invoice.xlsx
 ```
 
