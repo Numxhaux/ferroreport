@@ -62,7 +62,7 @@ public class InvoiceResource {
                 .param("TAX_RATE", new BigDecimal("0.10"))
                 .format(output)
                 .renderTo(stream);
-        return Response.ok(body, output == Format.PDF ? MediaType.APPLICATION_PDF : XLSX)
+        return Response.ok(body, output == Format.PDF ? "application/pdf" : XLSX)
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=invoice-" + id + "." + selected)
                 .build();
     }
