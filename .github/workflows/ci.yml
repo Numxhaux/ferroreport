@@ -141,7 +141,7 @@ jobs:
         env:
           FERROREPORT_BIN: ${{ github.workspace }}/target/release/ferroreport
         run: |
-          sh ./mvnw -B -q package
+          sh ./mvnw -B -q quarkus:build
           java -jar target/quarkus-app/quarkus-run.jar &
           app=$!
           trap 'kill "$app" 2>/dev/null || true' EXIT
