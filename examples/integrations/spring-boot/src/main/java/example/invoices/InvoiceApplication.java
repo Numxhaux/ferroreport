@@ -42,7 +42,7 @@ class InvoiceController {
         template = new ClassPathResource("reports/invoice.jrxml").getContentAsString(StandardCharsets.UTF_8);
     }
 
-    @GetMapping("/invoices/{id}.pdf")
+    @GetMapping("/invoices/{id}")
     ResponseEntity<StreamingResponseBody> invoice(@PathVariable long id,
             @RequestParam(defaultValue = "pdf") String format) {
         if (id != 1) {
@@ -62,7 +62,9 @@ class InvoiceController {
                 .param("TAX_RATE", new BigDecimal("0.10"))
                 .format(output)
                 .renderTo(stream);
-        return ResponseEntity.ok().contentType(output == Format.PDF ? MediaType.APPLICATION_PDF : XLSX)
+        return ResponseEntity.ok()
+                .contentType(output == Format.PDF ? MediaType.APPLICATION_PDF : XLSX)
+                .header("Content-Disposition", "attachment; filename=invoice-" + id + "." + format)
                 .body(body);
     }
 }
