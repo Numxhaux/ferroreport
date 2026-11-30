@@ -25,6 +25,23 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
   the columns; ferroreport draws it as wide as the element, as 6.20.6 does. Tables and lists
   whose style has no borders, padding or background render as before. New fixture
   `69-table-box`: the same pixels as 6.20.6 and 7.1.1, and the same Excel and CSV as 6.20.6.
+- Images: TIFF, from files, base64 data or `byte[]` fields, in every output format: its first
+  page, in gray, RGB, palette, CMYK or YCbCr, 1 to 16 bits per sample (32 and 64-bit floating
+  point too), with its alpha channel; uncompressed, PackBits, LZW, Deflate, JPEG or CCITT
+  Group 4 (scanned documents and signatures), in strips or tiles, classic or BigTIFF. They come
+  out as JasperReports 7.1.1 draws them, pixel for pixel in 14 test files (JPEG-compressed ones
+  within 3 levels): gray of 8 bits or more brightened, as Java reads it as linear light, and CMYK
+  turned into RGB as Java does. JasperReports' `images` sample no longer fails on `marbles.tif`,
+  whose row comes out the same as JasperReports 6.20.6 and 7.1.1 draw it. PDF embeds the
+  pixels; Excel, Word, PowerPoint, OpenDocument and HTML get a PNG. Refused with an error: TIFF
+  compressed with old-style JPEG or CCITT Group 3, and tiled TIFF with each color in its own
+  plane whose tiles overhang the image. A broken or hostile file gives an error too, never a
+  crash, and images larger than 64 million pixels are refused as PNGs are. TIFF is read with the
+  `tiff` crate (MIT), a new dependency.
+- `ferroreport doctor` reports the images a template names by path (`"logo.webp"`) that cannot
+  be drawn: an unsupported format, or a remote URL. It looks for them next to the template and
+  in the folders given with `-r`, as `render` does.
+
 - Examples: runnable Spring Boot and Quarkus invoice services in `examples/integrations/`, each
   serving `/invoices/1` as PDF or Excel through the Java binding, with Maven wrappers for
   Linux, macOS and Windows. CI packages and starts both apps and downloads both formats from each.

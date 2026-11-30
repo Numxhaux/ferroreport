@@ -33,6 +33,9 @@ chrono = { version = "0.4", default-features = false, features = ["std", "clock"
 rust_decimal = "1"
 thiserror = "2"
 png = "0.17"
+# TIFF images (scans, signatures): uncompressed, PackBits, LZW, Deflate, JPEG and CCITT
+# Group 4 fax; strips and tiles. Palette TIFFs are read through it too (`image::decode_tiff`).
+tiff = { version = "0.11", default-features = false, features = ["deflate", "lzw", "jpeg", "fax"] }
 tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
 # SVG images: parsed (text turned into paths with the bundled fonts) and drawn.
 resvg = { version = "0.45", default-features = false, features = ["text"] }

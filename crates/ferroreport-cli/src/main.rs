@@ -19,7 +19,7 @@ or .ferro templates, no JVM required
 
 USAGE:
     ferroreport render <template.jrxml|template.ferro> [OPTIONS]
-    ferroreport doctor <template.jrxml|template.ferro>
+    ferroreport doctor <template.jrxml|template.ferro> [-r <dir>]...
     ferroreport serve [OPTIONS]
     ferroreport convert <template> [-o <output>] [--to ferro|jrxml]
     ferroreport migrate <folder|template...> [--report <file.md|file.json>] [--resources <folder>] [--strict] [--jasper <lib> [--keep <folder>] [--strict-pixels]] [--to ferro|jrxml --out <folder>]
@@ -1555,7 +1555,17 @@ fn doctor(args: &[String]) -> CliResult {
     let path = args.first().ok_or("missing template path")?;
     let source = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
     let dir = Path::new(path).parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    let report: Report = match Renderer::new().resource_dir(dir).parse(&source) {
+    // Resource folders, as `render -r` takes them: where the template's images are looked for.
+    let mut roots = vec![dir.to_path_buf()];
+    let mut it = args[1..].iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "-r" | "--resources" => roots.push(PathBuf::from(it.next().ok_or("-r needs a folder")?)),
+            other => return Err(format!("unknown doctor option `{other}`").into()),
+        }
+    }
+    let renderer = roots.iter().fold(Renderer::new(), |r, root| r.resource_dir(root));
+    let report: Report = match renderer.parse(&source) {
         Ok(r) => r,
         Err(e) => {
             println!("✗ {path}: cannot be loaded\n  {e}");
@@ -1610,15 +1620,52 @@ fn doctor(args: &[String]) -> CliResult {
     }
     let list: Vec<String> = counts.iter().map(|(k, v)| format!("{k} ×{v}")).collect();
     println!("  elements: {}", if list.is_empty() { "none".into() } else { list.join(", ") });
-    if report.warnings.is_empty() {
+    // Pictures the template names itself, found next to it, whose format cannot be drawn.
+    let mut issues = report.warnings.clone();
+    let mut images = ferroreport::image::ImageStore::new();
+    for root in &roots {
+        images.add_root(root);
+    }
+    let mut locations = std::collections::BTreeSet::new();
+    for b in bands
+        .into_iter()
+        .flatten()
+        .chain(&report.detail)
+        .chain(report.groups.iter().flat_map(|g| g.header.iter().chain(&g.footer)))
+    {
+        image_locations(&b.elements, &mut locations);
+    }
+    for location in locations {
+        if let Err(e @ ferroreport::Error::Unsupported(_)) = images.load_location(&location) {
+            let e = e.to_string();
+            issues.push(if e.contains(location.as_str()) { e } else { format!("image `{location}`: {e}") });
+        }
+    }
+    if issues.is_empty() {
         println!("✓ every feature used by this template is supported");
     } else {
-        println!("! {} issue(s):", report.warnings.len());
-        for w in &report.warnings {
+        println!("! {} issue(s):", issues.len());
+        for w in &issues {
             println!("  - {w}");
         }
     }
     Ok(())
+}
+
+/// The locations of the images whose expression is a string (`"logo.png"`), frames included.
+fn image_locations(els: &[ferroreport::model::Element], out: &mut std::collections::BTreeSet<String>) {
+    use ferroreport::expr::Expr;
+    for e in els {
+        match &e.kind {
+            ElementKind::Image(img) => {
+                if let Some(Expr::Lit(ferroreport::value::Value::Str(s))) = &img.expr {
+                    out.insert(s.to_string());
+                }
+            }
+            ElementKind::Frame { children, .. } => image_locations(children, out),
+            _ => {}
+        }
+    }
 }
 
 #[cfg(test)]
