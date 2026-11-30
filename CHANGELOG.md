@@ -6,6 +6,14 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 
 ## Unreleased
 
+- `migrate --jasper`: a template that loads but is left out of the comparison (JasperReports
+  stopped partway through the folder, or a `.ferro` template could not be written as JRXML for
+  it) is no longer passed without a word. Each one gets a `not compared with JasperReports: <why>`
+  line; the summary adds `N not compared`; the Markdown report says how many and gives why in
+  each one's notes; the JSON report adds `notCompared` (the count, `null` without `--jasper`) and
+  `jasperNotCompared` per template (why, or `null`). `--strict` and `--strict-pixels` now exit
+  with 1 when any template was not compared, and name each one with why. Runs where every
+  template is compared print and exit as before.
 - Examples: runnable Spring Boot and Quarkus invoice services in `examples/integrations/`, each
   serving `/invoices/1` as PDF or Excel through the Java binding, with Maven wrappers for
   Linux, macOS and Windows. CI packages and starts both apps and downloads both formats from each.

@@ -27,3 +27,151 @@ fn migrate_checks_and_converts_a_folder_of_templates() {
     }
     std::fs::remove_dir_all(&out).ok();
 }
+
+/// A stand-in for `java` on the PATH: answers the jobs MigrateCheck is given (an empty CSV and
+/// no pages, as JasperReports gives for a template with no bands and no rows), or only the
+/// first one before crashing, as a JVM that runs out of memory partway through does.
+#[cfg(unix)]
+fn fake_java(dir: &std::path::Path, crash_after_first: bool) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let body = if crash_after_first {
+        "IFS= read -r line\nanswer \"$line\"\necho 'Exception in thread \"main\" java.lang.OutOfMemoryError: Java heap space' >&2\nexit 1\n"
+    } else {
+        "while IFS= read -r line; do answer \"$line\"; done\n"
+    };
+    let script = format!(
+        "#!/bin/sh\nanswer() {{\n  id=$(printf '%s' \"$1\" | cut -f1)\n  stem=$(printf '%s' \"$1\" | cut -f5)\n  : > \"$stem.csv\"\n  printf '%s\\tok\\t0\\t1\\t1\\tok\\n' \"$id\"\n}}\n{body}"
+    );
+    let java = bin.join("java");
+    std::fs::write(&java, script).unwrap();
+    std::fs::set_permissions(&java, std::fs::Permissions::from_mode(0o755)).unwrap();
+    bin
+}
+
+#[cfg(unix)]
+fn migrate_with(dir: &std::path::Path, java: &std::path::Path, extra: &[&str]) -> (std::process::Output, serde_json::Value) {
+    let report = dir.join("report.json");
+    let path = format!("{}:{}", java.display(), std::env::var("PATH").unwrap_or_default());
+    let output = Command::new(env!("CARGO_BIN_EXE_ferroreport"))
+        .env("PATH", path)
+        .arg("migrate")
+        .arg(dir.join("templates"))
+        .args(["--jasper"])
+        .arg(dir.join("lib"))
+        .arg("--report")
+        .arg(&report)
+        .args(extra)
+        .output()
+        .unwrap();
+    let json = serde_json::from_slice(&std::fs::read(&report).unwrap()).unwrap();
+    (output, json)
+}
+
+#[cfg(unix)]
+fn empty_templates(name: &str, names: &[&str]) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("ferroreport-migrate-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("templates")).unwrap();
+    std::fs::create_dir_all(dir.join("lib")).unwrap();
+    for n in names {
+        std::fs::write(
+            dir.join("templates").join(format!("{n}.jrxml")),
+            format!(r#"<jasperReport name="{n}" pageWidth="100" pageHeight="100" columnWidth="100" leftMargin="0" rightMargin="0" topMargin="0" bottomMargin="0"/>"#),
+        )
+        .unwrap();
+    }
+    dir
+}
+
+/// Templates JasperReports answered for come out the same and pass --strict.
+#[cfg(unix)]
+#[test]
+fn migrate_jasper_strict_passes_when_every_template_is_compared() {
+    let dir = empty_templates("all", &["a", "b"]);
+    let java = fake_java(&dir, false);
+    let (out, json) = migrate_with(&dir, &java, &["--strict"]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{stdout}\n{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        stdout.contains("compared with JasperReports: 2 the same pages and text, 0 differ, 0 JasperReports could not render;"),
+        "{stdout}"
+    );
+    assert_eq!(json["notCompared"], 0);
+    for r in json["results"].as_array().unwrap() {
+        assert!(r["jasperNotCompared"].is_null() && r["jasper"]["same"] == true, "{r}");
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Java crashing after the first template: the others are not compared, and --strict says so.
+#[cfg(unix)]
+#[test]
+fn migrate_jasper_strict_fails_when_java_stops_partway() {
+    let dir = empty_templates("crash", &["a", "b", "c"]);
+    let java = fake_java(&dir, true);
+    let (out, json) = migrate_with(&dir, &java, &["--strict"]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stdout}\n{stderr}");
+    assert!(stdout.contains("0 JasperReports could not render, 2 not compared;"), "{stdout}");
+    assert!(stdout.contains("not compared with JasperReports: JasperReports stopped before it (java exited with code 1: Exception in thread \"main\" java.lang.OutOfMemoryError"), "{stdout}");
+    assert!(stderr.contains("2 were not compared with JasperReports"), "{stderr}");
+    for name in ["b.jrxml", "c.jrxml"] {
+        assert!(stderr.lines().any(|l| l.contains(name) && l.contains("JasperReports stopped before it")), "{stderr}");
+    }
+    assert!(!stderr.lines().any(|l| l.contains("a.jrxml")), "{stderr}");
+    assert_eq!(json["notCompared"], 2);
+    let results = json["results"].as_array().unwrap();
+    assert!(results[0]["jasperNotCompared"].is_null() && results[0]["jasper"]["same"] == true);
+    for r in &results[1..] {
+        assert!(r["jasper"].is_null(), "{r}");
+        assert!(r["jasperNotCompared"].as_str().unwrap().starts_with("JasperReports stopped before it"), "{r}");
+    }
+    // --strict-pixels alone fails on them too; without either, the run passes and says so.
+    let (out, _) = migrate_with(&dir, &java, &["--strict-pixels"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("--strict-pixels: 2 template(s) were not compared with JasperReports"), "{stderr}");
+    let report = dir.join("report.md");
+    let out = Command::new(env!("CARGO_BIN_EXE_ferroreport"))
+        .env("PATH", format!("{}:{}", java.display(), std::env::var("PATH").unwrap_or_default()))
+        .arg("migrate")
+        .arg(dir.join("templates"))
+        .arg("--jasper")
+        .arg(dir.join("lib"))
+        .arg("--report")
+        .arg(&report)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let md = std::fs::read_to_string(&report).unwrap();
+    assert!(md.contains("**2** template(s) were not compared with JasperReports"), "{md}");
+    assert!(md.contains("not compared with JasperReports: JasperReports stopped before it"), "{md}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A .ferro template whose import ferroreport finds in --resources, but that cannot be written as
+/// JRXML for JasperReports (imports are looked for only below its own folder there).
+#[cfg(unix)]
+#[test]
+fn migrate_jasper_strict_fails_when_a_ferro_template_cannot_be_written_as_jrxml() {
+    let dir = empty_templates("ferro", &["a"]);
+    std::fs::create_dir_all(dir.join("shared")).unwrap();
+    std::fs::write(dir.join("shared/parts.ferro"), "styles\n  style plain size=10\n").unwrap();
+    std::fs::write(dir.join("templates/b.ferro"), "report \"b\" page=100x100 margins=0\n  import \"parts.ferro\"\n").unwrap();
+    let java = fake_java(&dir, false);
+    let shared = dir.join("shared");
+    let (out, json) = migrate_with(&dir, &java, &["--strict", "--resources", shared.to_str().unwrap()]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stdout}\n{stderr}");
+    assert!(stderr.contains("1 were not compared with JasperReports"), "{stderr}");
+    assert!(stderr.contains("b.ferro: it could not be written as JRXML for JasperReports"), "{stderr}");
+    let results = json["results"].as_array().unwrap();
+    let b = results.iter().find(|r| r["path"].as_str().unwrap().ends_with("b.ferro")).unwrap();
+    assert_eq!(b["loads"], true, "{b}");
+    assert!(b["jasperNotCompared"].as_str().unwrap().contains("parts.ferro"), "{b}");
+    std::fs::remove_dir_all(&dir).ok();
+}
