@@ -503,6 +503,20 @@ pub(crate) fn split_tag(tag: &str) -> Option<(String, String)> {
     (language_ok && country_ok && parts.next().is_none()).then(|| (language.to_ascii_lowercase(), country.to_ascii_uppercase()))
 }
 
+/// A locale tag as Java's `Locale.toString()` writes it (`fr-mc` is `fr_MC`, `ES` is `es`), or
+/// None when `tag` is not a language with an optional country.
+pub(crate) fn java_tag(tag: &str) -> Option<String> {
+    let (language, country) = split_tag(tag)?;
+    Some(if country.is_empty() { language } else { format!("{language}_{country}") })
+}
+
+/// The tag a renderer set to `tag` reports as its locale: `tag` itself, as Java writes it, even
+/// when its numbers and dates are written with another locale's data (`fr_MC` with `fr_FR`'s,
+/// `ja_JP` with `en_US`'s); the tag of the locale that formats when `tag` is not a locale tag.
+pub(crate) fn requested_tag(tag: &str) -> String {
+    java_tag(tag).unwrap_or_else(|| Locale::from_tag(tag).tag.to_string())
+}
+
 /// `Locale.getDisplayLanguage(in)`: the name of `tag`'s language in the language of `display`
 /// (English, Spanish, or the language itself; English for others).
 pub(crate) fn display_language(tag: &str, display: &str) -> String {
@@ -1119,5 +1133,24 @@ mod tests {
         assert_eq!(display_country("de_DE", "es"), "Alemania");
         assert_eq!(display_country("en", "en"), "");
         assert_eq!(split_tag("hello world"), None);
+    }
+
+    /// A tag keeps its name when another locale's data formats for it (`Locale.toString()`).
+    #[test]
+    fn requested_tags_are_kept() {
+        for (tag, want, data) in [
+            ("fr_MC", "fr_MC", "fr_FR"),
+            ("fr-mc", "fr_MC", "fr_FR"),
+            ("pt_AO", "pt_AO", "pt_PT"),
+            ("de_LU", "de_LU", "de_DE"),
+            ("es", "es", "es"),
+            ("es_419", "es_419", "es_419"),
+            ("ja_JP", "ja_JP", "en_US"),
+            ("en_US_POSIX", "en_US", "en_US"),
+            ("", "en_US", "en_US"),
+        ] {
+            assert_eq!(requested_tag(tag), want, "{tag}");
+            assert_eq!(Locale::from_tag(tag).tag, data, "{tag}");
+        }
     }
 }

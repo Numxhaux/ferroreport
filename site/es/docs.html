@@ -1120,6 +1120,11 @@ ferroreport.render_to_file("sales.jrxml", "sales.pdf", rows)</pre>
       <h2 id="locale">Locale y fechas</h2>
       <p>El locale decide cómo se escriben patrones como <code>#,##0.00</code> y <code>dd MMMM yyyy</code>: los separadores decimales y de
         miles, los nombres de los meses y de los días. Soportados: <code>en_US</code>, <code>es_DO</code>, <code>es_MX</code>, <code>es_ES</code>, <code>es_AR</code>, <code>es_CO</code>, <code>es_CL</code>, <code>es_PE</code> (y los otros países hispanohablantes), <code>fr</code>, <code>fr_FR</code>, <code>fr_BE</code>, <code>fr_CA</code>, <code>fr_CH</code>, <code>fr_LU</code>, <code>fr_MA</code>, <code>fr_SN</code> (y las otras regiones francesas), <code>pt</code>, <code>pt_BR</code>, <code>pt_PT</code>, <code>it</code>, <code>it_IT</code>, <code>it_CH</code>, <code>de</code>, <code>de_DE</code>, <code>de_AT</code>, <code>de_CH</code>.</p>
+      <p>Una etiqueta sin datos propios se escribe con los del locale más cercano (<code>fr_MC</code> con los de <code>fr_FR</code>,
+        <code>pt_AO</code> con los de <code>pt_PT</code>, un idioma que no está en la lista con los de <code>en_US</code>) pero sigue siendo
+        el locale del reporte, como en JasperReports: <code>$P{REPORT_LOCALE}</code> es <code>fr_MC</code> (su <code>getCountry()</code> es
+        <code>MC</code>, su <code>getDisplayName($P{REPORT_LOCALE})</code> <code>français (Monaco)</code>), <code>$R{key}</code> lee <code>messages_fr_MC.properties</code>,
+        luego <code>messages_fr</code> y luego <code>messages</code>, y un PDF etiquetado está en <code>fr-MC</code>.</p>
       <p>Las fechas se conservan tal como están escritas, sin conversión de zona horaria. <code>new Date()</code> en una expresión es la hora actual, salvo que
         la fijes con <code>now</code>, lo que hace que la salida sea igual byte por byte cada vez.</p>
 
