@@ -2,6 +2,7 @@ package example.invoices;
 
 import io.github.cristianencarnacion.ferroreport.Ferroreport;
 import io.github.cristianencarnacion.ferroreport.Format;
+import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.NotFoundException;
 import jakarta.ws.rs.GET;
@@ -21,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 
 @Path("/invoices")
+@ApplicationScoped
 public class InvoiceResource {
     private static final String XLSX =
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -36,7 +38,7 @@ public class InvoiceResource {
     }
 
     @GET
-    @Path("/{id}")
+    @Path("{id}")
     public Response invoice(@PathParam("id") long id, @QueryParam("format") String format) {
         if (id != 1) {
             throw new NotFoundException();
