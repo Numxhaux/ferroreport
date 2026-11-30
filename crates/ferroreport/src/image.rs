@@ -189,7 +189,7 @@ impl ImageStore {
         Ok(report)
     }
 
-    /// Decodes image bytes (PNG or JPEG).
+    /// Decodes image bytes (PNG, JPEG, GIF, TIFF or SVG).
     pub fn load_bytes(&mut self, bytes: &[u8]) -> Result<Arc<ImageData>> {
         let key = format!("bytes:{:016x}:{}", fnv(bytes), bytes.len());
         if let Some(img) = self.by_key.get(&key) {
@@ -229,10 +229,12 @@ impl ImageStore {
             decode_jpeg(bytes, id)?
         } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
             decode_gif(bytes, id)?
+        } else if is_tiff(bytes) {
+            decode_tiff(bytes, id)?
         } else if crate::svg::sniff(bytes) {
             decode_svg(bytes, id)?
         } else {
-            return Err(Error::Unsupported("image format (only PNG, JPEG, GIF and SVG are supported)".into()));
+            return Err(Error::Unsupported("image format (only PNG, JPEG, GIF, TIFF and SVG are supported)".into()));
         };
         Ok(Arc::new(img))
     }
@@ -315,32 +317,35 @@ fn decode_png(bytes: &[u8], id: usize) -> Result<ImageData> {
     }
     // Java's ImageIO decodes gray PNGs into a linear gray color space and JasperReports
     // embeds them converted to sRGB, which brightens mid tones; do the same.
-    let (samples, gray) = if gray {
-        let lut: Vec<u8> = (0..=255u32)
-            .map(|v| {
-                let l = v as f64 / 255.0;
-                let s = if l <= 0.003_130_8 { 12.92 * l } else { 1.055 * l.powf(1.0 / 2.4) - 0.055 };
-                (s * 255.0).round().clamp(0.0, 255.0) as u8
-            })
-            .collect();
-        (
-            samples
-                .iter()
-                .flat_map(|&v| {
-                    let c = lut[v as usize];
-                    [c, c, c]
-                })
-                .collect(),
-            false,
-        )
-    } else {
-        (samples, gray)
-    };
+    let (samples, gray) = if gray { (linear_gray_to_srgb(&samples), false) } else { (samples, gray) };
     // A fully opaque alpha channel is dropped.
     if alpha.as_ref().is_some_and(|a| a.iter().all(|&v| v == 255)) {
         alpha = None;
     }
     Ok(ImageData { id, width: info.width, height: info.height, pixels: Pixels::Raw { samples, gray, alpha } })
+}
+
+/// The sRGB encoding of a linear value from 0 to 1, as a byte.
+fn srgb_byte(l: f64) -> u8 {
+    let l = l.clamp(0.0, 1.0);
+    let s = if l <= 0.003_130_8 { 12.92 * l } else { 1.055 * l.powf(1.0 / 2.4) - 0.055 };
+    (s * 255.0).round().clamp(0.0, 255.0) as u8
+}
+
+/// The sRGB encoding of every 8-bit linear value.
+fn linear_to_srgb_lut() -> Vec<u8> {
+    (0..=255u32).map(|v| srgb_byte(v as f64 / 255.0)).collect()
+}
+
+/// Gray samples read as linear light, as RGB samples in sRGB.
+fn linear_gray_to_srgb(gray: &[u8]) -> Vec<u8> {
+    let lut = linear_to_srgb_lut();
+    gray.iter()
+        .flat_map(|&v| {
+            let c = lut[v as usize];
+            [c, c, c]
+        })
+        .collect()
 }
 
 /// The first picture of a GIF file, as JasperReports takes it (its other frames, for
@@ -516,6 +521,273 @@ fn lzw(data: &[u8], min_size: u8, limit: usize) -> Option<Vec<u8>> {
     }
     out.truncate(limit);
     Some(out)
+}
+
+/// A TIFF file: little-endian (`II`) or big-endian (`MM`), classic or BigTIFF.
+fn is_tiff(bytes: &[u8]) -> bool {
+    [b"II*\0", b"MM\0*", b"II+\0", b"MM\0+"].iter().any(|magic| bytes.starts_with(&magic[..]))
+}
+
+fn tiff_error(e: tiff::TiffError) -> Error {
+    match e {
+        tiff::TiffError::UnsupportedError(e) => Error::Unsupported(format!("TIFF: {e}")),
+        tiff::TiffError::LimitsExceeded => Error::Data(format!("TIFF: the image is larger than the {MAX_PIXELS} pixels allowed")),
+        e => Error::Data(format!("TIFF: {e}")),
+    }
+}
+
+fn tiff_decoder(bytes: &[u8]) -> Result<tiff::decoder::Decoder<std::io::Cursor<&[u8]>>> {
+    // No buffer bigger than an image of the largest size allowed, in 8-bit RGBA, and the
+    // decoder's own small limits on the directory's values.
+    let mut limits = tiff::decoder::Limits::default();
+    limits.decoding_buffer_size = (MAX_PIXELS * 4) as usize;
+    limits.intermediate_buffer_size = limits.intermediate_buffer_size.min(limits.decoding_buffer_size);
+    Ok(tiff::decoder::Decoder::new(std::io::Cursor::new(bytes)).map_err(tiff_error)?.with_limits(limits))
+}
+
+/// The first image of a TIFF file, as JasperReports (Java's image I/O) shows it: gray, RGB,
+/// palette, CMYK or YCbCr pixels, 1 to 16 bits per sample (32 and 64-bit floating point too),
+/// with the first sample after the color ones as alpha. The other images of a multi-page file
+/// are not drawn.
+fn decode_tiff(bytes: &[u8], id: usize) -> Result<ImageData> {
+    // The decoder checks some of what it reads with assertions: a hostile file that gets past
+    // the checks here must still give an error, not end the program (where panics unwind).
+    std::panic::catch_unwind(|| read_tiff(bytes, id)).unwrap_or_else(|_| Err(Error::Data("TIFF: the file is not valid".into())))
+}
+
+fn read_tiff(bytes: &[u8], id: usize) -> Result<ImageData> {
+    use tiff::decoder::DecodingResult;
+    use tiff::tags::Tag;
+    use tiff::ColorType;
+    let mut decoder = tiff_decoder(bytes)?;
+    let photometric = decoder.find_tag_unsigned::<u16>(Tag::PhotometricInterpretation).map_err(tiff_error)?;
+    // What the samples after the color ones are: 1 premultiplied alpha, 2 alpha, 0 unknown.
+    let extra = decoder.find_tag_unsigned_vec::<u16>(Tag::ExtraSamples).map_err(tiff_error)?.unwrap_or_default();
+    // The decoder does not read palette images, nor the extra sample of a file that does not
+    // say what it is: it reads them from a copy of the file that says they are gray levels (the
+    // palette's indexes) and alpha.
+    let mut changes = Vec::new();
+    let map = if photometric == Some(3) {
+        changes.push((Tag::PhotometricInterpretation, 1));
+        Some(decoder.get_tag_u16_vec(Tag::ColorMap).map_err(tiff_error)?)
+    } else {
+        None
+    };
+    if extra.first() == Some(&0) {
+        changes.push((Tag::ExtraSamples, 2));
+    }
+    let mut copy: Option<Vec<u8>> = None;
+    for (tag, value) in changes {
+        match with_tag(copy.as_deref().unwrap_or(bytes), tag.to_u16(), value) {
+            Some(changed) => copy = Some(changed),
+            // Without the change a palette image cannot be read; the extra sample is left out.
+            None if tag == Tag::PhotometricInterpretation => {
+                return Err(Error::Data("TIFF: the image directory is cut short".into()))
+            }
+            None => {}
+        }
+    }
+    if let Some(copy) = &copy {
+        decoder = tiff_decoder(copy)?;
+    }
+    let (width, height) = decoder.dimensions().map_err(tiff_error)?;
+    if width == 0 || height == 0 || width as u64 * height as u64 > MAX_PIXELS {
+        return Err(Error::Data(format!("TIFF: {width}×{height} pixels is not an image size that is allowed")));
+    }
+    let color = decoder.colortype().map_err(tiff_error)?;
+    let (bits, n) = (color.bit_depth(), color.num_samples() as usize);
+    if !matches!(bits, 1 | 2 | 4 | 8 | 16 | 32 | 64) {
+        return Err(Error::Unsupported(format!("TIFF: {bits}-bit samples")));
+    }
+    // The decoder (0.11) gets the size of the tiles of the second and later planes wrong when
+    // the tiles do not fill the image's last row, and stops on an assertion: refused before.
+    let planar = decoder.find_tag_unsigned::<u16>(Tag::PlanarConfiguration).map_err(tiff_error)? == Some(2);
+    if planar && decoder.get_chunk_type() == tiff::decoder::ChunkType::Tile {
+        let tile_length = decoder.find_tag_unsigned::<u32>(Tag::TileLength).map_err(tiff_error)?.unwrap_or(0);
+        if tile_length == 0 || height % tile_length != 0 {
+            return Err(Error::Unsupported("TIFF: tiles in separate color planes that overhang the image".into()));
+        }
+    }
+    let mut buf = DecodingResult::U8(Vec::new());
+    let layout = decoder.read_image_to_buffer(&mut buf).map_err(tiff_error)?;
+    let (w, h) = (width as usize, height as usize);
+    let px = w * h;
+    // Every sample in 8 bits; samples of fewer bits keep their level (0 to 2^bits - 1).
+    let unit = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let mut values: Vec<u8> = match &buf {
+        DecodingResult::U8(v) if bits < 8 => {
+            if layout.planes > 1 {
+                return Err(Error::Unsupported(format!("TIFF: {bits}-bit samples in separate planes")));
+            }
+            unpack_bits(v, w, h, n, bits).ok_or_else(|| Error::Data("TIFF: the image data is cut short".into()))?
+        }
+        DecodingResult::U8(v) => v.clone(),
+        DecodingResult::U16(v) => v.iter().map(|&s| ((s as u32 * 255 + 32_767) / 65_535) as u8).collect(),
+        DecodingResult::U32(v) => v.iter().map(|&s| (s >> 24) as u8).collect(),
+        DecodingResult::F16(v) => v.iter().map(|&s| unit(f64::from(s.to_f32()))).collect(),
+        DecodingResult::F32(v) => v.iter().map(|&s| unit(s as f64)).collect(),
+        DecodingResult::F64(v) => v.iter().map(|&s| unit(s)).collect(),
+        _ => return Err(Error::Unsupported(format!("TIFF: {bits}-bit samples of this kind"))),
+    };
+    if values.len() < px * n {
+        return Err(Error::Data("TIFF: the image data is cut short".into()));
+    }
+    // Samples in separate planes (RRR… GGG… BBB…) are put back together pixel by pixel.
+    if layout.planes > 1 {
+        let planes = values;
+        values = vec![0; px * n];
+        for (p, plane) in planes.chunks_exact(px).take(n).enumerate() {
+            for (i, &v) in plane.iter().enumerate() {
+                values[i * n + p] = v;
+            }
+        }
+    }
+    let at = |i: usize, c: usize| values[i * n + c];
+    // The first sample after the color ones is alpha, even when the file does not say what it
+    // is (as Java's image I/O takes it).
+    let alpha_of = |c: usize| -> Option<Vec<u8>> { Some((0..px).map(|i| at(i, c)).collect()) };
+    let level = |v: u8| if bits < 8 { (v as u32 * 255 / ((1u32 << bits) - 1)) as u8 } else { v };
+    // Java's image I/O reads gray samples of 8 bits and more as linear light (as it does a gray
+    // PNG's), and JasperReports draws them in sRGB, which brightens mid tones; samples of fewer
+    // bits come as a palette of grays and are drawn as they are.
+    let gray_levels = || -> Vec<u8> {
+        match &buf {
+            DecodingResult::U16(v) if layout.planes == 1 => {
+                let lut: Vec<u8> = (0..=65_535u32).map(|s| srgb_byte(s as f64 / 65_535.0)).collect();
+                (0..px).map(|i| lut[v[i * n] as usize]).collect()
+            }
+            _ if bits >= 8 => {
+                let lut = linear_to_srgb_lut();
+                (0..px).map(|i| lut[at(i, 0) as usize]).collect()
+            }
+            _ => (0..px).map(|i| level(at(i, 0))).collect(),
+        }
+    };
+    let (mut samples, gray, alpha) = match (color, &map) {
+        (ColorType::Gray(_), Some(map)) => {
+            let size = 1usize << bits;
+            if map.len() < 3 * size {
+                return Err(Error::Data("TIFF: the color map is cut short".into()));
+            }
+            // As Java's image I/O scales the map's 16-bit values down to 8 bits.
+            let entry = |k: usize| (map[k] as u32 * 255 / 65_535) as u8;
+            let mut rgb = Vec::with_capacity(px * 3);
+            for &index in &values[..px] {
+                let k = index as usize % size;
+                rgb.extend_from_slice(&[entry(k), entry(size + k), entry(2 * size + k)]);
+            }
+            (rgb, false, None)
+        }
+        (ColorType::Gray(_) | ColorType::GrayA(_), _) => (gray_levels(), true, if n > 1 { alpha_of(1) } else { None }),
+        (ColorType::Multiband { .. }, _) if matches!(photometric, Some(0 | 1)) => (gray_levels(), true, alpha_of(1)),
+        (ColorType::RGB(_) | ColorType::RGBA(_), _) => {
+            let rgb = (0..px).flat_map(|i| [level(at(i, 0)), level(at(i, 1)), level(at(i, 2))]).collect();
+            (rgb, false, if n > 3 { alpha_of(3) } else { None })
+        }
+        (ColorType::CMYK(_) | ColorType::CMYKA(_), _) => {
+            // As Java's image I/O turns CMYK into RGB: (1 - C)(1 - K) as linear light, in sRGB.
+            let lut: Vec<u8> = (0..=65_025u32).map(|v| srgb_byte(v as f64 / 65_025.0)).collect();
+            let rgb = (0..px)
+                .flat_map(|i| {
+                    let k = 255 - level(at(i, 3)) as usize;
+                    [0, 1, 2].map(|c| lut[(255 - level(at(i, c)) as usize) * k])
+                })
+                .collect();
+            (rgb, false, if n > 4 { alpha_of(4) } else { None })
+        }
+        (ColorType::YCbCr(8), _) => {
+            // The JPEG (ITU-R BT.601, full range) conversion, the TIFF default.
+            let rgb = (0..px)
+                .flat_map(|i| {
+                    let (y, cb, cr) = (at(i, 0) as f64, at(i, 1) as f64 - 128.0, at(i, 2) as f64 - 128.0);
+                    [y + 1.402 * cr, y - 0.344_136 * cb - 0.714_136 * cr, y + 1.772 * cb]
+                        .map(|v| v.round().clamp(0.0, 255.0) as u8)
+                })
+                .collect();
+            (rgb, false, None)
+        }
+        (other, _) => return Err(Error::Unsupported(format!("TIFF: {other:?} pixels"))),
+    };
+    // Premultiplied color is divided back by its alpha; a fully opaque alpha is dropped.
+    let alpha = alpha.filter(|a| a.iter().any(|&v| v != 255));
+    if let (Some(a), Some(1)) = (&alpha, extra.first()) {
+        let channels = if gray { 1 } else { 3 };
+        for (px, &a) in samples.chunks_exact_mut(channels).zip(a) {
+            for c in px {
+                *c = if a == 0 { 0 } else { ((*c as u32 * 255 + a as u32 / 2) / a as u32).min(255) as u8 };
+            }
+        }
+    }
+    Ok(ImageData { id, width, height, pixels: Pixels::Raw { samples, gray, alpha } })
+}
+
+/// Samples of 1, 2 or 4 bits, each row starting on a new byte, one to a byte.
+fn unpack_bits(data: &[u8], w: usize, h: usize, n: usize, bits: u8) -> Option<Vec<u8>> {
+    let per_row = w * n;
+    let row_bytes = (per_row * bits as usize).div_ceil(8);
+    if data.len() < row_bytes * h {
+        return None;
+    }
+    let mask = (1u16 << bits) - 1;
+    let mut out = Vec::with_capacity(per_row * h);
+    for row in data.chunks_exact(row_bytes).take(h) {
+        for s in 0..per_row {
+            let bit = s * bits as usize;
+            let shift = 8 - bits as usize - bit % 8;
+            out.push(((row[bit / 8] as u16 >> shift) & mask) as u8);
+        }
+    }
+    Some(out)
+}
+
+/// A copy of a TIFF file where the first value of a tag of its first image (a 16 or 32-bit
+/// number held in the directory itself) is `value`. None when there is no such value.
+fn with_tag(bytes: &[u8], tag: u16, value: u16) -> Option<Vec<u8>> {
+    let little = match bytes.get(..2)? {
+        b"II" => true,
+        b"MM" => false,
+        _ => return None,
+    };
+    let read = |at: usize, len: usize| -> Option<u64> {
+        let b = bytes.get(at..at.checked_add(len)?)?;
+        let order: Box<dyn Iterator<Item = &u8>> = if little { Box::new(b.iter().rev()) } else { Box::new(b.iter()) };
+        Some(order.fold(0u64, |v, &byte| v << 8 | byte as u64))
+    };
+    // Classic TIFF: 2-byte entry count, 12-byte entries with a 4-byte value; BigTIFF: 8-byte
+    // count, 20-byte entries with an 8-byte value.
+    let big = read(2, 2)? == 43;
+    let (count, first, size, held) = if big {
+        let ifd = usize::try_from(read(8, 8)?).ok()?;
+        (read(ifd, 8)?, ifd.checked_add(8)?, 20, 12)
+    } else {
+        let ifd = read(4, 4)? as usize;
+        (read(ifd, 2)?, ifd.checked_add(2)?, 12, 8)
+    };
+    let mut entry = first;
+    for _ in 0..count {
+        if read(entry, 2)? == tag as u64 {
+            let width = match read(entry + 2, 2)? {
+                3 => 2,
+                4 => 4,
+                _ => return None,
+            };
+            // Values that do not fit in the entry are elsewhere in the file: not changed.
+            if read(entry + 4, if big { 8 } else { 4 })?.checked_mul(width)? > if big { 8 } else { 4 } {
+                return None;
+            }
+            let at = entry + held;
+            let mut copy = bytes.to_vec();
+            let be = (value as u32).to_be_bytes();
+            let mut new = be[4 - width as usize..].to_vec();
+            if little {
+                new.reverse();
+            }
+            copy.get_mut(at..at + width as usize)?.copy_from_slice(&new);
+            return Some(copy);
+        }
+        entry = entry.checked_add(size)?;
+    }
+    None
 }
 
 fn decode_jpeg(bytes: &[u8], id: usize) -> Result<ImageData> {

@@ -294,7 +294,8 @@ def main():
             old.unlink()
         row = {"template": str(rel)}
 
-        code, text, _ = run([args.bin, "doctor", str(template)])
+        resources = [str(sample), str(sample / "src"), str(template.parent), *map(str, fonts)]
+        code, text, _ = run([args.bin, "doctor", str(template), *[a for r in resources for a in ("-r", r)]])
         issues = [line.strip()[2:] for line in text.splitlines() if line.strip().startswith("- ")]
         # Rows come from the application in ferroreport: a query in the template is not a missing feature.
         row["issues"] = [i for i in issues if "query is ignored" not in i]
@@ -309,7 +310,6 @@ def main():
         if rows is not None:
             data_file.write_text(json.dumps(rows))
             row["rows"] = len(rows)
-        resources = [str(sample), str(sample / "src"), str(template.parent), *map(str, fonts)]
 
         jasper_pdf, ours_pdf = out / "jasper.pdf", out / "ferroreport.pdf"
         classes = sample_classes(sample, args.lib, out_root)
