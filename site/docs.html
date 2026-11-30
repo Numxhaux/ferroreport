@@ -804,6 +804,10 @@ std::fs::write("invoice.pdf", pdf)?;</pre>
         subdataset variables. The rows come from the data source expression, or, when the dataset run passes <code>$P{REPORT_CONNECTION}</code>, from the subdataset's SQL query on the report's database.</p>
       <p>Lists (<code>jr:list</code>) use the same <code>datasetRun</code>: the list contents are repeated for each row, one
         below the other, and continue on the next page when they do not fit.</p>
+      <p>The style of the table or list element frames it, as in JasperReports: its borders are drawn around the part of the
+        table on each page (as tall as that part, as wide as the element or the columns when they are wider), its background
+        fills that frame, and its padding moves the rows in. In Excel, Word and OpenDocument the borders go to the cells on the
+        frame's edges.</p>
 
       <h2 id="crosstabs">Crosstabs</h2>
       <p>Crosstabs made in Jaspersoft Studio render as they do in JasperReports. The rows come from the report itself (place the crosstab

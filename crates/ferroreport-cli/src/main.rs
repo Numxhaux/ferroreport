@@ -1525,6 +1525,12 @@ fn count_elements(band: &Band, counts: &mut std::collections::BTreeMap<String, u
                 ElementKind::Line { .. } => "line".into(),
                 ElementKind::Rectangle { .. } => "rectangle".into(),
                 ElementKind::Ellipse { .. } => "ellipse".into(),
+                // A table or list in the frame that carries its box is counted as itself.
+                ElementKind::Frame { children, .. } if matches!(children.as_slice(), [c] if c.key.as_deref().is_some_and(|k| k.starts_with(ferroreport::model::COMPONENT_BOX))) =>
+                {
+                    walk(children, counts);
+                    continue;
+                }
                 ElementKind::Frame { children, .. } => {
                     walk(children, counts);
                     "frame".into()

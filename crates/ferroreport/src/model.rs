@@ -246,6 +246,15 @@ pub enum Rotation {
 /// (the number of the page it is on) and `MASTER_TOTAL_PAGES` set.
 pub const MASTER_EVALUATION: &str = "\u{0}Master";
 
+/// How a table or list component whose style gives it a box (borders, padding) or a background
+/// is read, since [`TableElement`] and [`ListElement`] have no place for them in 1.x: as an
+/// [`ElementKind::Frame`] with that box, whose only child is the component itself with a `key`
+/// starting with this marker. The filler prints it as JasperReports does: one frame around the
+/// part of the component on each page, as tall as that part (a table's top and bottom padding
+/// included) and as wide as the element (a table: as wide as its printed columns and its left
+/// and right padding when that is wider), the box drawn over the content.
+pub const COMPONENT_BOX: &str = "\u{0}ComponentBox";
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum EvaluationTime {
     Now,

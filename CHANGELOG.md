@@ -14,6 +14,17 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
   `jasperNotCompared` per template (why, or `null`). `--strict` and `--strict-pixels` now exit
   with 1 when any template was not compared, and name each one with why. Runs where every
   template is compared print and exit as before.
+- Tables and lists: the box of the component element's style is drawn, as JasperReports draws
+  it. Its borders go around the part of the table or list on each page (as tall as that part,
+  as wide as the element, or as the table's columns when they are wider), over the cells' own
+  borders; its background fills that frame in PDF too (Excel already had it); a table's padding
+  moves its rows in and adds to its height on every page, a list's moves its contents. In Excel,
+  Word and OpenDocument the borders go to the cells on the frame's edges. JasperReports' table
+  sample (TableReport, a red border) now renders as 7.1.1 renders it, on both pages; it was
+  3.6% off. JasperReports 7 draws the box of a table narrower than its element only as wide as
+  the columns; ferroreport draws it as wide as the element, as 6.20.6 does. Tables and lists
+  whose style has no borders, padding or background render as before. New fixture
+  `69-table-box`: the same pixels as 6.20.6 and 7.1.1, and the same Excel and CSV as 6.20.6.
 - Examples: runnable Spring Boot and Quarkus invoice services in `examples/integrations/`, each
   serving `/invoices/1` as PDF or Excel through the Java binding, with Maven wrappers for
   Linux, macOS and Windows. CI packages and starts both apps and downloads both formats from each.

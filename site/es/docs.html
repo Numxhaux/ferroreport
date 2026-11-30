@@ -805,6 +805,10 @@ std::fs::write("invoice.pdf", pdf)?;</pre>
         variables del subdataset. Las filas vienen de la expresión de la fuente de datos o, cuando el dataset run pasa <code>$P{REPORT_CONNECTION}</code>, de la consulta SQL del subdataset en la base de datos del reporte.</p>
       <p>Las listas (<code>jr:list</code>) usan el mismo <code>datasetRun</code>: el contenido de la lista se repite por cada fila, una
         debajo de otra, y sigue en la página siguiente cuando no cabe.</p>
+      <p>El estilo del elemento de la tabla o la lista la enmarca, como en JasperReports: su borde se dibuja alrededor de la parte de
+        la tabla en cada página (tan alto como esa parte, tan ancho como el elemento o como las columnas cuando son más anchas), su
+        fondo rellena ese marco y su relleno (padding) mete las filas hacia adentro. En Excel, Word y OpenDocument el borde va a las
+        celdas de los bordes del marco.</p>
 
       <h2 id="crosstabs">Crosstabs</h2>
       <p>Los crosstabs (tablas cruzadas) hechos en Jaspersoft Studio salen como en JasperReports. Las filas vienen del propio reporte (pon el crosstab

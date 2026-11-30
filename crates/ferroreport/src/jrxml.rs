@@ -2373,13 +2373,31 @@ impl Parser {
             }
             "componentElement" | "component" if component_node(n, "list").is_some() => {
                 let l = component_node(n, "list").unwrap_or(n);
-                ElementKind::List(Box::new(self.list(l)?))
+                let list = ElementKind::List(Box::new(self.list(l)?));
+                let re = n.child("reportElement").unwrap_or(n);
+                let width = re.attr("width").and_then(number).unwrap_or(0.0);
+                let height = re.attr("height").and_then(number).unwrap_or(0.0);
+                let boxed = props.box_style(forecolor);
+                if crate::table::needs_box(&boxed, mode) {
+                    crate::table::wrap(list, crate::table::ComponentBox { boxed, width, table: false }, height)
+                } else {
+                    list
+                }
             }
             "componentElement" | "component" if table_node(n).is_some() => {
                 let t = table_node(n).unwrap_or(n);
                 let re = n.child("reportElement").unwrap_or(n);
                 let width = re.attr("width").and_then(number).unwrap_or(0.0);
-                ElementKind::Table(Box::new(self.table(t, width)?))
+                let height = re.attr("height").and_then(number).unwrap_or(0.0);
+                let table = ElementKind::Table(Box::new(self.table(t, width)?));
+                let boxed = props.box_style(forecolor);
+                if crate::table::needs_box(&boxed, mode) {
+                    // At least as wide as the element, as JasperReports 6 draws it (7 draws it
+                    // as wide as the printed columns, narrower when they do not fill the element).
+                    crate::table::wrap(table, crate::table::ComponentBox { boxed, width, table: true }, height)
+                } else {
+                    table
+                }
             }
             "componentElement" | "component" if barcode_node(n).is_some() => {
                 let c = barcode_node(n).unwrap_or(n);

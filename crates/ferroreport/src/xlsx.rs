@@ -1089,6 +1089,13 @@ mod tests {
     }
 
     #[test]
+    fn table_box_matches_jasper() {
+        // The box of a table or list goes to the cells on its edges, its background to the
+        // cells inside it.
+        check_fixture("69-table-box");
+    }
+
+    #[test]
     fn column_names() {
         assert_eq!(column_name(0), "A");
         assert_eq!(column_name(25), "Z");

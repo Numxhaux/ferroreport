@@ -1545,6 +1545,9 @@ struct Measured {
     /// An icon label: its settings and what measuring it gave, to place its fields again once
     /// its final height is known.
     icon_label: Option<(crate::iconlabel::Settings, crate::iconlabel::Prepared)>,
+    /// A table or list printed in a frame of its own: its box, and the frame's width once the
+    /// table's printed columns are known.
+    component_box: Option<crate::table::ComponentBox>,
 }
 
 /// Lays out `elements` in a container of design height `design_h`. With `avail`, content
@@ -1575,6 +1578,16 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
             None => std::borrow::Cow::Borrowed(el),
         });
     }
+    // 0b. A table or list printed in a frame of its own (model::COMPONENT_BOX) is laid out as
+    // the component, its box kept aside.
+    let mut boxes: Vec<Option<crate::table::ComponentBox>> = Vec::with_capacity(resolved.len());
+    for r in resolved.iter_mut() {
+        let unwrapped = crate::table::unwrap(&r.kind).map(|(kind, b)| (crate::table::with_kind(r, kind.clone()), b));
+        boxes.push(unwrapped.as_ref().map(|(_, b)| *b));
+        if let Some((el, _)) = unwrapped {
+            *r = std::borrow::Cow::Owned(el);
+        }
+    }
     let elements: Vec<&Element> = resolved.iter().map(|c| c.as_ref()).collect();
     let mut printed_values = Vec::new();
     let mut returns = Vec::new();
@@ -1600,6 +1613,7 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
             crosstab: None,
             image_box: None,
             icon_label: None,
+            component_box: boxes[idx],
         };
         if visible {
             match &el.kind {
@@ -1676,8 +1690,12 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                     m.content = Some(Arc::new(segments));
                 }
                 ElementKind::Table(t) => {
-                    let segments = run_table(le, t, el.width)?;
-                    m.new_h = el.height.max(Segment::flow_height(&segments));
+                    let (segments, columns_width) = run_table(le, t, el.width)?;
+                    let padding = m.component_box.map_or(0.0, |b| b.vertical_padding());
+                    if let Some(b) = &mut m.component_box {
+                        b.width = b.width.max(columns_width + b.boxed.padding.left + b.boxed.padding.right);
+                    }
+                    m.new_h = el.height.max(Segment::flow_height(&segments) + padding);
                     m.blank = segments.is_empty();
                     m.content = Some(Arc::new(segments));
                 }
@@ -1686,7 +1704,8 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                     m.blank = m.symbol.is_none();
                 }
                 ElementKind::Content { segments, .. } => {
-                    m.new_h = el.height.max(Segment::flow_height(segments));
+                    let padding = m.component_box.map_or(0.0, |b| b.vertical_padding());
+                    m.new_h = el.height.max(Segment::flow_height(segments) + padding);
                     m.content = Some(segments.clone());
                 }
                 ElementKind::Crosstab(ct) => {
@@ -1819,7 +1838,13 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
     let mut out = BandLayout { height: limit.unwrap_or(height), printed_values, returns, ..Default::default() };
     let mut rest: Vec<Element> = Vec::new();
     let mut reprint: Vec<Element> = Vec::new();
+    // What an element leaves for the next page keeps its frame (a table or list with a box).
+    let mut boxed_from = (0, 0);
     for (i, el) in elements.iter().enumerate() {
+        if i > 0 {
+            rebox(&mut rest[boxed_from.0..], &mut reprint[boxed_from.1..], boxes[i - 1], &measured[i - 1]);
+        }
+        boxed_from = (rest.len(), reprint.len());
         let m = &mut measured[i];
         if !m.visible {
             // A blank element that removes its line still does where the band continues.
@@ -1989,7 +2014,8 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                         let all = m.content.take().unwrap_or_default();
                         let footers: Vec<Segment> = all.iter().filter(|s| s.footer).cloned().collect();
                         let segments: Vec<Segment> = all.iter().filter(|s| !s.footer).cloned().collect();
-                        let room = a - y;
+                        // A table's frame takes its top and bottom padding on every page.
+                        let room = a - y - m.component_box.map_or(0.0, |b| b.vertical_padding());
                         let fits_whole = Segment::flow_height(&segments) <= room + 1e-3;
                         // When the content continues on the next page, its page footer prints on
                         // this page too, so leave room for it.
@@ -2225,16 +2251,46 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                 let printed = || content.iter().flat_map(|c| c.iter()).filter(|s| !s.footer);
                 let content_h: f32 = printed().map(|s| s.height).sum();
                 let has_items = printed().any(|s| !s.items.is_empty());
-                let mark = (is_framed(&el.kind) && has_items)
-                    .then(|| open_mark(&mut out.items, el, Shape::Frame, None, x, y, w, content_h));
-                let mut top = y;
+                // A table or list styled with a box or a background: its frame takes them, the
+                // content inside its padding, the box drawn over the content
+                // (SubreportFillComponent.fill, BaseFillList, JRPdfExporter.exportFrame).
+                let framed = m.component_box.filter(|_| printed().next().is_some());
+                let (dx, dy) = framed.map_or((0.0, 0.0), |b| (b.boxed.padding.left, b.boxed.padding.top));
+                let mark = match framed {
+                    Some(b) => {
+                        let (fw, fh) = (b.width, content_h + b.vertical_padding());
+                        let mark = open_mark(&mut out.items, el, Shape::Frame, Some(b.boxed), x, y, fw, fh);
+                        if el.mode == Mode::Opaque {
+                            out.items.push(Laid {
+                                item: PrintItem::Rect {
+                                    x,
+                                    y,
+                                    w: fw,
+                                    h: fh,
+                                    fill: Some(el.backcolor),
+                                    stroke: None,
+                                    radius: 0.0,
+                                    path: false,
+                                },
+                                deferred: None,
+                            });
+                        }
+                        Some(mark)
+                    }
+                    None => (is_framed(&el.kind) && has_items)
+                        .then(|| open_mark(&mut out.items, el, Shape::Frame, None, x, y, w, content_h)),
+                };
+                let mut top = y + dy;
                 for seg in printed() {
                     for item in &seg.items {
                         let mut item = item.clone();
-                        translate(&mut item, x, top);
+                        translate(&mut item, x + dx, top);
                         out.items.push(Laid { item, deferred: None });
                     }
                     top += seg.height;
+                }
+                if let Some(b) = framed {
+                    box_items(&b.boxed, x, y, b.width, content_h + b.vertical_padding(), &mut out.items);
                 }
                 if let Some(mark) = mark {
                     close_mark(&mut out.items, mark);
@@ -2304,6 +2360,9 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
             ElementKind::Unsupported(_) => {}
         }
     }
+    if let Some(last) = elements.len().checked_sub(1) {
+        rebox(&mut rest[boxed_from.0..], &mut reprint[boxed_from.1..], boxes[last], &measured[last]);
+    }
     if limit.is_some() {
         if !rest.is_empty() {
             out.rest_reprints = !reprint.is_empty();
@@ -2312,6 +2371,22 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
         out.rest = Some(rest);
     }
     Ok(out)
+}
+
+/// Puts what a table or list with a box (`designed`, as it was read) leaves for the next page
+/// back in its frame: the component itself as it was read, the rest of its content with the
+/// frame's width as worked out on this page (`m`).
+fn rebox(rest: &mut [Element], reprint: &mut [Element], designed: Option<crate::table::ComponentBox>, m: &Measured) {
+    let Some(designed) = designed else { return };
+    for e in rest.iter_mut().chain(reprint.iter_mut()) {
+        let b = match e.kind {
+            ElementKind::Content { .. } => m.component_box.unwrap_or(designed),
+            ElementKind::Table(_) | ElementKind::List(_) => designed,
+            _ => continue,
+        };
+        let kind = std::mem::replace(&mut e.kind, ElementKind::Break);
+        e.kind = crate::table::wrap(kind, b, e.height);
+    }
 }
 
 /// Evaluates a barcode element's code and lays out its symbol (`None` for a null code).
@@ -3192,14 +3267,16 @@ fn place_cell(
 
 /// Fills a table component: the report Jasper builds from the printed columns, run like a
 /// subreport over the rows of the table's data source.
-fn run_table(le: &mut LayoutEnv, t: &TableElement, width: f32) -> Result<Vec<Segment>> {
+/// Returns its content and the width of its printed columns.
+fn run_table(le: &mut LayoutEnv, t: &TableElement, width: f32) -> Result<(Vec<Segment>, f32)> {
     let (scope, env) = (le.scope, le.env);
     let columns = crate::table::fill_columns(&t.columns, &mut |e| Ok(matches!(eval(e, scope, env)?, Value::Bool(true))))?;
     if columns.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), 0.0));
     }
+    let columns_width = columns.iter().map(|c| c.width).sum();
     let report = crate::table::report(t, &columns, width);
-    run_dataset_report(le, &t.run, &report, "table")
+    Ok((run_dataset_report(le, &t.run, &report, "table")?, columns_width))
 }
 
 /// Fills a report built for a table or list over the rows of its dataset run.

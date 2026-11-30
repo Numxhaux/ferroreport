@@ -1,0 +1,70 @@
+Tables and lists in a box of their own,,
+,Item,Qty
+,Item 01,8
+,Item 02,15
+,Item 03,22
+,Item 04,6
+,Item 05,13
+,Item 06,20
+,Item 07,4
+,Item 08,11
+,Item 09,18
+,Item 10,2
+,Item 11,9
+,Item 12,16
+,Item 13,23
+,Item 14,7
+,Item 15,14
+,Item 16,21
+,Item 17,5
+,Items on this page,units
+Item,,,Qty
+Item 18,,,12
+Item 19,,,19
+Item 20,,,3
+Item 21,,,10
+Item 22,,,17
+Item 23,,,1
+Item 24,,,8
+Item 25,,,15
+Item 26,,,22
+Item 27,,,6
+Item 28,,,13
+Item 29,,,20
+Item 30,,,4
+Items on this page,,,units
+"A table with its style's padding, cells with borders of their own:",,,
+,Bolts,120,
+,Washers,80,
+,Nuts,95,
+"A list with green sides, going on over the pages:",,
+,Item 01,8
+,Item 02,15
+,Item 03,22
+,Item 04,6
+,Item 05,13
+,Item 06,20
+,Item 07,4
+,Item 08,11
+,Item 09,18
+,Item 10,2
+,Item 11,9
+,Item 12,16
+,Item 13,23
+,Item 14,7
+,Item 15,14
+,Item 16,21
+,Item 17,5
+,Item 18,12
+,Item 19,19
+Item 20,3
+Item 21,10
+Item 22,17
+Item 23,1
+Item 24,8
+Item 25,15
+Item 26,22
+Item 27,6
+Item 28,13
+Item 29,20
+Item 30,4

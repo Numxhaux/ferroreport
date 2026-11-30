@@ -365,3 +365,103 @@ pub fn chart_report(chart: crate::chart::ChartElement, run: &DatasetRun, width: 
         warnings: Vec::new(),
     }
 }
+
+/// The box of a table or list component (see [`COMPONENT_BOX`]): JasperReports prints the
+/// component in a frame styled as the element (`SubreportFillComponent`, `BaseFillList`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct ComponentBox {
+    pub boxed: BoxStyle,
+    /// The frame's width, or the least it can be: a table's frame is as wide as the element, or
+    /// as its printed columns and its left and right padding when that is wider (as
+    /// JasperReports 6 prints it; 7 leaves the element's width out); a list's is the element's.
+    pub width: f32,
+    /// A table: its top and bottom padding add to its height. A list's frame is only as tall
+    /// as its contents (the padding moves them down, past the frame's bottom).
+    pub table: bool,
+}
+
+impl ComponentBox {
+    /// The room the frame's padding takes up and down.
+    pub fn vertical_padding(&self) -> f32 {
+        if self.table {
+            self.boxed.padding.top + self.boxed.padding.bottom
+        } else {
+            0.0
+        }
+    }
+}
+
+/// Whether a component styled with `boxed` and `mode` is printed in a frame of its own (a frame
+/// with nothing to draw and no padding prints the same as none).
+pub(crate) fn needs_box(boxed: &BoxStyle, mode: Mode) -> bool {
+    let p = boxed.padding;
+    mode == Mode::Opaque
+        || [boxed.top, boxed.left, boxed.bottom, boxed.right].iter().any(|pen| pen.width > 0.0)
+        || [p.top, p.left, p.bottom, p.right].iter().any(|v| *v != 0.0)
+}
+
+/// `kind` (a table, a list or the rest of one) wrapped with its box: a frame with the box, whose
+/// only child is the component, marked with [`COMPONENT_BOX`] (its width: the least width of the
+/// frame).
+pub(crate) fn wrap(kind: ElementKind, b: ComponentBox, height: f32) -> ElementKind {
+    let carrier = Element {
+        key: Some(format!("{COMPONENT_BOX} {}", if b.table { "table" } else { "list" })),
+        x: 0.0,
+        y: 0.0,
+        width: b.width,
+        height,
+        position_type: PositionType::Fix,
+        stretch_type: StretchType::NoStretch,
+        mode: Mode::Transparent,
+        forecolor: Color::BLACK,
+        backcolor: Color { r: 255, g: 255, b: 255 },
+        print_when: None,
+        remove_line_when_blank: false,
+        print_when_detail_overflows: false,
+        print_repeated_values: true,
+        print_in_first_whole_band: false,
+        print_when_group_changes: None,
+        conditional: None,
+        tag: None,
+        link: None,
+        kind,
+    };
+    ElementKind::Frame { children: vec![carrier], boxed: b.boxed }
+}
+
+/// A component wrapped by [`wrap`]: the component and its box.
+pub(crate) fn unwrap(kind: &ElementKind) -> Option<(&ElementKind, ComponentBox)> {
+    let ElementKind::Frame { children, boxed } = kind else { return None };
+    let [carrier] = children.as_slice() else { return None };
+    let what = carrier.key.as_deref()?.strip_prefix(COMPONENT_BOX)?.trim();
+    if !matches!(carrier.kind, ElementKind::Table(_) | ElementKind::List(_) | ElementKind::Content { .. }) {
+        return None;
+    }
+    Some((&carrier.kind, ComponentBox { boxed: *boxed, width: carrier.width, table: what == "table" }))
+}
+
+/// `el` with `kind` in place of its own.
+pub(crate) fn with_kind(el: &Element, kind: ElementKind) -> Element {
+    Element {
+        key: el.key.clone(),
+        x: el.x,
+        y: el.y,
+        width: el.width,
+        height: el.height,
+        position_type: el.position_type,
+        stretch_type: el.stretch_type,
+        mode: el.mode,
+        forecolor: el.forecolor,
+        backcolor: el.backcolor,
+        print_when: el.print_when.clone(),
+        remove_line_when_blank: el.remove_line_when_blank,
+        print_when_detail_overflows: el.print_when_detail_overflows,
+        print_repeated_values: el.print_repeated_values,
+        print_in_first_whole_band: el.print_in_first_whole_band,
+        print_when_group_changes: el.print_when_group_changes.clone(),
+        conditional: el.conditional.clone(),
+        tag: el.tag,
+        link: el.link.clone(),
+        kind,
+    }
+}
