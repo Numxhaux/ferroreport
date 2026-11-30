@@ -4,6 +4,13 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 [semantic versioning](https://semver.org); what that covers is in the README under
 [Stability](README.md#stability).
 
+## Unreleased
+
+- Examples: runnable Spring Boot and Quarkus invoice services in `examples/integrations/`, each
+  serving `/invoices/1` as PDF or Excel through the Java binding, with Maven wrappers for
+  Linux, macOS and Windows. CI packages and starts both apps and downloads both formats from each.
+  Thanks to @hnln9063.
+
 ## 1.4.0
 
 Number and date formats for French, Portuguese, Italian, German and every Spanish-speaking
