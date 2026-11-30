@@ -1651,9 +1651,12 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                     m.children = Some(inner);
                     m.icon_label = Some((settings, prepared));
                 }
-                ElementKind::Frame { children, .. } => {
-                    let inner = layout_elements(le, children, el.height, None)?;
-                    m.new_h = el.height.max(inner.height);
+                ElementKind::Frame { children, boxed } => {
+                    // The children are laid out inside the frame's top and bottom padding, and
+                    // the frame is as tall as they need plus that padding (JRFillFrame).
+                    let (top, bottom) = (boxed.padding.top, boxed.padding.bottom);
+                    let inner = layout_elements(le, children, (el.height - top - bottom).max(0.0), None)?;
+                    m.new_h = el.height.max(inner.height + top + bottom);
                     printed_values.extend(inner.printed_values.iter().cloned());
                     returns.extend(inner.returns.iter().cloned());
                     m.children = Some(inner);
@@ -1936,7 +1939,11 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                         h = a - y;
                     }
                     ElementKind::Frame { children, boxed } => {
-                        let inner = layout_elements(le, children, el.height, Some(a - y))?;
+                        // The room for the children leaves out the frame's top and bottom
+                        // padding, on every page the frame is printed on.
+                        let (top, bottom) = (boxed.padding.top, boxed.padding.bottom);
+                        let design = (el.height - top - bottom).max(0.0);
+                        let inner = layout_elements(le, children, design, Some(a - y - top - bottom))?;
                         h = a - y;
                         if let Some(mut pending) = inner.rest.clone() {
                             // The continuation has no top border, the printed part no bottom one.
@@ -2166,14 +2173,21 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                     Some((inner, b)) => (Some(inner), b),
                     None => (m.children.take(), *boxed),
                 };
+                // Exporters offset a frame's elements by its left and top padding
+                // (JRAbstractExporter.setFrameElementsOffset); an icon label's fields are
+                // already placed inside its padding.
+                let (dx, dy) = match crate::iconlabel::of(children) {
+                    Some(_) => (x, y),
+                    None => (x + frame_box.padding.left, y + frame_box.padding.top),
+                };
                 if let Some(inner) = inner {
                     out.has_break |= inner.has_break;
                     out.has_column_break |= inner.has_column_break;
                     for mut laid in inner.items {
-                        translate(&mut laid.item, x, y);
+                        translate(&mut laid.item, dx, dy);
                         if let Some(d) = &mut laid.deferred {
-                            d.x += x;
-                            d.y += y;
+                            d.x += dx;
+                            d.y += dy;
                         }
                         out.items.push(laid);
                     }
