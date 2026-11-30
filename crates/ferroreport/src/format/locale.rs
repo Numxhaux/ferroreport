@@ -401,7 +401,8 @@ impl Locale {
 
     /// Resolves a Java-style locale tag (`en_US`, `es-DO`, `es`). Unknown tags fall back to `en_US`.
     pub fn from_tag(tag: &str) -> &'static Locale {
-        let norm = tag.replace('-', "_");
+        let Some((language, country)) = split_tag(tag) else { return &EN_US };
+        let norm = if country.is_empty() { language } else { format!("{language}_{country}") };
         match norm.as_str() {
             "es_DO" => &ES_DO,
             "es_MX" => &ES_MX,
@@ -1103,6 +1104,22 @@ mod tests {
         // Liechtenstein writes numbers as Switzerland does; Luxembourg and Belgium as Germany.
         assert_eq!(Locale::from_tag("de_LI").tag, "de_CH");
         assert_eq!(Locale::from_tag("de_LU").tag, "de_DE");
+    }
+
+    #[test]
+    fn locale_tags_are_case_insensitive() {
+        use crate::format::format_value;
+        use crate::value::Value;
+        for (alias, canonical) in [("ES", "es"), ("es-es", "es_ES"), ("DE-ch", "de_CH"), ("de_CH", "de_CH")] {
+            let aliased = Locale::from_tag(alias);
+            let expected = Locale::from_tag(canonical);
+            assert_eq!(aliased.tag, canonical, "{alias}");
+            assert_eq!(
+                format_value(&Value::Double(-1234567.5), Some("#,##0.00"), aliased),
+                format_value(&Value::Double(-1234567.5), Some("#,##0.00"), expected),
+                "{alias}"
+            );
+        }
     }
 
     #[test]
