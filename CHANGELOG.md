@@ -41,7 +41,6 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 - `ferroreport doctor` reports the images a template names by path (`"logo.webp"`) that cannot
   be drawn: an unsupported format, or a remote URL. It looks for them next to the template and
   in the folders given with `-r`, as `render` does.
-
 - Examples: runnable Spring Boot and Quarkus invoice services in `examples/integrations/`, each
   serving `/invoices/1` as PDF or Excel through the Java binding, with Maven wrappers for
   Linux, macOS and Windows. CI packages and starts both apps and downloads both formats from each.
