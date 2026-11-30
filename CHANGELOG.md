@@ -10,6 +10,17 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
   serving `/invoices/1` as PDF or Excel through the Java binding, with Maven wrappers for
   Linux, macOS and Windows. CI packages and starts both apps and downloads both formats from each.
   Thanks to @hnln9063.
+- Frames place their children inside their padding, as JasperReports does (#135): a frame's
+  elements are moved right and down by its left and top padding, a frame that stretches is as
+  tall as its contents plus its top and bottom padding, and a frame split across pages keeps
+  that padding on every page (its contents stop above the bottom padding and start again below
+  the top padding). Table and crosstab cells, which are printed as frames, do the same. Before,
+  a frame's padding moved nothing, so a padded frame's contents were drawn over its padding and
+  a padded table cell's text sat in its top left corner. Templates without padded frames or
+  cells come out as before (all earlier fixtures render to the same bytes); icon labels were
+  already laid out inside their padding and are unchanged. New fixtures `66-frame-padding`,
+  `67-frame-padding-split` and `68-cell-padding` render as JasperReports 6.20.6 and 7.1.1 render
+  them.
 
 ## 1.4.0
 
