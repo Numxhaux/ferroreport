@@ -3,7 +3,7 @@
 Run this directory with Java 17 or newer:
 
 ```sh
-sh ./mvnw quarkus:dev
+./mvnw quarkus:dev
 ```
 
 The Java binding uses `FERROREPORT_BIN` if set, then looks for the engine on the
