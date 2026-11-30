@@ -352,7 +352,7 @@ ferroreport convert old.jrxml --to jrxml -o new.jrxml   # JRXML 6 -&gt; JRXML 7<
 
       <h2 id="cli">Línea de comandos</h2>
 <pre data-lang="usage">ferroreport render &lt;template.jrxml|template.ferro&gt; [options]
-ferroreport doctor &lt;template&gt;
+ferroreport doctor &lt;template&gt; [-r &lt;dir&gt;]...
 ferroreport convert &lt;template&gt; [-o &lt;output&gt;] [--to ferro|jrxml]
 ferroreport migrate &lt;folder|templates...&gt; [--report &lt;file.md|file.json&gt;] [--resources &lt;dir&gt;] [--strict] [--jasper &lt;lib&gt; [--keep &lt;dir&gt;] [--strict-pixels]] [--to ferro|jrxml --out &lt;dir&gt;]
 ferroreport serve [options]</pre>
@@ -395,7 +395,9 @@ ferroreport render invoice.jrxml -d rows.json \
   --font "Montserrat=fonts/Montserrat-Regular.ttf" --font "Montserrat=fonts/Montserrat-Bold.ttf:bold" \
   --resources ./brand</pre>
       <h3>doctor</h3>
-      <p>Muestra lo que usa una plantilla y si ferroreport la puede generar. Córrelo sobre una plantilla antes de depender de ella. Ver
+      <p>Muestra lo que usa una plantilla y si ferroreport la puede generar, imágenes incluidas: una imagen que la plantilla nombra por su
+        ruta (<code>"logo.webp"</code>), encontrada junto a ella o en las carpetas que se den con <code>-r</code>, se reporta cuando su
+        formato no se puede dibujar. Córrelo sobre una plantilla antes de depender de ella. Ver
         <a href="#check">Revisar una plantilla</a>.</p>
       <h3>convert</h3>
       <p>Reescribe una plantilla: JRXML (6 o 7) como <a href="#ferro"><code>.ferro</code></a>, <code>.ferro</code> como JRXML 7, o JRXML 6 como
@@ -409,9 +411,11 @@ ferroreport render invoice.jrxml -d rows.json \
         <code>--report migration.md</code> (o <code>.json</code>) escribe el resultado de cada plantilla. Con <code>--to ferro --out converted/</code>
         (o <code>--to jrxml</code>, para JRXML 7) también escribe cada plantilla convertida, en las mismas carpetas. Termina con 1 cuando una
         plantilla no se puede cargar, así que puede detener un build; con <code>--strict</code> también cuando una usa algo que todavía no está soportado,
-        se detiene al generarla sin filas, o difiere de JasperReports. <code>--strict-pixels</code> (con <code>--jasper</code>) también lo hace fallar
-        cuando una página de una plantilla que generan los dos motores es otra imagen, o cuando las páginas no se pudieron comparar (sin <code>pdftoppm</code>).
-        Una plantilla que uno de los motores no puede generar queda para <code>--strict</code>.</p>
+        se detiene al generarla sin filas, difiere de JasperReports, o no se comparó con él (con <code>--jasper</code>: JasperReports se
+        detuvo antes de llegar a ella, o una plantilla <code>.ferro</code> no se pudo escribir como JRXML para él; el resumen, el reporte y el
+        error nombran cada una y por qué). <code>--strict-pixels</code> (con <code>--jasper</code>) también lo hace fallar
+        cuando una página de una plantilla que generan los dos motores es otra imagen, cuando las páginas no se pudieron comparar (sin <code>pdftoppm</code>),
+        o cuando una plantilla no se comparó. Una plantilla que uno de los motores no puede generar queda para <code>--strict</code>.</p>
       <p>La <a href="migrate.html">guía de migración</a> lleva un proyecto de JasperReports por este proceso paso a paso.</p>
       <h3 id="migrate-jasper">Comparado con el propio JasperReports</h3>
       <p>Con <code>--jasper lib/</code>, la carpeta de tus jars de JasperReports (6 o 7, con sus dependencias, como los corre tu
@@ -760,7 +764,8 @@ std::fs::write("invoice.pdf", pdf)?;</pre>
       <p>Una plantilla nombra otros archivos por su ruta relativa: <code>"logo.png"</code> en la expresión de una imagen, <code>"lines.jasper"</code> en la
         expresión de un subreporte. ferroreport los busca en la carpeta de la plantilla, después en las carpetas de recursos que agregas, y después entre los
         recursos que pasas en memoria. Una ruta nunca puede salir de esas carpetas, y las URL remotas no se descargan.</p>
-      <p>Las imágenes son PNG, JPEG o GIF (su primera imagen, con su color transparente). También pueden venir de los datos: un campo <code>byte[]</code> con contenido en base64, o un campo de texto con una
+      <p>Las imágenes son PNG, JPEG, GIF (su primera imagen, con su color transparente), TIFF (su primera página: grises, RGB, paleta, CMYK o YCbCr;
+        sin comprimir, PackBits, LZW, Deflate, JPEG o CCITT Grupo 4, como se suelen guardar escaneos y firmas) o SVG. También pueden venir de los datos: un campo <code>byte[]</code> con contenido en base64, o un campo de texto con una
         expresión en base64.</p>
       <p>Un subreporte recibe sus filas de un arreglo anidado en la fila del reporte principal:</p>
 <pre data-lang="json xml"># Fila del reporte principal
@@ -803,6 +808,10 @@ std::fs::write("invoice.pdf", pdf)?;</pre>
         variables del subdataset. Las filas vienen de la expresión de la fuente de datos o, cuando el dataset run pasa <code>$P{REPORT_CONNECTION}</code>, de la consulta SQL del subdataset en la base de datos del reporte.</p>
       <p>Las listas (<code>jr:list</code>) usan el mismo <code>datasetRun</code>: el contenido de la lista se repite por cada fila, una
         debajo de otra, y sigue en la página siguiente cuando no cabe.</p>
+      <p>El estilo del elemento de la tabla o la lista la enmarca, como en JasperReports: su borde se dibuja alrededor de la parte de
+        la tabla en cada página (tan alto como esa parte, tan ancho como el elemento o como las columnas cuando son más anchas), su
+        fondo rellena ese marco y su relleno (padding) mete las filas hacia adentro. En Excel, Word y OpenDocument el borde va a las
+        celdas de los bordes del marco.</p>
 
       <h2 id="crosstabs">Crosstabs</h2>
       <p>Los crosstabs (tablas cruzadas) hechos en Jaspersoft Studio salen como en JasperReports. Las filas vienen del propio reporte (pon el crosstab
@@ -1120,6 +1129,11 @@ ferroreport.render_to_file("sales.jrxml", "sales.pdf", rows)</pre>
       <h2 id="locale">Locale y fechas</h2>
       <p>El locale decide cómo se escriben patrones como <code>#,##0.00</code> y <code>dd MMMM yyyy</code>: los separadores decimales y de
         miles, los nombres de los meses y de los días. Soportados: <code>en_US</code>, <code>es_DO</code>, <code>es_MX</code>, <code>es_ES</code>, <code>es_AR</code>, <code>es_CO</code>, <code>es_CL</code>, <code>es_PE</code> (y los otros países hispanohablantes), <code>fr</code>, <code>fr_FR</code>, <code>fr_BE</code>, <code>fr_CA</code>, <code>fr_CH</code>, <code>fr_LU</code>, <code>fr_MA</code>, <code>fr_SN</code> (y las otras regiones francesas), <code>pt</code>, <code>pt_BR</code>, <code>pt_PT</code>, <code>it</code>, <code>it_IT</code>, <code>it_CH</code>, <code>de</code>, <code>de_DE</code>, <code>de_AT</code>, <code>de_CH</code>.</p>
+      <p>Una etiqueta sin datos propios se escribe con los del locale más cercano (<code>fr_MC</code> con los de <code>fr_FR</code>,
+        <code>pt_AO</code> con los de <code>pt_PT</code>, un idioma que no está en la lista con los de <code>en_US</code>) pero sigue siendo
+        el locale del reporte, como en JasperReports: <code>$P{REPORT_LOCALE}</code> es <code>fr_MC</code> (su <code>getCountry()</code> es
+        <code>MC</code>, su <code>getDisplayName($P{REPORT_LOCALE})</code> <code>français (Monaco)</code>), <code>$R{key}</code> lee <code>messages_fr_MC.properties</code>,
+        luego <code>messages_fr</code> y luego <code>messages</code>, y un PDF etiquetado está en <code>fr-MC</code>.</p>
       <p>Las fechas se conservan tal como están escritas, sin conversión de zona horaria. <code>new Date()</code> en una expresión es la hora actual, salvo que
         la fijes con <code>now</code>, lo que hace que la salida sea igual byte por byte cada vez.</p>
 
@@ -1181,7 +1195,7 @@ invoice.jrxml: report `invoice`
 
       <h2 id="support">Qué está soportado</h2>
       <p>Bandas y saltos de página, grupos y variables, frames, imágenes, subreportes, tablas (<code>jr:table</code>), listas (<code>jr:list</code>), crosstabs, todos los tipos de gráfico de JasperReports, códigos de barras (QR, DataMatrix, PDF417, Code 128, EAN-128, Code 39, EAN-13, EAN-8, UPC-A, UPC-E, Interleaved 2 of 5, Codabar, POSTNET, Royal Mail, USPS Intelligent Mail, y todos los tipos del componente Barbecue menos PostNet), enlaces, anclas y marcadores, campos de formulario PDF, icon labels, texto con estilos, HTML y RTF, sangrías de párrafo y tabulaciones,
-        rotación, varias columnas en cualquiera de los dos órdenes de impresión, estilos condicionales y plantillas de estilos, imágenes PNG, JPEG, GIF y SVG (también RealHeight y RealSize), datos de JSON o de bases de datos SQL, expresiones Groovy y la librería de funciones de JasperReports, desde plantillas JRXML 6, JRXML 7 o
+        rotación, varias columnas en cualquiera de los dos órdenes de impresión, estilos condicionales y plantillas de estilos, imágenes PNG, JPEG, GIF, TIFF y SVG (también RealHeight y RealSize), datos de JSON o de bases de datos SQL, expresiones Groovy y la librería de funciones de JasperReports, desde plantillas JRXML 6, JRXML 7 o
         <code>.ferro</code>, exportado a PDF (etiquetado, PDF/UA-1; PDF/A-2 y PDF/A-3 con adjuntos; cifrado; firmado), Excel, Word, PowerPoint, OpenDocument (ODS, ODT), CSV o HTML. La
         <a href="https://github.com/cristianEncarnacion/ferroreport#compatibility">tabla de compatibilidad</a> del repositorio (en inglés) lista cada
         función y lo que todavía falta, y <code>ferroreport doctor</code> da la respuesta para tu propia plantilla.</p>

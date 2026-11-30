@@ -19,7 +19,7 @@ or .ferro templates, no JVM required
 
 USAGE:
     ferroreport render <template.jrxml|template.ferro> [OPTIONS]
-    ferroreport doctor <template.jrxml|template.ferro>
+    ferroreport doctor <template.jrxml|template.ferro> [-r <dir>]...
     ferroreport serve [OPTIONS]
     ferroreport convert <template> [-o <output>] [--to ferro|jrxml]
     ferroreport migrate <folder|template...> [--report <file.md|file.json>] [--resources <folder>] [--strict] [--jasper <lib> [--keep <folder>] [--strict-pixels]] [--to ferro|jrxml --out <folder>]
@@ -106,11 +106,14 @@ MIGRATE:
     differs when over 0.15% of its ink does); the worst page is given. --keep <folder>
     keeps both PDFs and CSVs of each, and the diff picture of each page that differs (red: only
     JasperReports, blue: only ferroreport). Nothing is written next to your templates.
+    A template that loads but was not compared (JasperReports stopped before it, or a .ferro
+    template could not be written as JRXML for it) is listed as not compared, with why.
     Exits with 1 when a template cannot be loaded; with --strict, also when one uses something
-    not supported yet, stops when rendered with no rows, or differs from JasperReports (pages,
-    texts and numbers). --strict-pixels (with --jasper) also exits with 1 when a page of a
-    template both engines render is a different picture, or when the pictures could not be
-    compared (no pdftoppm). A template one engine cannot render is left to --strict.
+    not supported yet, stops when rendered with no rows, differs from JasperReports (pages,
+    texts and numbers), or was not compared with it. --strict-pixels (with --jasper) also exits
+    with 1 when a page of a template both engines render is a different picture, when the
+    pictures could not be compared (no pdftoppm), or when a template was not compared. A
+    template one engine cannot render is left to --strict.
 
 CONVERT:
     Rewrites a template: JRXML (JasperReports 6 or 7) as a .ferro template, ferroreport's own
@@ -289,6 +292,9 @@ struct Checked {
     file: PathBuf,
     /// What JasperReports made of it next to ferroreport (`--jasper`).
     jasper: Option<Compared>,
+    /// With `--jasper`, why a template that loads was not compared with JasperReports (its
+    /// `.ferro` source could not be written as JRXML, or JasperReports stopped before it).
+    not_compared: Option<String>,
 }
 
 /// One template rendered by both engines with the same rows.
@@ -344,7 +350,7 @@ fn compare_with_jasper(
     let program = work.join("MigrateCheck.java");
     std::fs::write(&program, include_str!("MigrateCheck.java")).map_err(|e| format!("{}: {e}", program.display()))?;
     let mut jobs = String::new();
-    for (i, r) in results.iter().enumerate() {
+    for (i, r) in results.iter_mut().enumerate() {
         if r.error.is_some() {
             continue;
         }
@@ -361,7 +367,10 @@ fn compare_with_jasper(
             let source = std::fs::read_to_string(&r.file).map_err(|e| format!("{}: {e}", r.file.display()))?;
             match ferro_to_jrxml(&source, source_dir) {
                 Ok(jrxml) => std::fs::write(&template, jrxml).map_err(|e| format!("{}: {e}", template.display()))?,
-                Err(_) => continue,
+                Err(e) => {
+                    r.not_compared = Some(format!("it could not be written as JRXML for JasperReports: {e}"));
+                    continue;
+                }
             }
         }
         let (rows, params) = data_beside(&r.file);
@@ -415,12 +424,33 @@ fn compare_with_jasper(
         let _ = std::io::Read::read_to_string(&mut e, &mut stderr);
     }
     let status = child.wait().map_err(|e| format!("java: {e}"))?;
+    let mut why = stderr.lines().filter(|l| !l.starts_with("Picked up") && !l.trim().is_empty());
     if answered.is_empty() && !status.success() {
-        let why: Vec<&str> = stderr.lines().filter(|l| !l.starts_with("Picked up") && !l.trim().is_empty()).take(6).collect();
+        let why: Vec<&str> = why.take(6).collect();
         return Err(format!("JasperReports could not be run from {}:\n{}", lib.display(), why.join("\n")).into());
     }
+    // A template it never answered for (the JVM crashed or was killed partway through) is not
+    // compared: said so, and failed by --strict, rather than left out without a word.
+    let unanswered = if status.success() {
+        "JasperReports gave no answer for it".to_string()
+    } else {
+        let how = status.code().map_or_else(|| format!("java ended by {status}"), |c| format!("java exited with code {c}"));
+        match why.next() {
+            Some(line) => {
+                let line: String = line.trim().chars().take(200).collect();
+                format!("JasperReports stopped before it ({how}: {line})")
+            }
+            None => format!("JasperReports stopped before it ({how})"),
+        }
+    };
     for (i, r) in results.iter_mut().enumerate() {
-        let Some((ok, pages, ms, message)) = answered.remove(&i) else { continue };
+        if r.error.is_some() || r.not_compared.is_some() {
+            continue;
+        }
+        let Some((ok, pages, ms, message)) = answered.remove(&i) else {
+            r.not_compared = Some(unanswered.clone());
+            continue;
+        };
         let dir = work.join(i.to_string());
         let (rows_file, params_file) = data_beside(&r.file);
         let mut compared = Compared {
@@ -607,6 +637,7 @@ fn migrate(args: &[String]) -> CliResult {
                     converted: None,
                     file: file.clone(),
                     jasper: None,
+                    not_compared: None,
                 });
                 continue;
             }
@@ -643,6 +674,7 @@ fn migrate(args: &[String]) -> CliResult {
             converted: None,
             file: file.clone(),
             jasper: None,
+            not_compared: None,
         };
         match renderer.parse(&source) {
             Err(e) => checked.error = Some(e.to_string()),
@@ -743,12 +775,18 @@ fn migrate(args: &[String]) -> CliResult {
         if let Some(c) = &r.jasper {
             println!("    {}", describe(c));
         }
+        if let Some(why) = &r.not_compared {
+            println!("    not compared with JasperReports: {why}");
+        }
     }
     println!(
         "\n{} templates: {ready} supported, {data_only} supported once you pass the rows their non-SQL query gave, {partial} use features not supported yet, {failed} cannot be loaded; {render_fail} stop when rendered with no rows (they may need rows, parameters or pictures)",
         results.len()
     );
     let compared: Vec<&Compared> = results.iter().filter_map(|r| r.jasper.as_ref()).collect();
+    // Templates that load but were left out of the comparison: --strict fails on them.
+    let not_compared: Vec<(&str, &str)> =
+        results.iter().filter_map(|r| Some((r.path.as_str(), r.not_compared.as_deref()?))).collect();
     // The page that differs most of all, in the share of its ink tools/compare.py gives.
     let pictured: Vec<(&Checked, &pixels::Pictures)> =
         results.iter().filter_map(|r| Some((r, r.jasper.as_ref()?.pictures.as_ref()?))).collect();
@@ -778,8 +816,9 @@ fn migrate(args: &[String]) -> CliResult {
             .iter()
             .filter(|c| c.jasper_error.is_none() && c.ours_error.is_none())
             .fold((0.0, 0.0), |(a, b), c| (a + c.jasper_ms, b + c.ours_ms));
+        let left_out = if not_compared.is_empty() { String::new() } else { format!(", {} not compared", not_compared.len()) };
         println!(
-            "compared with JasperReports: {same} the same pages and text, {differ} differ, {jasper_failed} JasperReports could not render; filling and writing the PDFs took JasperReports {:.0} ms in all (its first template includes starting up), ferroreport {:.0} ms",
+            "compared with JasperReports: {same} the same pages and text, {differ} differ, {jasper_failed} JasperReports could not render{left_out}; filling and writing the PDFs took JasperReports {:.0} ms in all (its first template includes starting up), ferroreport {:.0} ms",
             theirs,
             ours
         );
@@ -798,6 +837,7 @@ fn migrate(args: &[String]) -> CliResult {
                         "unsupported": r.warnings, "elements": r.elements,
                         "rendersWithoutRows": r.error.is_none() && r.render.is_none(), "renderError": r.render,
                         "converted": r.converted,
+                        "jasperNotCompared": r.not_compared,
                         "jasper": r.jasper.as_ref().map(|c| serde_json::json!({
                             "same": c.same(), "rows": c.rows,
                             "jasperError": c.jasper_error, "ferroreportError": c.ours_error,
@@ -824,7 +864,8 @@ fn migrate(args: &[String]) -> CliResult {
             });
             serde_json::to_string_pretty(&serde_json::json!({
                 "templates": results.len(), "supported": ready, "supportedWithRows": data_only, "partial": partial, "failed": failed,
-                "pixels": pictures, "results": list
+                "pixels": pictures,
+                "notCompared": jasper.is_some().then_some(not_compared.len()), "results": list
             }))?
         } else {
             let mut md = format!(
@@ -836,6 +877,16 @@ fn migrate(args: &[String]) -> CliResult {
                 let at = md.find("\n\n| Template").unwrap_or(md.len());
                 md.insert_str(at, &format!("\n\n{}.", capitalize(line)));
             }
+            if !not_compared.is_empty() {
+                let at = md.find("\n\n| Template").unwrap_or(md.len());
+                md.insert_str(
+                    at,
+                    &format!(
+                        "\n\n**{}** template(s) were not compared with JasperReports; their notes say why.",
+                        not_compared.len()
+                    ),
+                );
+            }
             for r in &results {
                 let (_, result) = status(r);
                 let mut notes: Vec<String> = r.error.iter().cloned().collect();
@@ -845,6 +896,9 @@ fn migrate(args: &[String]) -> CliResult {
                 }
                 if let Some(c) = &r.jasper {
                     notes.push(describe(c));
+                }
+                if let Some(why) = &r.not_compared {
+                    notes.push(format!("not compared with JasperReports: {why}"));
                 }
                 let notes = notes.join("; ").replace('|', "\\|").replace('\n', " ");
                 md.push_str(&format!("| `{}` | {} | {result} | {notes} |\n", r.path, r.version));
@@ -858,25 +912,50 @@ fn migrate(args: &[String]) -> CliResult {
         return Err(format!("{failed} template(s) cannot be loaded").into());
     }
     let different = compared.iter().filter(|c| !c.same() && c.jasper_error.is_none()).count();
-    if strict && (partial > 0 || render_fail > 0 || different > 0) {
-        return Err(format!(
-            "--strict: {partial} template(s) use features not supported yet, {render_fail} stop when rendered with no rows, {different} differ from JasperReports"
-        )
-        .into());
+    if strict {
+        strict_check(partial, render_fail, different, &not_compared)?;
     }
     if strict_pixels {
         let checked: Vec<(&str, &Compared)> =
             results.iter().filter_map(|r| Some((r.path.as_str(), r.jasper.as_ref()?))).collect();
-        strict_pixels_check(&checked)?;
+        strict_pixels_check(&checked, &not_compared)?;
     }
     Ok(())
 }
 
+/// What `--strict` says, from the counts of templates that use features not supported yet,
+/// stop when rendered with no rows or differ from JasperReports, and the templates (with why)
+/// that load but were not compared with JasperReports under `--jasper`: a template left out of
+/// the comparison fails it, since nothing shows it comes out the same.
+fn strict_check(partial: usize, render_fail: usize, different: usize, not_compared: &[(&str, &str)]) -> Result<(), String> {
+    if partial == 0 && render_fail == 0 && different == 0 && not_compared.is_empty() {
+        return Ok(());
+    }
+    let mut message = format!(
+        "--strict: {partial} template(s) use features not supported yet, {render_fail} stop when rendered with no rows, {different} differ from JasperReports"
+    );
+    if !not_compared.is_empty() {
+        message.push_str(&format!(", {} were not compared with JasperReports:", not_compared.len()));
+        for (path, why) in not_compared {
+            message.push_str(&format!("\n  {path}: {why}"));
+        }
+    }
+    Err(message)
+}
+
 /// What `--strict-pixels` says of the templates compared with JasperReports: `Err` with the
-/// templates whose pages are a different picture (each with its worst page and share), or with
-/// why the pictures could not be compared. A template either engine could not render is left
-/// to the other checks.
-fn strict_pixels_check(compared: &[(&str, &Compared)]) -> Result<(), String> {
+/// templates that were not compared at all (`not_compared`, with why), with the templates whose
+/// pages are a different picture (each with its worst page and share), or with why the pictures
+/// could not be compared. A template either engine could not render is left to the other checks.
+fn strict_pixels_check(compared: &[(&str, &Compared)], not_compared: &[(&str, &str)]) -> Result<(), String> {
+    if !not_compared.is_empty() {
+        let list: Vec<String> = not_compared.iter().map(|(path, why)| format!("{path}: {why}")).collect();
+        return Err(format!(
+            "--strict-pixels: {} template(s) were not compared with JasperReports:\n  {}",
+            list.len(),
+            list.join("\n  ")
+        ));
+    }
     let rendered = || compared.iter().filter(|(_, c)| c.jasper_error.is_none() && c.ours_error.is_none());
     let not_compared: Vec<String> = rendered()
         .filter(|(_, c)| c.pictures.is_none())
@@ -1446,6 +1525,12 @@ fn count_elements(band: &Band, counts: &mut std::collections::BTreeMap<String, u
                 ElementKind::Line { .. } => "line".into(),
                 ElementKind::Rectangle { .. } => "rectangle".into(),
                 ElementKind::Ellipse { .. } => "ellipse".into(),
+                // A table or list in the frame that carries its box is counted as itself.
+                ElementKind::Frame { children, .. } if matches!(children.as_slice(), [c] if c.key.as_deref().is_some_and(|k| k.starts_with(ferroreport::model::COMPONENT_BOX))) =>
+                {
+                    walk(children, counts);
+                    continue;
+                }
                 ElementKind::Frame { children, .. } => {
                     walk(children, counts);
                     "frame".into()
@@ -1470,7 +1555,17 @@ fn doctor(args: &[String]) -> CliResult {
     let path = args.first().ok_or("missing template path")?;
     let source = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
     let dir = Path::new(path).parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    let report: Report = match Renderer::new().resource_dir(dir).parse(&source) {
+    // Resource folders, as `render -r` takes them: where the template's images are looked for.
+    let mut roots = vec![dir.to_path_buf()];
+    let mut it = args[1..].iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "-r" | "--resources" => roots.push(PathBuf::from(it.next().ok_or("-r needs a folder")?)),
+            other => return Err(format!("unknown doctor option `{other}`").into()),
+        }
+    }
+    let renderer = roots.iter().fold(Renderer::new(), |r, root| r.resource_dir(root));
+    let report: Report = match renderer.parse(&source) {
         Ok(r) => r,
         Err(e) => {
             println!("✗ {path}: cannot be loaded\n  {e}");
@@ -1525,15 +1620,52 @@ fn doctor(args: &[String]) -> CliResult {
     }
     let list: Vec<String> = counts.iter().map(|(k, v)| format!("{k} ×{v}")).collect();
     println!("  elements: {}", if list.is_empty() { "none".into() } else { list.join(", ") });
-    if report.warnings.is_empty() {
+    // Pictures the template names itself, found next to it, whose format cannot be drawn.
+    let mut issues = report.warnings.clone();
+    let mut images = ferroreport::image::ImageStore::new();
+    for root in &roots {
+        images.add_root(root);
+    }
+    let mut locations = std::collections::BTreeSet::new();
+    for b in bands
+        .into_iter()
+        .flatten()
+        .chain(&report.detail)
+        .chain(report.groups.iter().flat_map(|g| g.header.iter().chain(&g.footer)))
+    {
+        image_locations(&b.elements, &mut locations);
+    }
+    for location in locations {
+        if let Err(e @ ferroreport::Error::Unsupported(_)) = images.load_location(&location) {
+            let e = e.to_string();
+            issues.push(if e.contains(location.as_str()) { e } else { format!("image `{location}`: {e}") });
+        }
+    }
+    if issues.is_empty() {
         println!("✓ every feature used by this template is supported");
     } else {
-        println!("! {} issue(s):", report.warnings.len());
-        for w in &report.warnings {
+        println!("! {} issue(s):", issues.len());
+        for w in &issues {
             println!("  - {w}");
         }
     }
     Ok(())
+}
+
+/// The locations of the images whose expression is a string (`"logo.png"`), frames included.
+fn image_locations(els: &[ferroreport::model::Element], out: &mut std::collections::BTreeSet<String>) {
+    use ferroreport::expr::Expr;
+    for e in els {
+        match &e.kind {
+            ElementKind::Image(img) => {
+                if let Some(Expr::Lit(ferroreport::value::Value::Str(s))) = &img.expr {
+                    out.insert(s.to_string());
+                }
+            }
+            ElementKind::Frame { children, .. } => image_locations(children, out),
+            _ => {}
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1562,15 +1694,15 @@ mod tests {
     #[test]
     fn strict_pixels_passes_when_every_page_is_the_same_picture() {
         let same = compared(Some(pictures(0, 1, 0.001)), None);
-        assert_eq!(strict_pixels_check(&[("a.jrxml", &same), ("b.jrxml", &same)]), Ok(()));
-        assert_eq!(strict_pixels_check(&[]), Ok(()));
+        assert_eq!(strict_pixels_check(&[("a.jrxml", &same), ("b.jrxml", &same)], &[]), Ok(()));
+        assert_eq!(strict_pixels_check(&[], &[]), Ok(()));
     }
 
     #[test]
     fn strict_pixels_lists_the_templates_whose_pages_differ() {
         let same = compared(Some(pictures(0, 1, 0.0)), None);
         let differs = compared(Some(pictures(2, 3, 0.0244)), None);
-        let err = strict_pixels_check(&[("same.jrxml", &same), ("invoice.jrxml", &differs)]).unwrap_err();
+        let err = strict_pixels_check(&[("same.jrxml", &same), ("invoice.jrxml", &differs)], &[]).unwrap_err();
         assert!(err.contains("1 template(s)"), "{err}");
         assert!(err.contains("invoice.jrxml: 2 page(s) differ; the worst, page 3, 2.44% of its ink"), "{err}");
         assert!(!err.contains("same.jrxml"), "{err}");
@@ -1579,7 +1711,7 @@ mod tests {
     #[test]
     fn strict_pixels_fails_when_the_pictures_could_not_be_compared() {
         let unchecked = compared(None, Some("pdftoppm is not on the PATH"));
-        let err = strict_pixels_check(&[("a.jrxml", &unchecked)]).unwrap_err();
+        let err = strict_pixels_check(&[("a.jrxml", &unchecked)], &[]).unwrap_err();
         assert!(err.contains("could not be compared") && err.contains("pdftoppm is not on the PATH"), "{err}");
     }
 
@@ -1589,6 +1721,31 @@ mod tests {
         failed.jasper_error = Some("JRException".into());
         let mut ours = compared(None, None);
         ours.ours_error = Some("unsupported".into());
-        assert_eq!(strict_pixels_check(&[("a.jrxml", &failed), ("b.jrxml", &ours)]), Ok(()));
+        assert_eq!(strict_pixels_check(&[("a.jrxml", &failed), ("b.jrxml", &ours)], &[]), Ok(()));
+    }
+
+    #[test]
+    fn strict_pixels_fails_when_a_template_was_not_compared() {
+        let same = compared(Some(pictures(0, 1, 0.0)), None);
+        let err = strict_pixels_check(
+            &[("a.jrxml", &same)],
+            &[("b.jrxml", "JasperReports stopped before it (java exited with code 1)")],
+        )
+        .unwrap_err();
+        assert!(err.contains("1 template(s) were not compared"), "{err}");
+        assert!(err.contains("b.jrxml: JasperReports stopped before it"), "{err}");
+    }
+
+    #[test]
+    fn strict_fails_when_a_template_was_not_compared() {
+        assert_eq!(strict_check(0, 0, 0, &[]), Ok(()));
+        let err = strict_check(0, 0, 0, &[("b.ferro", "it could not be written as JRXML for JasperReports: x")]).unwrap_err();
+        assert!(err.contains("1 were not compared with JasperReports"), "{err}");
+        assert!(err.contains("\n  b.ferro: it could not be written as JRXML"), "{err}");
+        // Templates that were compared keep the message they had.
+        assert_eq!(
+            strict_check(1, 0, 2, &[]).unwrap_err(),
+            "--strict: 1 template(s) use features not supported yet, 0 stop when rendered with no rows, 2 differ from JasperReports"
+        );
     }
 }

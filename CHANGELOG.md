@@ -6,10 +6,67 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 
 ## Unreleased
 
+- `migrate --jasper`: a template that loads but is left out of the comparison (JasperReports
+  stopped partway through the folder, or a `.ferro` template could not be written as JRXML for
+  it) is no longer passed without a word. Each one gets a `not compared with JasperReports: <why>`
+  line; the summary adds `N not compared`; the Markdown report says how many and gives why in
+  each one's notes; the JSON report adds `notCompared` (the count, `null` without `--jasper`) and
+  `jasperNotCompared` per template (why, or `null`). `--strict` and `--strict-pixels` now exit
+  with 1 when any template was not compared, and name each one with why. Runs where every
+  template is compared print and exit as before.
+- Tables and lists: the box of the component element's style is drawn, as JasperReports draws
+  it. Its borders go around the part of the table or list on each page (as tall as that part,
+  as wide as the element, or as the table's columns when they are wider), over the cells' own
+  borders; its background fills that frame in PDF too (Excel already had it); a table's padding
+  moves its rows in and adds to its height on every page, a list's moves its contents. In Excel,
+  Word and OpenDocument the borders go to the cells on the frame's edges. JasperReports' table
+  sample (TableReport, a red border) now renders as 7.1.1 renders it, on both pages; it was
+  3.6% off. JasperReports 7 draws the box of a table narrower than its element only as wide as
+  the columns; ferroreport draws it as wide as the element, as 6.20.6 does. Tables and lists
+  whose style has no borders, padding or background render as before. New fixture
+  `69-table-box`: the same pixels as 6.20.6 and 7.1.1, and the same Excel and CSV as 6.20.6.
+- Images: TIFF, from files, base64 data or `byte[]` fields, in every output format: its first
+  page, in gray, RGB, palette, CMYK or YCbCr, 1 to 16 bits per sample (32 and 64-bit floating
+  point too), with its alpha channel; uncompressed, PackBits, LZW, Deflate, JPEG or CCITT
+  Group 4 (scanned documents and signatures), in strips or tiles, classic or BigTIFF. They come
+  out as JasperReports 7.1.1 draws them, pixel for pixel in 14 test files (JPEG-compressed ones
+  within 3 levels): gray of 8 bits or more brightened, as Java reads it as linear light, and CMYK
+  turned into RGB as Java does. JasperReports' `images` sample no longer fails on `marbles.tif`,
+  whose row comes out the same as JasperReports 6.20.6 and 7.1.1 draw it. PDF embeds the
+  pixels; Excel, Word, PowerPoint, OpenDocument and HTML get a PNG. Refused with an error: TIFF
+  compressed with old-style JPEG or CCITT Group 3, and tiled TIFF with each color in its own
+  plane whose tiles overhang the image. A broken or hostile file gives an error too, never a
+  crash, and images larger than 64 million pixels are refused as PNGs are. TIFF is read with the
+  `tiff` crate (MIT), a new dependency.
+- `ferroreport doctor` reports the images a template names by path (`"logo.webp"`) that cannot
+  be drawn: an unsupported format, or a remote URL. It looks for them next to the template and
+  in the folders given with `-r`, as `render` does.
 - Examples: runnable Spring Boot and Quarkus invoice services in `examples/integrations/`, each
   serving `/invoices/1` as PDF or Excel through the Java binding, with Maven wrappers for
   Linux, macOS and Windows. CI packages and starts both apps and downloads both formats from each.
   Thanks to @hnln9063.
+- Locales: a tag written with another locale's data (`fr_MC` with `fr_FR`'s, `pt_AO` with
+  `pt_PT`'s, `de_LU` with `de_DE`'s, an unknown language with `en_US`'s) keeps its own name, as
+  in JasperReports. `$P{REPORT_LOCALE}` is `fr_MC` (it was `fr_FR`), so `getCountry()` is `MC`
+  and `getDisplayName($P{REPORT_LOCALE})` is `français (Monaco)`; `$R{key}` reads
+  `messages_fr_MC.properties`, then `messages_fr`, then `messages` (it read `messages_fr_FR`);
+  a tagged PDF's language is `fr-MC`. A `REPORT_LOCALE` given as a parameter now picks the
+  resource bundle too, as in JasperReports. Numbers and dates are written as before.
+  `getDisplayName`, `getDisplayCountry` and their siblings name every country of a Spanish,
+  French, Portuguese, Italian or German locale Java has, in English, Spanish and the locale's
+  own language (`Monaco`, `La Réunion`, `Angola`, `Luxemburg`), as Java 21 does; they wrote the
+  code (`MC`) before.
+- Frames place their children inside their padding, as JasperReports does (#135): a frame's
+  elements are moved right and down by its left and top padding, a frame that stretches is as
+  tall as its contents plus its top and bottom padding, and a frame split across pages keeps
+  that padding on every page (its contents stop above the bottom padding and start again below
+  the top padding). Table and crosstab cells, which are printed as frames, do the same. Before,
+  a frame's padding moved nothing, so a padded frame's contents were drawn over its padding and
+  a padded table cell's text sat in its top left corner. Templates without padded frames or
+  cells come out as before (all earlier fixtures render to the same bytes); icon labels were
+  already laid out inside their padding and are unchanged. New fixtures `66-frame-padding`,
+  `67-frame-padding-split` and `68-cell-padding` render as JasperReports 6.20.6 and 7.1.1 render
+  them.
 
 ## 1.4.0
 

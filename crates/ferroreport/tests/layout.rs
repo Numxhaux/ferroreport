@@ -1,6 +1,6 @@
 //! Band layout rules checked against JasperReports 7.1.1 on small templates: blank elements
 //! that give their space back, elements printed again where a band continues, and how icon
-//! labels lay out their label and icon.
+//! labels lay out their label and icon, and frames place their children inside their padding.
 
 use ferroreport::print::{PrintItem, PrintText};
 use ferroreport::Renderer;
@@ -203,4 +203,115 @@ fn icon_labels_align_their_label_and_icon() {
     assert_eq!(icons.len(), 2, "{all:?}");
     assert!((icons[0].0 - 105.0).abs() < 0.01 && (icons[0].1 - (62.68 - big)).abs() < 0.05, "{icons:?}");
     assert!((icons[1].0 - 278.0).abs() < 0.01 && (icons[1].1 - (88.68 - big)).abs() < 0.05, "{icons:?}");
+}
+
+/// Every line of text a fixture prints, with its own rows: (page, x, baseline, text).
+fn fixture_lines(name: &str) -> Vec<(usize, f32, f32, String)> {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures").join(name);
+    let report = ferroreport::parse(&std::fs::read_to_string(dir.join("report.jrxml")).unwrap()).unwrap();
+    let data =
+        std::fs::read_to_string(dir.join("data.json")).map_or(serde_json::json!([]), |s| serde_json::from_str(&s).unwrap());
+    let records = ferroreport::data::records_from_json(&report, &data).unwrap();
+    let doc = Renderer::new().fill(&report, &records, Default::default()).unwrap();
+    fn walk(item: &PrintItem, page: usize, out: &mut Vec<(usize, f32, f32, String)>) {
+        match item {
+            PrintItem::Text(PrintText { lines, .. }) => out.extend(lines.iter().map(|l| (page, l.x, l.baseline, l.text.clone()))),
+            PrintItem::Cell(_, inner) => walk(inner, page, out),
+            PrintItem::Group(items) | PrintItem::Paragraphs(_, items) => items.iter().for_each(|i| walk(i, page, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    for (page, p) in doc.pages.iter().enumerate() {
+        p.items.iter().for_each(|i| walk(i, page + 1, &mut out));
+    }
+    out
+}
+
+/// Checks that each text (the line that is exactly it, or else the first that starts with it) is
+/// on the given page, at `x`, its
+/// element's top at `top` (where JasperReports 6.20.6 and 7.1.1 put them: pdftotext -bbox, the
+/// top of the glyphs less 1.519 for DejaVu Sans at 9 points). Every text is in that font and
+/// size, so their baselines are all the same distance below their element's top.
+fn assert_placed(all: &[(usize, f32, f32, String)], jasper: &[(&str, usize, f32, f32)]) {
+    let mut below_top = None;
+    for &(start, page, x, top) in jasper {
+        let l = all
+            .iter()
+            .find(|l| l.3 == start)
+            .or_else(|| all.iter().find(|l| l.3.starts_with(start)))
+            .unwrap_or_else(|| panic!("{start}: {all:?}"));
+        assert_eq!(l.0, page, "{start}: {l:?}");
+        assert!((l.1 - x).abs() < 0.01, "{start}: {l:?}, not at x {x}");
+        let d = *below_top.get_or_insert(l.2 - top);
+        assert!((l.2 - top - d).abs() < 0.05, "{start}: {l:?}, not {d} below {top}");
+    }
+}
+
+#[test]
+fn frames_place_their_children_inside_their_padding() {
+    // fixtures/66-frame-padding: padding per side, uniform, nested frames, a border without
+    // padding (which moves nothing), and frames stretched by their texts, with what floats
+    // below them.
+    let all = fixture_lines("66-frame-padding");
+    assert_placed(
+        &all,
+        &[
+            ("DBORDER", 1, 290.0, 140.0),
+            ("ATL", 1, 40.0, 30.0),
+            ("BTL", 1, 300.0, 30.0),
+            ("ABR", 1, 236.42, 116.0),
+            ("CIN", 1, 39.0, 157.0),
+            ("COUT", 1, 28.0, 238.0),
+            ("EMIX", 1, 302.0, 217.0),
+            ("A text field that stretches: it wraps over", 1, 25.0, 315.0),
+            ("A text field that stretches:", 1, 290.0, 311.0),
+            ("FFLOAT", 1, 25.0, 353.0),
+            ("GBELOW", 1, 20.0, 389.0),
+        ],
+    );
+}
+
+#[test]
+fn a_padded_frame_keeps_its_padding_on_every_page_it_is_split_over() {
+    // fixtures/67-frame-padding-split: the third row's text goes on over two more pages; on
+    // each, it starts under the frame's top padding (8) and stops above its bottom padding (6),
+    // so 14, 23 and 2 of its lines go on the three pages, as in JasperReports.
+    let all = fixture_lines("67-frame-padding-split");
+    assert_placed(
+        &all,
+        &[
+            ("R1", 1, 30.0, 30.0),
+            ("R2", 1, 30.0, 70.0),
+            ("R3", 1, 30.0, 117.0),
+            ("line1 ", 1, 80.0, 117.0),
+            ("boundary. line16 ", 2, 80.0, 28.0),
+            ("boundary. line39 ", 3, 80.0, 28.0),
+            ("R4", 3, 30.0, 75.0),
+        ],
+    );
+    let in_text = |page: usize| all.iter().filter(|l| l.0 == page && (l.1 - 80.0).abs() < 0.01).count();
+    // Page 1 also has the first row's line and the second row's two; page 3 the last row's.
+    assert_eq!([in_text(1), in_text(2), in_text(3)], [1 + 2 + 14, 23, 2 + 1], "{all:?}");
+}
+
+#[test]
+fn table_and_crosstab_cells_place_their_contents_inside_their_padding() {
+    // fixtures/68-cell-padding: table and crosstab cells are printed as frames.
+    let all = fixture_lines("68-cell-padding");
+    assert_placed(
+        &all,
+        &[
+            ("THEAD", 1, 32.0, 28.0),
+            ("TCELL", 1, 27.0, 55.0),
+            ("TWO", 1, 27.0, 79.0),
+            ("CA", 1, 85.0, 144.0),
+            ("CB", 1, 145.0, 144.0),
+            ("RA", 1, 29.0, 171.0),
+            ("RB", 1, 29.0, 196.0),
+            ("X1", 1, 90.0, 172.0),
+            ("X2", 1, 150.0, 172.0),
+            ("X3", 1, 90.0, 197.0),
+        ],
+    );
 }

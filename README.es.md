@@ -325,7 +325,7 @@ lista), así que el JRXML convertido funciona también en JasperReports:
 
 - Bandas completas, incluida la división de bandas y frames entre páginas (`splitType`), y un
   título que no cabe en una página y sigue en las siguientes, como en JasperReports.
-- Texto estático y dinámico, líneas, rectángulos, elipses, frames, imágenes PNG, JPEG, GIF y SVG
+- Texto estático y dinámico, líneas, rectángulos, elipses, frames, imágenes PNG, JPEG, GIF, TIFF (su primera página) y SVG
   (en el PDF, el SVG se dibuja como vectores), subreportes, icon labels, y códigos de los
   componentes barcode4j: QR, DataMatrix, PDF417, Code 128,
   EAN-128, Code 39 (con ASCII completo), EAN-13, EAN-8, UPC-A, UPC-E, Interleaved 2 of 5,
@@ -363,9 +363,11 @@ lista), así que el JRXML convertido funciona también en JasperReports:
   enmarca la leyenda y dibuja en 3D los gráficos 3D; ferroreport no. El texto de los gráficos va
   como contornos, igual que en JasperReports, así que no se puede seleccionar.
 - Tablas (`jr:table`) como las crea el asistente de Jaspersoft Studio: grupos de columnas, encabezados
-  y pies de tabla, de columna y de grupo, columnas ocultas, celda sin datos, y encabezados que se
-  repiten en cada página.
-- Listas (`jr:list`) verticales y horizontales, también cuando siguen en otra página.
+  y pies de tabla, de columna y de grupo, columnas ocultas, celda sin datos, encabezados que se
+  repiten en cada página, y el borde, el relleno y el fondo de su estilo alrededor de su parte en
+  cada página.
+- Listas (`jr:list`) verticales y horizontales, también cuando siguen en otra página, con el borde
+  de su estilo.
 - Exportación a Excel (XLSX) y CSV como la de JasperReports con su configuración por defecto: todas
   las páginas en una hoja con el nombre del reporte, cada texto en las celdas que cubre
   (combinadas) con su fuente, colores, bordes y alineación; líneas como bordes, imágenes sobre sus
