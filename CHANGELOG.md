@@ -6,6 +6,9 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 
 ## Unreleased
 
+- Locales: tags are read without regard to case or separator, as Java reads them: `ES`, `es-es`
+  and `DE-ch` format as `es`, `es_ES` and `de_CH` (`de-ch` formatted as `de_DE` and `ES` as
+  `en_US` before). Thanks to @abhicodes-007 (#162).
 - `migrate --jasper`: a template that loads but is left out of the comparison (JasperReports
   stopped partway through the folder, or a `.ferro` template could not be written as JRXML for
   it) is no longer passed without a word. Each one gets a `not compared with JasperReports: <why>`
