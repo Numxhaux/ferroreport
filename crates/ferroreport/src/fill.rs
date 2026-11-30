@@ -4893,12 +4893,18 @@ fn new_filler<'a>(
     }
     params.entry("REPORT_LOCALE".into()).or_insert_with(|| Value::str(env.locale.tag));
     // The texts of `$R{key}`: the report's own bundle, or the one it was handed (a table or
-    // list inside a report uses the report's).
+    // list inside a report uses the report's). The bundle is the one of `REPORT_LOCALE`, as in
+    // JasperReports: `fr_MC`'s, though its numbers are written with `fr_FR`'s data.
     if !params.contains_key(crate::expr::eval::RESOURCE_BUNDLE) {
+        let bundle_tag = match params.get("REPORT_LOCALE") {
+            Some(Value::Str(tag)) => crate::format::locale::java_tag(tag),
+            _ => None,
+        };
+        let bundle_tag = bundle_tag.as_deref().unwrap_or(env.locale.tag);
         let mut texts: serde_json::Map<String, serde_json::Value> = report
             .resource_bundle
             .as_deref()
-            .and_then(|base| images.load_bundle(base, env.locale.tag))
+            .and_then(|base| images.load_bundle(base, bundle_tag))
             .map(|t| t.into_iter().map(|(k, v)| (k, serde_json::Value::String(v))).collect())
             .unwrap_or_default();
         let missing = format!("{:?}", report.when_resource_missing);

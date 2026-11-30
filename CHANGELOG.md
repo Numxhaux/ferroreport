@@ -18,6 +18,17 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
   serving `/invoices/1` as PDF or Excel through the Java binding, with Maven wrappers for
   Linux, macOS and Windows. CI packages and starts both apps and downloads both formats from each.
   Thanks to @hnln9063.
+- Locales: a tag written with another locale's data (`fr_MC` with `fr_FR`'s, `pt_AO` with
+  `pt_PT`'s, `de_LU` with `de_DE`'s, an unknown language with `en_US`'s) keeps its own name, as
+  in JasperReports. `$P{REPORT_LOCALE}` is `fr_MC` (it was `fr_FR`), so `getCountry()` is `MC`
+  and `getDisplayName($P{REPORT_LOCALE})` is `français (Monaco)`; `$R{key}` reads
+  `messages_fr_MC.properties`, then `messages_fr`, then `messages` (it read `messages_fr_FR`);
+  a tagged PDF's language is `fr-MC`. A `REPORT_LOCALE` given as a parameter now picks the
+  resource bundle too, as in JasperReports. Numbers and dates are written as before.
+  `getDisplayName`, `getDisplayCountry` and their siblings name every country of a Spanish,
+  French, Portuguese, Italian or German locale Java has, in English, Spanish and the locale's
+  own language (`Monaco`, `La Réunion`, `Angola`, `Luxemburg`), as Java 21 does; they wrote the
+  code (`MC`) before.
 
 ## 1.4.0
 

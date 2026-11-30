@@ -149,6 +149,9 @@ pub struct Renderer {
     fonts: FontSet,
     images: image::ImageStore,
     locale: &'static Locale,
+    /// The tag the locale was set with (`fr_MC`), which `locale` may only borrow its data for
+    /// (`fr_FR`): `REPORT_LOCALE`, the resource bundles and the PDF's language go by it.
+    locale_tag: String,
     now: Option<NaiveDateTime>,
     limits: Limits,
     xlsx: xlsx::XlsxOptions,
@@ -173,6 +176,7 @@ impl Renderer {
             fonts: FontSet::new(),
             images: image::ImageStore::new(),
             locale: &format::locale::EN_US,
+            locale_tag: format::locale::EN_US.tag.to_string(),
             now: None,
             limits: Limits::default(),
             xlsx: Default::default(),
@@ -187,9 +191,20 @@ impl Renderer {
     }
 
     /// Sets the locale used for number and date formatting (`en_US`, `es_DO`, `es_ES`, ...).
+    /// A tag without data of its own formats with the closest locale (`fr_MC` with `fr_FR`'s,
+    /// an unknown language with `en_US`'s) but stays the report's locale: it is the value of
+    /// `REPORT_LOCALE`, resource bundles are looked up for it (`messages_fr_MC`, then
+    /// `messages_fr`, then `messages`) and it is the language of a tagged PDF.
     pub fn locale(mut self, tag: &str) -> Renderer {
         self.locale = Locale::from_tag(tag);
+        self.locale_tag = format::locale::requested_tag(tag);
         self
+    }
+
+    /// `params` with the renderer's locale as `REPORT_LOCALE`, unless they give one.
+    fn with_locale(&self, mut params: HashMap<String, Value>) -> HashMap<String, Value> {
+        params.entry("REPORT_LOCALE".into()).or_insert_with(|| Value::str(self.locale_tag.as_str()));
+        params
     }
 
     /// Fixes the value of `new java.util.Date()` (useful for reproducible output).
@@ -264,7 +279,7 @@ impl Renderer {
             title: Some(title.to_string()),
             compress: true,
             tagged: self.tagged || settings.tagged,
-            lang: Some(settings.language.clone().unwrap_or_else(|| self.locale.tag.replace('_', "-"))),
+            lang: Some(settings.language.clone().unwrap_or_else(|| self.locale_tag.replace('_', "-"))),
             page_offsets: settings.page_offsets,
         }
     }
@@ -358,6 +373,7 @@ impl Renderer {
     /// Fills a parsed report into a print document.
     pub fn fill(&mut self, report: &Report, records: &[Record], params: HashMap<String, Value>) -> Result<PrintDocument> {
         let env = self.env(report);
+        let params = self.with_locale(params);
         fill::fill_slice(report, records, params, &mut self.fonts, &mut self.images, &env, self.limits)
     }
 
@@ -380,6 +396,7 @@ impl Renderer {
         sink: &mut dyn PageSink,
     ) -> Result<FillStats> {
         let env = self.env(report);
+        let params = self.with_locale(params);
         fill::fill_to(report, rows, params, &mut self.fonts, &mut self.images, &env, self.limits, sink)
     }
 
@@ -406,6 +423,7 @@ impl Renderer {
         mut out: W,
     ) -> Result<FillStats> {
         let env = self.env(report);
+        let params = self.with_locale(params);
         match format {
             Format::Pdf => {
                 let options = self.pdf_options(&report.name, &report.pdf);
@@ -520,6 +538,7 @@ impl Renderer {
     ) -> Result<FillStats> {
         // One environment for every pass: `new Date()` must say the same in each.
         let env = self.env(report);
+        let params = self.with_locale(params);
         let page = (report.page_width, report.page_height, report.landscape);
         if format == Format::Odt {
             let stream = odt::OdtStream::new(out, &report.name, page.0, page.1, page.2)?;
@@ -609,6 +628,7 @@ impl Renderer {
         if report.query.is_none() {
             return Err(Error::Data(format!("`{}` has no query to fill it from a database", report.name)));
         }
+        let params = self.with_locale(params);
         let resolved = fill::resolve_params(report, params.clone(), &self.env(report))?;
         let conn: &dyn sql::Connection = connection.0.as_ref();
         let mut rows = || sql::query_rows(report, &resolved, conn);

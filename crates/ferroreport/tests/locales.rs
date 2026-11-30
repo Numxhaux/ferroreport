@@ -1,0 +1,76 @@
+//! A locale without data of its own (`fr_MC`, `pt_AO`, `de_LU`) formats with the closest one
+//! but stays the report's locale, as in JasperReports: `REPORT_LOCALE`, the `Locale` getters
+//! on it, the resource bundle and the PDF's language go by the tag asked for. The expected
+//! texts are what JasperReports 6.20.6 fills on Java 21 with the same template and bundles.
+
+use ferroreport::{Format, Renderer};
+
+const TEMPLATE: &str = r##"<?xml version="1.0" encoding="UTF-8"?>
+<jasperReport xmlns="http://jasperreports.sourceforge.net/jasperreports" name="locales" pageWidth="595" pageHeight="842" columnWidth="555" leftMargin="20" rightMargin="20" topMargin="20" bottomMargin="20" resourceBundle="messages" whenNoDataType="AllSectionsNoDetail">
+  <title><band height="80">
+    <textField><reportElement x="0" y="0" width="555" height="20"/><textFieldExpression><![CDATA[$R{greeting} + "|" + $R{lang} + "|" + $R{base}]]></textFieldExpression></textField>
+    <textField><reportElement x="0" y="20" width="555" height="20"/><textFieldExpression><![CDATA[String.valueOf($P{REPORT_LOCALE})]]></textFieldExpression></textField>
+    <textField><reportElement x="0" y="40" width="555" height="20"/><textFieldExpression><![CDATA[$P{REPORT_LOCALE}.getDisplayName($P{REPORT_LOCALE}) + "|" + $P{REPORT_LOCALE}.getCountry() + "|" + $P{REPORT_LOCALE}.getDisplayCountry($P{REPORT_LOCALE})]]></textFieldExpression></textField>
+    <textField pattern="#,##0.00 ¤"><reportElement x="0" y="60" width="555" height="20"/><textFieldExpression><![CDATA[new java.math.BigDecimal("-1234567.5")]]></textFieldExpression></textField>
+  </band></title>
+</jasperReport>"##;
+
+/// A renderer for `tag` with the bundles `messages`, `messages_fr`, `messages_fr_FR`,
+/// `messages_fr_MC` and `messages_de`.
+fn renderer(tag: &str) -> Renderer {
+    Renderer::new()
+        .locale(tag)
+        .resource("messages.properties", b"greeting=Hello\nbase=base\nlang=none\n".to_vec())
+        .resource("messages_fr.properties", b"greeting=Bonjour\nlang=fr\n".to_vec())
+        .resource("messages_fr_FR.properties", b"greeting=Bonjour France\n".to_vec())
+        .resource("messages_fr_MC.properties", b"greeting=Bonjour Monaco\n".to_vec())
+        .resource("messages_de.properties", b"greeting=Hallo\nlang=de\n".to_vec())
+}
+
+fn lines(mut renderer: Renderer, params: serde_json::Value) -> Vec<String> {
+    let csv = renderer.render_json_as(TEMPLATE, &serde_json::json!([]), &params, Format::Csv).unwrap();
+    String::from_utf8(csv).unwrap().lines().map(|l| l.trim_matches('"').to_string()).collect()
+}
+
+#[test]
+fn a_fallback_locale_keeps_its_own_tag_and_bundle() {
+    let euros = "-1\u{202F}234\u{202F}567,50 \u{20AC}";
+    for (tag, expected) in [
+        ("fr_MC", ["Bonjour Monaco|fr|base", "fr_MC", "français (Monaco)|MC|Monaco", euros]),
+        ("fr-MC", ["Bonjour Monaco|fr|base", "fr_MC", "français (Monaco)|MC|Monaco", euros]),
+        ("fr_FR", ["Bonjour France|fr|base", "fr_FR", "français (France)|FR|France", euros]),
+        ("fr_RE", ["Bonjour|fr|base", "fr_RE", "français (La Réunion)|RE|La Réunion", euros]),
+        ("de_LU", ["Hallo|de|base", "de_LU", "Deutsch (Luxemburg)|LU|Luxemburg", "-1.234.567,50 \u{20AC}"]),
+    ] {
+        assert_eq!(lines(renderer(tag), serde_json::json!({})), expected, "{tag}");
+    }
+    // No `messages_pt`: the base bundle. The other names come out as in Java too, though the
+    // numbers are written with another locale's data.
+    for (tag, bundle, name) in [
+        ("pt_AO", "Hello|none|base", "português (Angola)|AO|Angola"),
+        ("it_SM", "Hello|none|base", "italiano (San Marino)|SM|San Marino"),
+        ("es_XX", "Hello|none|base", "español (XX)|XX|XX"),
+        ("ja_JP", "Hello|none|base", "日本語 (日本)|JP|日本"),
+    ] {
+        let got = lines(renderer(tag), serde_json::json!({}));
+        assert_eq!(got[..3], [bundle, tag, name], "{tag}");
+    }
+}
+
+/// `REPORT_LOCALE` given as a parameter picks the bundle, as in JasperReports.
+#[test]
+fn the_report_locale_parameter_picks_the_bundle() {
+    let got = lines(renderer("en_US"), serde_json::json!({"REPORT_LOCALE": "fr_MC"}));
+    assert_eq!(got[..2], ["Bonjour Monaco|fr|base", "fr_MC"]);
+}
+
+/// A tagged PDF is in the language asked for.
+#[test]
+fn a_tagged_pdf_is_in_the_language_asked_for() {
+    for (tag, lang) in
+        [("fr_MC", "/Lang (fr-MC)"), ("ja_JP", "/Lang (ja-JP)"), ("es", "/Lang (es)"), ("xx-yy-zz", "/Lang (en-US)")]
+    {
+        let pdf = renderer(tag).tagged(true).render_json(TEMPLATE, &serde_json::json!([]), &serde_json::json!({})).unwrap();
+        assert!(pdf.windows(lang.len()).any(|w| w == lang.as_bytes()), "{tag}: {lang}");
+    }
+}
