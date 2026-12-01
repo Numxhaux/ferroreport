@@ -9,6 +9,8 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 - Docs: added a [Threat model](SECURITY.md#threat-model) section to `SECURITY.md` (trust
   boundaries, protections tied to code and tests, out-of-scope items, and default limits by entry
   point), linked from the README (#107).
+- Styled text: the color names `green` and `orange` are Java's (`#00FF00`, `#FFC800`), as
+  JasperReports draws them, not CSS's (`#008000`, `#FFA500`); HTML markup is unchanged (#120).
 - Locales: tags are read without regard to case or separator, as Java reads them: `ES`, `es-es`
   and `DE-ch` format as `es`, `es_ES` and `de_CH` (`de-ch` formatted as `de_DE` and `ES` as
   `en_US` before). Thanks to @abhicodes-007 (#162).

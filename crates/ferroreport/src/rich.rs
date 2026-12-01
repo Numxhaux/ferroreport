@@ -190,7 +190,9 @@ fn escape(s: &str) -> String {
 // ---------------------------------------------------------------------------------------------
 // Parsing
 
-fn parse_color(v: &str) -> Option<Color> {
+// Color names. Styled text reads them as java.awt.Color's constants, as JasperReports does (green is #00FF00,
+// orange #FFC800); HTML `<font color>` keeps the CSS values for those two (unverified, see #120).
+fn parse_color(v: &str, java: bool) -> Option<Color> {
     let v = v.trim();
     let hex = v.strip_prefix('#').unwrap_or(v);
     if hex.len() == 6 && hex.chars().all(|c| c.is_ascii_hexdigit()) {
@@ -205,11 +207,13 @@ fn parse_color(v: &str) -> Option<Color> {
         "black" => 0x000000,
         "white" => 0xFFFFFF,
         "red" => 0xFF0000,
-        "green" => 0x008000,
+        "green" if !java => 0x008000,
+        "green" => 0x00FF00,
         "blue" => 0x0000FF,
         "yellow" => 0xFFFF00,
         "gray" | "grey" => 0x808080,
-        "orange" => 0xFFA500,
+        "orange" if !java => 0xFFA500,
+        "orange" => 0xFFC800,
         "darkgray" | "darkgrey" => 0x404040,
         "lightgray" | "lightgrey" => 0xC0C0C0,
         "cyan" => 0x00FFFF,
@@ -522,8 +526,8 @@ fn parse_markup(src: &str, base: &RunStyle, markup: Markup) -> Option<StyledText
                         ("style", "isItalic") => style.font.italic = truthy(v),
                         ("style", "isUnderline") => style.font.underline = truthy(v),
                         ("style", "isStrikeThrough") => style.font.strike = truthy(v),
-                        ("style", "forecolor") | ("font", "color") => style.color = parse_color(v).unwrap_or(style.color),
-                        ("style", "backcolor") => style.back = parse_color(v),
+                        ("style", "forecolor") | ("font", "color") => style.color = parse_color(v, !html).unwrap_or(style.color),
+                        ("style", "backcolor") => style.back = parse_color(v, !html),
                         _ => {}
                     }
                 }
@@ -1400,6 +1404,20 @@ mod tests {
         assert!(st.runs[0].style.font.bold);
         let x = st.runs.iter().find(|r| &st.text[r.start..r.end] == "x").unwrap();
         assert_eq!(x.style.font.size, 14.0);
+    }
+
+    #[test]
+    fn styled_color_names_are_javas() {
+        let color_of = |src: &str, markup| {
+            parse(src, &base(), markup).runs.iter().find(|r| r.style.color != Color::BLACK).map(|r| r.style.color)
+        };
+        let rgb = |r, g, b| Some(Color { r, g, b });
+        assert_eq!(color_of(r#"<style forecolor="green">x</style>"#, Markup::Styled), rgb(0, 255, 0));
+        assert_eq!(color_of(r#"<style forecolor="orange">x</style>"#, Markup::Styled), rgb(255, 200, 0));
+        // Unverified against JasperReports' HTML processor; see #120.
+        assert_eq!(color_of(r#"<font color="green">x</font>"#, Markup::Html), rgb(0, 128, 0));
+        assert_eq!(color_of(r#"<font color="orange">x</font>"#, Markup::Html), rgb(255, 165, 0));
+        assert_eq!(color_of(r#"<style forecolor="pink">x</style>"#, Markup::Styled), rgb(255, 175, 175));
     }
 
     #[test]
