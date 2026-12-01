@@ -175,3 +175,226 @@ fn migrate_jasper_strict_fails_when_a_ferro_template_cannot_be_written_as_jrxml(
     assert!(b["jasperNotCompared"].as_str().unwrap().contains("parts.ferro"), "{b}");
     std::fs::remove_dir_all(&dir).ok();
 }
+
+// A native stand-in avoids shell and batch-file differences on Windows and Linux.
+fn portable_fake_java(dir: &std::path::Path) -> std::path::PathBuf {
+    const SOURCE: &str = r#"// @author Cristian Encarnacion
+use std::io::{self, BufRead};
+fn main() {
+    for line in io::stdin().lock().lines() {
+        let line = line.unwrap();
+        let fields: Vec<_> = line.split('\t').collect();
+        let stem = fields[4];
+        if fields[1].contains("jasper-fails") {
+            println!("{}\terror\t0\t0\t0\tJasper render failed", fields[0]);
+            continue;
+        }
+        std::fs::write(format!("{stem}.pdf"), []).unwrap();
+        if std::env::var_os("FERROREPORT_TEST_WRITE_CSV").is_some() || fields[0] != "0" {
+            std::fs::write(format!("{stem}.csv"), []).unwrap();
+        }
+        println!("{}\tok\t0\t1\t1\tok", fields[0]);
+    }
+}
+"#;
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let source = bin.join("fake_java.rs");
+    std::fs::write(&source, SOURCE).unwrap();
+    let output = Command::new("rustc")
+        .arg(&source)
+        .arg("-o")
+        .arg(bin.join(format!("java{}", std::env::consts::EXE_SUFFIX)))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    bin
+}
+
+/// A Jasper render failure must not produce spurious --keep copy errors.
+#[test]
+fn migrate_keep_jasper_render_failure_has_no_copy_warnings() {
+    let dir = portable_templates("keep-render-failure", &["jasper-fails"]);
+    let java = portable_fake_java(&dir);
+    let keep = dir.join("keep");
+    let (out, json) = portable_migrate_with(&dir, &java, &["--keep", keep.to_str().unwrap(), "--strict"], true);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(!stdout.contains("could not copy"), "{stdout}");
+    assert_eq!(json["partial"], 0);
+    assert_eq!(json["results"][0]["unsupported"], serde_json::json!([]));
+    assert_eq!(json["results"][0]["keepErrors"], serde_json::json!([]));
+    assert_eq!(json["results"][0]["jasper"]["jasperError"], "Jasper render failed");
+    assert!(keep.join("jasper-fails.ferroreport.csv").is_file());
+    assert!(!keep.join("jasper-fails.jasper.csv").exists());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A missing Jasper CSV must leave the other template compared normally (#158).
+#[test]
+fn migrate_jasper_missing_csv_does_not_stop_the_folder() {
+    let dir = portable_templates("missing-csv-folder", &["a", "b"]);
+    let java = portable_fake_java(&dir);
+    let (out, json) = portable_migrate_with(&dir, &java, &["--strict"], false);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(json["notCompared"], 1);
+    let results = json["results"].as_array().unwrap();
+    assert_eq!(results.len(), 2);
+    assert!(results[0]["jasper"].is_null());
+    assert!(results[0]["jasperNotCompared"].as_str().unwrap().starts_with("JasperReports wrote no CSV ("));
+    assert_eq!(results[1]["jasper"]["same"], true);
+    assert!(results[1]["jasperNotCompared"].is_null());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A blocked --keep parent is reported separately from unsupported features.
+#[test]
+fn migrate_keep_directory_failure_is_reported() {
+    let dir = portable_templates("keep-directory", &["a"]);
+    let java = portable_fake_java(&dir);
+    let keep = dir.join("keep");
+    std::fs::write(&keep, []).unwrap();
+    let (out, json) = portable_migrate_with(&dir, &java, &["--keep", keep.to_str().unwrap(), "--strict"], true);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(json["partial"], 0);
+    let errors = json["results"][0]["keepErrors"].as_array().unwrap();
+    assert!(errors.iter().any(|e| e.as_str().unwrap().contains("could not create directory")), "{errors:?}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+fn portable_templates(name: &str, names: &[&str]) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("ferroreport-migrate-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("templates")).unwrap();
+    std::fs::create_dir_all(dir.join("lib")).unwrap();
+    for name in names {
+        std::fs::write(
+            dir.join("templates").join(format!("{name}.jrxml")),
+            format!(r#"<jasperReport name="{name}" pageWidth="100" pageHeight="100" columnWidth="100" leftMargin="0" rightMargin="0" topMargin="0" bottomMargin="0"/>"#),
+        )
+        .unwrap();
+    }
+    dir
+}
+
+fn portable_migrate_with(
+    dir: &std::path::Path,
+    java: &std::path::Path,
+    extra: &[&str],
+    write_csv: bool,
+) -> (std::process::Output, serde_json::Value) {
+    const WRITE_CSV_ENV: &str = "FERROREPORT_TEST_WRITE_CSV";
+    let report = dir.join("report.json");
+    let mut paths = vec![java.to_path_buf()];
+    paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ferroreport"));
+    command.env_remove(WRITE_CSV_ENV);
+    if write_csv {
+        command.env(WRITE_CSV_ENV, "1");
+    }
+    let output = command
+        .env("PATH", std::env::join_paths(paths).unwrap())
+        .arg("migrate")
+        .arg(dir.join("templates"))
+        .arg("--jasper")
+        .arg(dir.join("lib"))
+        .arg("--report")
+        .arg(&report)
+        .args(extra)
+        .output()
+        .unwrap();
+    let json = serde_json::from_slice(&std::fs::read(&report).unwrap()).unwrap();
+    (output, json)
+}
+
+/// An OK answer without a CSV must not be compared as empty text (#158).
+#[test]
+fn migrate_jasper_missing_csv_is_not_compared() {
+    let dir = portable_templates("missing-csv", &["a"]);
+    let java = portable_fake_java(&dir);
+    for extra in [&[][..], &["--strict"][..]] {
+        let (out, json) = portable_migrate_with(&dir, &java, extra, false);
+        assert_eq!(out.status.success(), extra.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(json["notCompared"], 1);
+        let result = &json["results"][0];
+        assert!(result["jasper"].is_null(), "{result}");
+        assert!(result["jasperNotCompared"].as_str().unwrap().starts_with("JasperReports wrote no CSV ("), "{result}");
+        assert!(String::from_utf8_lossy(&out.stdout).contains("not compared with JasperReports: JasperReports wrote no CSV ("));
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// An invalid UTF-8 .ferro file must not stop comparison of the other templates (#159).
+/// The check already rejects it, so `compare_with_jasper` skips it; the read there only fails
+/// when the file changes after the check, which a test can't stage. This guards the outcome.
+#[test]
+fn migrate_jasper_unreadable_ferro_does_not_stop_the_folder() {
+    const INVALID_UTF8: &[u8] = b"\xff\xfe\x00bad";
+    let dir = portable_templates("unreadable-ferro", &["a", "c"]);
+    let file = dir.join("templates/b.ferro");
+    std::fs::write(&file, INVALID_UTF8).unwrap();
+    let read_error = std::fs::read_to_string(&file).unwrap_err().to_string();
+    let java = portable_fake_java(&dir);
+    let (out, json) = portable_migrate_with(&dir, &java, &["--strict"], true);
+    assert_eq!(out.status.code(), Some(1), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(json["notCompared"], 0);
+    let results = json["results"].as_array().unwrap();
+    assert_eq!(results.len(), 3);
+    assert_eq!(results[0]["jasper"]["same"], true);
+    assert_eq!(results[2]["jasper"]["same"], true);
+    let b = &results[1];
+    assert_eq!(b["loads"], false, "{b}");
+    assert!(b["jasper"].is_null(), "{b}");
+    assert!(b["path"].as_str().unwrap().ends_with("b.ferro"), "{b}");
+    assert_eq!(b["error"], read_error, "{b}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Every failed --keep copy is warned about, and --strict fails on it (#160).
+#[test]
+fn migrate_keep_warns_for_each_failed_copy_and_fails_strict() {
+    let dir = portable_templates("keep-copy", &["a"]);
+    let java = portable_fake_java(&dir);
+    let keep = dir.join("keep");
+    const SUFFIXES: [&str; 4] = ["jasper.pdf", "ferroreport.pdf", "jasper.csv", "ferroreport.csv"];
+    // A directory at each destination deterministically rejects copies, including as root.
+    for suffix in SUFFIXES {
+        std::fs::create_dir_all(keep.join(format!("a.{suffix}"))).unwrap();
+    }
+    for strict in [false, true] {
+        let mut extra = vec!["--keep", keep.to_str().unwrap()];
+        if strict {
+            extra.push("--strict");
+        }
+        let (out, json) = portable_migrate_with(&dir, &java, &extra, true);
+        assert_eq!(out.status.success(), !strict, "{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(json["partial"], 0);
+        assert_eq!(json["supported"], 1);
+        assert_eq!(json["results"][0]["unsupported"], serde_json::json!([]));
+        if strict {
+            assert!(String::from_utf8_lossy(&out.stderr).contains("4 --keep error(s)"));
+        }
+        let warnings = json["results"][0]["keepErrors"].as_array().unwrap();
+        assert_eq!(warnings.len(), SUFFIXES.len());
+        for suffix in SUFFIXES {
+            let path = keep.join(format!("a.{suffix}"));
+            assert!(
+                warnings.iter().any(|w| {
+                    let w = w.as_str().unwrap();
+                    w.contains("could not copy") && w.contains(path.to_str().unwrap()) && w.contains(": ")
+                }),
+                "{warnings:?}"
+            );
+            assert!(String::from_utf8_lossy(&out.stdout).contains(path.to_str().unwrap()));
+        }
+    }
+    let report = dir.join("report.md");
+    let (out, _) =
+        portable_migrate_with(&dir, &java, &["--keep", keep.to_str().unwrap(), "--report", report.to_str().unwrap()], true);
+    assert!(out.status.success());
+    let markdown = std::fs::read_to_string(report).unwrap();
+    assert!(markdown.contains("**0** use features not supported yet"), "{markdown}");
+    for suffix in SUFFIXES {
+        assert!(markdown.contains(&format!("a.{suffix}")), "{markdown}");
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
