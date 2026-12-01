@@ -11,9 +11,14 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
   point), linked from the README (#107).
 - Styled text: the color names `green` and `orange` are Java's (`#00FF00`, `#FFC800`), as
   JasperReports draws them, not CSS's (`#008000`, `#FFA500`); HTML markup is unchanged (#120).
-- `migrate --jasper`: a missing or unreadable JasperReports CSV is reported as not compared, with the read error (#158).
-- `migrate --jasper`: a `.ferro` source that can no longer be read when it is converted for JasperReports (it changed after the check) is reported as not compared instead of stopping the rest of the folder (#159).
-- `migrate --keep`: failures to create output directories or copy PDFs/CSVs warn with their destination and error; only successfully rendered outputs are copied. These warnings make `--strict` exit with 1 without counting templates as partly supported (#160).
+- `migrate --jasper`: a missing or unreadable JasperReports CSV is reported as not compared,
+  with the read error (#158).
+- `migrate --jasper`: a `.ferro` source that can no longer be read when it is converted for
+  JasperReports (it changed after the check) is reported as not compared instead of stopping the
+  rest of the folder (#159).
+- `migrate --keep`: failures to create output directories or copy PDFs/CSVs warn with their
+  destination and error; only successfully rendered outputs are copied. These warnings make
+  `--strict` exit with 1 without counting templates as partly supported (#160).
 - Locales: tags are read without regard to case or separator, as Java reads them: `ES`, `es-es`
   and `DE-ch` format as `es`, `es_ES` and `de_CH` (`de-ch` formatted as `de_DE` and `ES` as
   `en_US` before). Thanks to @abhicodes-007 (#162).
