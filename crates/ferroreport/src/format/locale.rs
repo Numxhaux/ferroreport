@@ -9,6 +9,11 @@ pub struct Locale {
     pub currency_symbol: &'static str,
     pub months: [&'static str; 12],
     pub short_months: [&'static str; 12],
+    /// Month names of a pattern that is only `MMMM` (Java's standalone form), where they differ
+    /// from `months`.
+    pub standalone_months: Option<[&'static str; 12]>,
+    /// As `standalone_months`, for a pattern that is only `MMM`.
+    pub standalone_short_months: Option<[&'static str; 12]>,
     /// Sunday first, like `java.util.Calendar`.
     pub weekdays: [&'static str; 7],
     pub short_weekdays: [&'static str; 7],
@@ -34,6 +39,8 @@ pub const EN_US: Locale = Locale {
     currency_symbol: "$",
     months: EN_MONTHS,
     short_months: EN_SHORT_MONTHS,
+    standalone_months: None,
+    standalone_short_months: None,
     weekdays: EN_WEEKDAYS,
     short_weekdays: EN_SHORT_WEEKDAYS,
     am_pm: ["AM", "PM"],
@@ -48,6 +55,8 @@ pub const ES_DO: Locale = Locale {
     currency_symbol: "RD$",
     months: ES_MONTHS,
     short_months: ES_SHORT_MONTHS,
+    standalone_months: None,
+    standalone_short_months: None,
     weekdays: ES_WEEKDAYS,
     short_weekdays: ES_SHORT_WEEKDAYS,
     // A no-break space (U+00A0), as Java 21.0.13's CLDR data has it for es, es_DO, es_MX and es_ES.
@@ -82,6 +91,10 @@ const ES_SETIEMBRE_MONTHS: [&str; 12] =
     ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "setiembre", "octubre", "noviembre", "diciembre"];
 const ES_SET_SHORT_MONTHS: [&str; 12] =
     ["ene.", "feb.", "mar.", "abr.", "may.", "jun.", "jul.", "ago.", "set.", "oct.", "nov.", "dic."];
+const ES_SETIEMBRE_STANDALONE_MONTHS: [&str; 12] =
+    ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Setiembre", "Octubre", "Noviembre", "Diciembre"];
+const ES_SET_STANDALONE_SHORT_MONTHS: [&str; 12] =
+    ["Ene.", "Feb.", "Mar.", "Abr.", "May.", "Jun.", "Jul.", "Ago.", "Set.", "Oct.", "Nov.", "Dic."];
 const ES_DOTTED_SHORT_MONTHS: [&str; 12] =
     ["ene.", "feb.", "mar.", "abr.", "may.", "jun.", "jul.", "ago.", "sept.", "oct.", "nov.", "dic."];
 
@@ -92,9 +105,16 @@ pub const ES_AR: Locale = Locale { tag: "es_AR", currency_symbol: "$", ..ES_ES }
 /// Spanish (Ecuador): as es_AR.
 pub const ES_EC: Locale = Locale { tag: "es_EC", ..ES_AR };
 /// Spanish (Chile): as es_AR, with `dd-MM-yy, HH:mm` for the short date and time.
-pub const ES_CL: Locale = Locale { tag: "es_CL", ..ES_AR };
+pub const ES_CL: Locale = Locale { tag: "es_CL", standalone_short_months: Some(ES_DOTTED_SHORT_MONTHS), ..ES_AR };
 /// Spanish (Uruguay): as es_AR, with "setiembre" and short month names with a point (`set.`).
-pub const ES_UY: Locale = Locale { tag: "es_UY", months: ES_SETIEMBRE_MONTHS, short_months: ES_SET_SHORT_MONTHS, ..ES_AR };
+pub const ES_UY: Locale = Locale {
+    tag: "es_UY",
+    months: ES_SETIEMBRE_MONTHS,
+    short_months: ES_SET_SHORT_MONTHS,
+    standalone_months: Some(ES_SETIEMBRE_STANDALONE_MONTHS),
+    standalone_short_months: Some(ES_SET_STANDALONE_SHORT_MONTHS),
+    ..ES_AR
+};
 /// Spanish (Bolivia): as es_AR, with the boliviano `Bs`.
 pub const ES_BO: Locale = Locale { tag: "es_BO", currency_symbol: "Bs", ..ES_AR };
 /// Spanish (Costa Rica): as es_AR, with a no-break space (U+00A0) between groups and the colón `₡`.
@@ -121,13 +141,26 @@ pub const ES_BR: Locale = Locale { tag: "es_BR", currency_symbol: "R$", ..ES_419
 pub const ES_GT: Locale = Locale { tag: "es_GT", currency_symbol: "Q", ..ES_419 };
 /// Spanish (Peru): as es_GT, with the sol `S/`, "setiembre" and short month names with a point
 /// (`set.`).
-pub const ES_PE: Locale =
-    Locale { tag: "es_PE", currency_symbol: "S/", months: ES_SETIEMBRE_MONTHS, short_months: ES_SET_SHORT_MONTHS, ..ES_419 };
+pub const ES_PE: Locale = Locale {
+    tag: "es_PE",
+    currency_symbol: "S/",
+    months: ES_SETIEMBRE_MONTHS,
+    short_months: ES_SET_SHORT_MONTHS,
+    standalone_months: Some(ES_SETIEMBRE_STANDALONE_MONTHS),
+    standalone_short_months: Some(ES_SET_STANDALONE_SHORT_MONTHS),
+    ..ES_419
+};
 
 /// Spanish (Colombia): Spain's separators with `$`, a.m./p.m. with a narrow no-break space
 /// (U+202F), and a 12-hour clock (`d/MM/yy, h:mm a`, `TIME()` `h:mm:ss a z`) with weeks
 /// starting on Sunday, as in the countries below and es_DO.
-pub const ES_CO: Locale = Locale { tag: "es_CO", currency_symbol: "$", am_pm: ["a.\u{202F}m.", "p.\u{202F}m."], ..ES_ES };
+pub const ES_CO: Locale = Locale {
+    tag: "es_CO",
+    currency_symbol: "$",
+    am_pm: ["a.\u{202F}m.", "p.\u{202F}m."],
+    standalone_short_months: Some(ES_DOTTED_SHORT_MONTHS),
+    ..ES_ES
+};
 /// Spanish (Venezuela): Spain's separators with the bolívar `Bs.S`, short month names with a point
 /// and es_DO's clock (`d/M/yy, h:mm a`).
 pub const ES_VE: Locale = Locale { tag: "es_VE", currency_symbol: "Bs.S", short_months: ES_DOTTED_SHORT_MONTHS, ..ES_ES };
@@ -158,6 +191,8 @@ pub const FR: Locale = Locale {
     currency_symbol: "\u{A4}",
     months: FR_MONTHS,
     short_months: FR_SHORT_MONTHS,
+    standalone_months: None,
+    standalone_short_months: None,
     weekdays: FR_WEEKDAYS,
     short_weekdays: FR_SHORT_WEEKDAYS,
     am_pm: ["AM", "PM"],
@@ -173,6 +208,8 @@ pub const FR_CA: Locale = Locale {
     grouping_separator: '\u{A0}',
     currency_symbol: "$",
     short_months: ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juill.", "août", "sept.", "oct.", "nov.", "déc."],
+    standalone_months: None,
+    standalone_short_months: None,
     am_pm: ["a.m.", "p.m."],
     ..FR
 };
@@ -191,6 +228,8 @@ pub const FR_MA: Locale = Locale {
     grouping_separator: '.',
     currency_symbol: "MAD",
     short_months: ["jan.", "fév.", "mar.", "avr.", "mai", "jui.", "juil.", "août", "sept.", "oct.", "nov.", "déc."],
+    standalone_months: None,
+    standalone_short_months: None,
     am_pm: ["a.m.", "p.m."],
     ..FR
 };
@@ -280,6 +319,8 @@ pub const PT: Locale = Locale {
     currency_symbol: "\u{A4}",
     months: PT_MONTHS,
     short_months: PT_SHORT_MONTHS,
+    standalone_months: None,
+    standalone_short_months: None,
     weekdays: PT_WEEKDAYS,
     short_weekdays: ["dom.", "seg.", "ter.", "qua.", "qui.", "sex.", "sáb."],
     am_pm: ["AM", "PM"],
@@ -320,6 +361,8 @@ pub const IT: Locale = Locale {
         "dicembre",
     ],
     short_months: ["gen", "feb", "mar", "apr", "mag", "giu", "lug", "ago", "set", "ott", "nov", "dic"],
+    standalone_months: None,
+    standalone_short_months: None,
     weekdays: ["domenica", "lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato"],
     short_weekdays: ["dom", "lun", "mar", "mer", "gio", "ven", "sab"],
     am_pm: ["AM", "PM"],
@@ -343,6 +386,8 @@ pub const DE: Locale = Locale {
     currency_symbol: "\u{A4}",
     months: DE_MONTHS,
     short_months: ["Jan.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sept.", "Okt.", "Nov.", "Dez."],
+    standalone_months: None,
+    standalone_short_months: Some(["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"]),
     weekdays: ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"],
     short_weekdays: ["So.", "Mo.", "Di.", "Mi.", "Do.", "Fr.", "Sa."],
     am_pm: ["AM", "PM"],
@@ -371,6 +416,8 @@ pub const DE_AT: Locale = Locale {
         "Dezember",
     ],
     short_months: ["Jän.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sep.", "Okt.", "Nov.", "Dez."],
+    standalone_months: None,
+    standalone_short_months: Some(["Jän", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"]),
     ..DE
 };
 
