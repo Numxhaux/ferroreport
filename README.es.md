@@ -74,7 +74,7 @@ mitad del tamaño de un JRXML y accesible por defecto. Frente al propio JasperRe
   plantilla, y hay límites de anidamiento, tamaño de imagen, subreportes, páginas, filas y tiempo
   para que una plantilla hostil no agote la memoria ni el procesador. En cada cambio, las
   plantillas de prueba se dañan de miles de formas y el motor debe responder con un documento
-  o un error, nunca caerse ([SECURITY.md](SECURITY.md)).
+  o un error, nunca caerse ([modelo de amenazas](SECURITY.md#threat-model), [SECURITY.md](SECURITY.md)).
 - **Úsalo desde cualquier lenguaje.** Paquetes para JavaScript (Node.js, Deno, Bun y
   navegadores), Python y Java (Quarkus, Spring; lee un `ResultSet` fila por fila, ver
   [bindings/java](bindings/java/README.md)), librería de Rust, CLI, y una API HTTP en imagen

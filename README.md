@@ -58,7 +58,7 @@ JRXML and accessible by default. Against JasperReports itself it is about **200Ã
   and subreports are only read from the template's resource directories, and limits on nesting,
   image size, subreports, pages, rows and time keep a hostile template from exhausting memory or
   time. Every push mutates each test template thousands of ways and requires an error or a
-  document, never a crash ([SECURITY.md](SECURITY.md)).
+  document, never a crash ([threat model](SECURITY.md#threat-model), [SECURITY.md](SECURITY.md)).
 - **JRXML, or a format of its own.** Templates from Jaspersoft Studio work as they are (JRXML 6
   and 7). New ones can be written in `.ferro`, an outline a person can read and write by hand,
   with no coordinates if you like: parts stack and sit in rows, and what repeats is defined
