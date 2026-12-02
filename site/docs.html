@@ -493,7 +493,7 @@ compared with JasperReports: 46 the same pages and text, 0 differ, 2 JasperRepor
         <tr><td><code>pdfa</code></td><td><code>"2b"</code>, <code>"2u"</code>, <code>"2a"</code>, <code>"3b"</code>, <code>"3u"</code> or <code>"3a"</code> for PDF/A. See <a href="#pdf">PDF/A, attachments, encryption</a></td></tr>
         <tr><td><code>password</code>, <code>ownerPassword</code>, <code>permissions</code></td><td>Encrypt the PDF: the password that opens it, the one that lifts the permissions, and what is allowed without it (a list or a text with commas)</td></tr>
         <tr><td><code>csvSafe</code>, <code>xlsxNumbers</code></td><td><code>true</code> to guard CSV against spreadsheet formulas in the data, or to write numbers as numbers in Excel and ODS. See <a href="#excel">Excel and CSV</a></td></tr>
-        <tr><td><code>resources</code></td><td>Images and subreport templates as base64, by the path the template uses: <code>{"logo.png": "iVBOR..."}</code></td></tr>
+        <tr><td><code>resources</code></td><td>Images and subreport templates as base64, by the path the template uses: <code>{"logo.png": "iVBOR..."}</code>. Not with a template that uses <code>--db</code></td></tr>
         <tr><td><code>template</code></td><td><code>POST /render</code> and <code>/inspect</code> only: the JRXML source text</td></tr>
         <tr><td><code>templateName</code></td><td><code>POST /render</code> only: a template from the templates directory, instead of <code>template</code></td></tr>
       </table>
@@ -1051,8 +1051,10 @@ ferroreport render sales.jrxml --db sqlite:app.db -o sales.pdf</pre>
       </table>
       <p>The password goes in <code>FERROREPORT_DB_PASSWORD</code> rather than in the URL, where the process list would show it;
         <code>FERROREPORT_DB</code> can hold the URL. Use a database user that can only read: the query runs as the template wrote it.
-        <code>serve --db</code> gives the database to templates from <code>--templates</code> only; a template sent in a request never
-        gets it, and a request cannot set a parameter that is pasted into a query (<code>$P!{}</code>). In Rust, implement
+        <code>serve --db</code> gives the database to templates from <code>--templates</code> only, with the server's own files; a template
+        sent in a request never gets it, a request for one of them cannot send <code>resources</code>, and it cannot set a parameter, or
+        send rows, whose value is pasted into a query the template, its datasets or its subreports run (<code>$P!{}</code>) or chooses
+        which subreport is loaded (those requests are answered <code>400</code>). In Rust, implement
         <code>ferroreport::sql::Connection</code> for your own pool and use <code>Renderer::connection</code> and
         <code>Renderer::render_query_to</code>.</p>
       <p>Queries in other languages (HQL, XPath, MDX, MongoDB...) and other databases (Oracle) are not run: hand the engine the rows

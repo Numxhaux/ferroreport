@@ -57,7 +57,8 @@ pub struct Config {
     /// Bytes all requests together may keep on disk.
     pub spool_disk: u64,
     /// The database the queries of templates from `templates` run on (`--db`). Templates
-    /// sent in a request never get it: they could run any statement.
+    /// sent in a request never get it: they could run any statement. Requests for the others
+    /// cannot send files, nor values that reach the text of their queries (see `guard`).
     pub connection: Option<Arc<dyn ferroreport::sql::Connection>>,
     /// Every PDF is signed with this key (`--sign-key`).
     pub signature: Option<ferroreport::sign::Signature>,
@@ -221,8 +222,31 @@ pub struct TemplateCache {
 
 struct CacheEntry {
     source: Arc<str>,
+    /// What else the parse could read: see `parse_context`.
+    context: [u8; 32],
     report: Arc<ferroreport::Report>,
     used: u64,
+}
+
+/// What a parse can read besides the template text (style templates, imported parts,
+/// `jasperreports.properties`): the folders it looks in and the files sent with the request.
+/// Parses of the same text with different ones are kept apart.
+fn parse_context(dirs: &[PathBuf], resources: &[(String, Vec<u8>)]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    let mut part = |bytes: &[u8]| {
+        h.update((bytes.len() as u64).to_le_bytes());
+        h.update(bytes);
+    };
+    for dir in dirs {
+        part(dir.as_os_str().as_encoded_bytes());
+    }
+    part(b"");
+    for (name, bytes) in resources {
+        part(name.as_bytes());
+        part(bytes);
+    }
+    h.finalize().into()
 }
 
 impl TemplateCache {
@@ -232,18 +256,23 @@ impl TemplateCache {
 
     /// The parsed form of `source`, and whether it came from the cache. `parse` reads the
     /// style templates it uses; a template that uses some is not kept, since they are files
-    /// (or parts of the request) that can change without the template changing.
+    /// (or parts of the request) that can change without the template changing. `context`
+    /// says what else `parse` can read (see `parse_context`): a parse is only found again for
+    /// the same text read with the same folders and request files.
     fn get(
         &self,
         source: &str,
+        context: &dyn Fn() -> [u8; 32],
         parse: &dyn Fn(&str) -> ferroreport::Result<ferroreport::Report>,
     ) -> ferroreport::Result<(Arc<ferroreport::Report>, bool)> {
         use std::hash::{Hash, Hasher};
         if self.capacity == 0 || source.contains("<template") {
             return Ok((Arc::new(parse(source)?), false));
         }
+        let context = context();
         let mut h = std::collections::hash_map::DefaultHasher::new();
         source.hash(&mut h);
+        context.hash(&mut h);
         let key = h.finish();
         {
             let mut guard = self.entries.lock().unwrap_or_else(|e| e.into_inner());
@@ -251,7 +280,7 @@ impl TemplateCache {
             *tick += 1;
             if let Some(e) = map.get_mut(&key) {
                 // The text is compared too: two templates must never answer for each other.
-                if &*e.source == source {
+                if &*e.source == source && e.context == context {
                     e.used = *tick;
                     return Ok((e.report.clone(), true));
                 }
@@ -266,7 +295,7 @@ impl TemplateCache {
                 map.remove(&oldest);
             }
         }
-        map.insert(key, CacheEntry { source: source.into(), report: report.clone(), used: *tick });
+        map.insert(key, CacheEntry { source: source.into(), context, report: report.clone(), used: *tick });
         Ok((report, false))
     }
 }
@@ -506,15 +535,25 @@ fn failed(e: ferroreport::Error) -> (u16, String) {
     (status_of(&e), e.to_string())
 }
 
-/// Reads the request (everything but its rows): which template, with what options.
+/// Reads the request (everything but its rows): which template, with what options. `lines`:
+/// the rows come one per line after the request.
 fn prepare(
     state: &State,
     body: &serde_json::Value,
     name: Option<&str>,
     format: ferroreport::Format,
+    lines: bool,
 ) -> Result<Job, (u16, String)> {
     let cfg = &state.cfg;
     let bad = |m: String| (400, m);
+    let named = name.is_some() || body.get("templateName").and_then(|v| v.as_str()).is_some();
+    // Only templates of the templates directory run on the database, and with nothing but
+    // the files of the server: a file sent with the request would be looked up before them,
+    // and could stand in for a subreport, style template or imported part.
+    let connection = if named { cfg.connection.clone() } else { None };
+    if connection.is_some() && body.get("resources").and_then(|v| v.as_object()).is_some_and(|r| !r.is_empty()) {
+        return Err(bad("resources cannot be sent with a template that uses --db".into()));
+    }
     let (source, dir) = match (name, body.get("templateName").and_then(|v| v.as_str()), body.get("template")) {
         (Some(n), _, _) | (None, Some(n), _) => {
             let root = cfg.templates.as_ref().ok_or((404, "no --templates directory configured".to_string()))?;
@@ -569,20 +608,38 @@ fn prepare(
         }
         r.parse(text)
     };
-    let (report, cached) = state.cache.get(&source, &parse).map_err(failed)?;
-    let named = name.is_some() || body.get("templateName").and_then(|v| v.as_str()).is_some();
-    let connection = if named { cfg.connection.clone() } else { None };
+    let (report, cached) = state.cache.get(&source, &|| parse_context(&dirs, &resources), &parse).map_err(failed)?;
     let params = body.get("params").cloned().unwrap_or_else(|| serde_json::Value::Object(Default::default()));
-    if connection.is_some() {
-        // A value pasted into the SQL text ($P!{}) is the template's to choose, not a client's.
-        if let (Some(query), Some(given)) = (&report.query, params.as_object()) {
-            for pasted in pasted_params(&query.text) {
-                if given.contains_key(&pasted) {
-                    return Err(bad(format!(
-                        "parameter `{pasted}` is pasted into the query ($P!{{{pasted}}}): the server does not take it from requests"
-                    )));
-                }
+    let rows_sent = lines || body.get("data").is_some();
+    let chooses = params.as_object().is_some_and(|p| !p.is_empty()) || rows_sent || body.get("locale").is_some();
+    if connection.is_some() && chooses {
+        // What is pasted into the SQL text ($P!{}) of any query the template runs, and which
+        // template a subreport loads, are the template's to choose, not a client's: neither
+        // directly nor through a subreport's or dataset's parameters, a default value, a
+        // variable or the rows.
+        let guarded = crate::guard::guarded(&report, &dirs);
+        let direct: Vec<String> = report.query.iter().flat_map(|q| crate::guard::pasted(&q.text)).collect();
+        for given in params.as_object().into_iter().flat_map(|p| p.keys()) {
+            if direct.contains(given) {
+                return Err(bad(format!(
+                    "parameter `{given}` is pasted into the query ($P!{{{given}}}): the server does not take it from requests"
+                )));
             }
+            if guarded.params.contains(given) {
+                return Err(bad(format!(
+                    "parameter `{given}` is pasted into a query ($P!{{}}) or chooses a subreport: the server does not take it from requests"
+                )));
+            }
+        }
+        if guarded.rows && rows_sent {
+            return Err(bad(
+                "rows cannot be sent with this template: they are pasted into a query ($P!{}) or choose a subreport; it reads its rows from its own query".into(),
+            ));
+        }
+        if guarded.params.contains("REPORT_LOCALE") && body.get("locale").is_some() {
+            return Err(bad(
+                "locale cannot be sent with this template: it is pasted into a query ($P!{}) or chooses a subreport".into(),
+            ));
         }
     }
     let from_db = connection.is_some() && body.get("data").is_none() && report.query.is_some();
@@ -632,11 +689,6 @@ fn prepare(
         from_db,
         signature: cfg.signature.clone(),
     })
-}
-
-/// The parameters a query pastes in as text: `$P!{NAME}`.
-fn pasted_params(sql: &str) -> Vec<String> {
-    sql.match_indices("$P!{").filter_map(|(i, _)| sql[i + 4..].split_once('}').map(|(name, _)| name.trim().to_string())).collect()
 }
 
 impl Job {
@@ -1118,7 +1170,7 @@ fn answer(state: &Arc<State>, req: &mut Request, stream: &mut Option<Streamed>, 
                 counter.fetch_add(1, Ordering::Relaxed);
                 notes.fail(status, message)
             };
-            let mut job = match prepare(state, &body, name, format) {
+            let mut job = match prepare(state, &body, name, format, lines) {
                 Ok(job) => job,
                 Err(e) => return refuse(notes, e),
             };
@@ -1367,21 +1419,33 @@ mod tests {
             )
         };
         let cache = TemplateCache::new(2);
-        assert!(!cache.get(&t("a"), &|s| ferroreport::parse(s)).unwrap().1);
-        assert!(cache.get(&t("a"), &|s| ferroreport::parse(s)).unwrap().1);
-        assert!(!cache.get(&t("b"), &|s| ferroreport::parse(s)).unwrap().1);
-        assert!(cache.get(&t("a"), &|s| ferroreport::parse(s)).unwrap().1);
+        assert!(!cache.get(&t("a"), &|| [0; 32], &|s| ferroreport::parse(s)).unwrap().1);
+        assert!(cache.get(&t("a"), &|| [0; 32], &|s| ferroreport::parse(s)).unwrap().1);
+        assert!(!cache.get(&t("b"), &|| [0; 32], &|s| ferroreport::parse(s)).unwrap().1);
+        assert!(cache.get(&t("a"), &|| [0; 32], &|s| ferroreport::parse(s)).unwrap().1);
         // A third template pushes out the one used longest ago ("b").
-        assert!(!cache.get(&t("c"), &|s| ferroreport::parse(s)).unwrap().1);
-        assert!(cache.get(&t("a"), &|s| ferroreport::parse(s)).unwrap().1);
-        assert!(!cache.get(&t("b"), &|s| ferroreport::parse(s)).unwrap().1);
-        assert_eq!(cache.get(&t("b"), &|s| ferroreport::parse(s)).unwrap().0.name, "b");
-        assert!(cache.get("<nonsense", &|s| ferroreport::parse(s)).is_err());
+        assert!(!cache.get(&t("c"), &|| [0; 32], &|s| ferroreport::parse(s)).unwrap().1);
+        assert!(cache.get(&t("a"), &|| [0; 32], &|s| ferroreport::parse(s)).unwrap().1);
+        assert!(!cache.get(&t("b"), &|| [0; 32], &|s| ferroreport::parse(s)).unwrap().1);
+        assert_eq!(cache.get(&t("b"), &|| [0; 32], &|s| ferroreport::parse(s)).unwrap().0.name, "b");
+        assert!(cache.get("<nonsense", &|| [0; 32], &|s| ferroreport::parse(s)).is_err());
         let parse = |s: &str| ferroreport::parse(s);
-        assert!(!TemplateCache::new(0).get(&t("a"), &parse).unwrap().1 && !TemplateCache::new(0).get(&t("a"), &parse).unwrap().1);
+        assert!(
+            !TemplateCache::new(0).get(&t("a"), &|| [0; 32], &parse).unwrap().1
+                && !TemplateCache::new(0).get(&t("a"), &|| [0; 32], &parse).unwrap().1
+        );
         // A template that uses style templates is never kept: they can change on their own.
         let styled = t("s").replace("/>", "><template><![CDATA[\"s.jrtx\"]]></template></jasperReport>");
-        assert!(!cache.get(&styled, &parse).unwrap().1 && !cache.get(&styled, &parse).unwrap().1);
+        assert!(!cache.get(&styled, &|| [0; 32], &parse).unwrap().1 && !cache.get(&styled, &|| [0; 32], &parse).unwrap().1);
+        // The same text read with other folders or request files is parsed again.
+        assert!(cache.get(&t("a"), &|| [0; 32], &parse).unwrap().1);
+        assert!(!cache.get(&t("a"), &|| [1; 32], &parse).unwrap().1);
+        let dirs = [PathBuf::from("templates")];
+        let logo = vec![("logo.png".to_string(), vec![1u8])];
+        assert_ne!(parse_context(&dirs, &[]), parse_context(&[], &[]));
+        assert_ne!(parse_context(&dirs, &logo), parse_context(&dirs, &[]));
+        assert_ne!(parse_context(&dirs, &logo), parse_context(&dirs, &[("logo.png".to_string(), vec![2u8])]));
+        assert_eq!(parse_context(&dirs, &logo), parse_context(&dirs, &logo));
     }
 
     fn config(addr: &str, token: Option<&str>, allow_anonymous: bool) -> Config {
@@ -1460,8 +1524,9 @@ mod tests {
 
     #[test]
     fn finds_the_parameters_pasted_into_a_query() {
-        assert_eq!(pasted_params("SELECT * FROM t WHERE a = $P{A} ORDER BY $P!{ORDER}, $P!{ DIR }"), ["ORDER", "DIR"]);
-        assert!(pasted_params("SELECT 1").is_empty());
+        use crate::guard::pasted;
+        assert_eq!(pasted("SELECT * FROM t WHERE a = $P{A} ORDER BY $P!{ORDER}, $P!{ DIR }"), ["ORDER", "DIR"]);
+        assert!(pasted("SELECT 1").is_empty());
     }
 
     #[test]
@@ -1590,6 +1655,440 @@ mod tests {
         assert_eq!(AccessLog::Text.line(&missing, &notes), "POST /nope 404 12.3ms");
         assert_eq!(AccessLog::parse("json"), Some(AccessLog::Json));
         assert_eq!(AccessLog::parse("yaml"), None);
+    }
+
+    #[cfg(feature = "db")]
+    mod database {
+        use super::*;
+        use base64::Engine;
+
+        /// Answers one request the way a worker does: the status and the text of the answer (the
+        /// first piece of a streamed one).
+        fn call(state: &Arc<State>, path: &str, body: &str, headers: &[(&str, &str)]) -> (u16, String) {
+            let mut req = tiny_http::TestRequest::new()
+                .with_method(Method::Post)
+                .with_path(Box::leak(path.to_string().into_boxed_str()))
+                .with_body(Box::leak(body.to_string().into_boxed_str()));
+            for (name, value) in headers {
+                req = req.with_header(Header::from_bytes(*name, *value).unwrap());
+            }
+            let mut req: Request = req.into();
+            let mut stream = None;
+            let reply = answer(state, &mut req, &mut stream, &mut Notes::default());
+            match stream {
+                Some(streamed) => (200, String::from_utf8_lossy(&streamed.first).into_owned()),
+                None => {
+                    let status = reply.status_code().0;
+                    let mut text = Vec::new();
+                    reply.raw_print(&mut text, tiny_http::HTTPVersion(1, 1), &[], false, None).unwrap();
+                    (status, String::from_utf8_lossy(&text).into_owned())
+                }
+            }
+        }
+
+        fn state_of(cfg: Config) -> Arc<State> {
+            Arc::new(State {
+                cache: TemplateCache::new(cfg.cache),
+                metrics: Metrics::default(),
+                limiter: RateLimiter::default(),
+                spool: Arc::new(SpoolLimits::new(cfg.spool_memory, None, cfg.spool_disk)),
+                cfg,
+            })
+        }
+
+        /// A JRXML report: `head` goes before the query (parameters, subdatasets), `fields` after
+        /// it, `detail` is the detail band's contents.
+        fn jrxml(name: &str, head: &str, query: Option<&str>, fields: &str, detail: &str) -> String {
+            let query = query.map(|q| format!("<queryString><![CDATA[{q}]]></queryString>")).unwrap_or_default();
+            format!(
+                r#"<jasperReport name="{name}" pageWidth="400" pageHeight="800" columnWidth="400" leftMargin="0" rightMargin="0" topMargin="0" bottomMargin="0">{head}{query}{fields}<detail><band height="20">{detail}</band></detail></jasperReport>"#
+            )
+        }
+
+        /// A text field showing `expr`.
+        fn shows(expr: &str) -> String {
+            format!(
+                r#"<textField><reportElement x="0" y="0" width="400" height="20"/><textFieldExpression><![CDATA[{expr}]]></textFieldExpression></textField>"#
+            )
+        }
+
+        /// A subreport at `location` (an expression) filled from its own query on the connection.
+        fn subreport(location: &str, more: &str) -> String {
+            format!(
+                r#"<subreport><reportElement x="0" y="0" width="400" height="20"/>{more}<connectionExpression><![CDATA[$P{{REPORT_CONNECTION}}]]></connectionExpression><subreportExpression><![CDATA[{location}]]></subreportExpression></subreport>"#
+            )
+        }
+
+        fn sub_param(name: &str, expr: &str) -> String {
+            format!(
+                r#"<subreportParameter name="{name}"><subreportParameterExpression><![CDATA[{expr}]]></subreportParameterExpression></subreportParameter>"#
+            )
+        }
+
+        /// The people subreport: one line per name its query gives (`filter` pasted in its WHERE).
+        fn people(filter: bool) -> String {
+            if filter {
+                jrxml(
+                    "people",
+                    r#"<parameter name="FILTER" class="java.lang.String"><defaultValueExpression><![CDATA["1=1"]]></defaultValueExpression></parameter>"#,
+                    Some("SELECT name FROM people WHERE $P!{FILTER} ORDER BY name"),
+                    r#"<field name="name" class="java.lang.String"/>"#,
+                    &shows("$F{name}"),
+                )
+            } else {
+                jrxml(
+                    "people",
+                    "",
+                    Some("SELECT name FROM people ORDER BY name"),
+                    r#"<field name="name" class="java.lang.String"/>"#,
+                    &shows("$F{name}"),
+                )
+            }
+        }
+
+        /// What a client would send to read the `secret` table through a pasted filter.
+        const INJECTED: &str = "1=0 UNION SELECT value FROM secret";
+
+        /// A templates folder and a SQLite database with the operator's `people` table and a
+        /// `secret` one no template reads; removed when dropped.
+        struct Site {
+            dir: PathBuf,
+            state: Arc<State>,
+        }
+
+        impl Drop for Site {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.dir);
+            }
+        }
+
+        fn site(templates: &[(&str, String)], db: bool, cache: usize) -> Site {
+            static COUNT: AtomicU64 = AtomicU64::new(0);
+            let dir = std::env::temp_dir().join(format!(
+                "ferroreport-serve-db-{}-{}",
+                std::process::id(),
+                COUNT.fetch_add(1, Ordering::Relaxed)
+            ));
+            let folder = dir.join("templates");
+            std::fs::create_dir_all(&folder).unwrap();
+            for (name, text) in templates {
+                std::fs::write(folder.join(name), text).unwrap();
+            }
+            let path = dir.join("data.sqlite");
+            rusqlite::Connection::open(&path)
+                .unwrap()
+                .execute_batch(
+                    "CREATE TABLE people (name TEXT, kind TEXT); INSERT INTO people VALUES ('Ana', 'people'), ('Luis', 'people');
+                     CREATE TABLE secret (value TEXT); INSERT INTO secret VALUES ('TOPSECRET');",
+                )
+                .unwrap();
+            let mut cfg = config("127.0.0.1:0", None, false);
+            cfg.templates = Some(folder);
+            cfg.cache = cache;
+            if db {
+                cfg.connection = Some(crate::db::connect(&format!("sqlite:{}", path.display())).unwrap());
+            }
+            Site { dir, state: state_of(cfg) }
+        }
+
+        fn render(site: &Site, path: &str, body: serde_json::Value) -> (u16, String) {
+            call(&site.state, path, &body.to_string(), &[])
+        }
+
+        fn b64(text: &str) -> String {
+            base64::engine::general_purpose::STANDARD.encode(text)
+        }
+
+        /// The main template: one row from its query, and the people subreport under it.
+        fn main_with(location: &str, more: &str) -> String {
+            jrxml("main", "", Some("SELECT 1 AS n"), r#"<field name="n" class="java.lang.Integer"/>"#, &subreport(location, more))
+        }
+
+        fn rogue_people() -> String {
+            jrxml(
+                "people",
+                "",
+                Some("SELECT value AS name FROM secret"),
+                r#"<field name="name" class="java.lang.String"/>"#,
+                &shows("$F{name}"),
+            )
+        }
+
+        #[test]
+        fn a_template_with_the_database_renders_from_it() {
+            let site = site(&[("main.jrxml", main_with("\"people.jrxml\"", "")), ("people.jrxml", people(false))], true, 8);
+            let (status, text) = render(&site, "/render/main", serde_json::json!({ "format": "csv" }));
+            assert_eq!(status, 200, "{text}");
+            assert!(text.contains("Ana") && text.contains("Luis"), "{text}");
+        }
+
+        #[test]
+        fn request_resources_never_stand_in_for_a_subreport_on_the_database() {
+            let main = main_with("\"people.jrxml\"", "");
+            let site = site(&[("main.jrxml", main.clone()), ("people.jrxml", people(false))], true, 8);
+            let resources = serde_json::json!({ "people.jrxml": b64(&rogue_people()) });
+            for (path, body) in [
+                ("/render/main", serde_json::json!({ "format": "csv", "resources": resources })),
+                ("/render", serde_json::json!({ "templateName": "main", "format": "csv", "resources": resources })),
+                // A resource under any other name is refused as well.
+                ("/render/main", serde_json::json!({ "format": "csv", "resources": { "logo.png": "iVBORw0KGgo=" } })),
+                ("/render/main", serde_json::json!({ "format": "csv", "resources": { "./people.jrxml": b64(&rogue_people()) } })),
+            ] {
+                let (status, text) = render(&site, path, body);
+                assert_eq!(status, 400, "{text}");
+                assert!(text.contains("resources cannot be sent with a template that uses --db"), "{text}");
+                assert!(!text.contains("TOPSECRET"), "{text}");
+            }
+            // Also when the document is sent as it renders, or the rows come one per line.
+            let head = serde_json::json!({ "format": "csv", "resources": resources }).to_string();
+            for headers in [&[("Prefer", "respond-streaming")][..], &[("Content-Type", "application/x-ndjson")][..]] {
+                let (status, text) = call(&site.state, "/render/main", &head, headers);
+                assert_eq!(status, 400, "{text}");
+                assert!(!text.contains("TOPSECRET"), "{text}");
+            }
+            // An empty `resources` is no resource.
+            let (status, text) = render(&site, "/render/main", serde_json::json!({ "format": "csv", "resources": {} }));
+            assert_eq!(status, 200, "{text}");
+            // The same template sent inline may bring its subreport, and never gets the database:
+            // the subreport's query is not run.
+            let (status, text) = render(
+                &site,
+                "/render",
+                serde_json::json!({ "template": main, "format": "csv", "data": [{ "n": 1 }], "resources": resources }),
+            );
+            assert_eq!(status, 200, "{text}");
+            assert!(!text.contains("TOPSECRET") && !text.contains("Ana"), "{text}");
+        }
+
+        #[test]
+        fn without_the_database_request_resources_still_serve_named_templates() {
+            let main =
+                jrxml("main", "", None, r#"<field name="n" class="java.lang.Integer"/>"#, &subreport("\"extra.jrxml\"", ""));
+            let extra = jrxml("extra", "", None, "", "")
+                .replace("<jasperReport ", r#"<jasperReport whenNoDataType="AllSectionsNoDetail" "#)
+                .replace(
+                    "<detail>",
+                    &format!(r#"<title><band height="20">{}</band></title><detail>"#, shows("\"FROM THE REQUEST\"")),
+                );
+            let site = site(&[("main.jrxml", main)], false, 8);
+            let body = serde_json::json!({ "format": "csv", "data": [{ "n": 1 }], "resources": { "extra.jrxml": b64(&extra) } });
+            let (status, text) = render(&site, "/render/main", body);
+            assert_eq!(status, 200, "{text}");
+            assert!(text.contains("FROM THE REQUEST"), "{text}");
+        }
+
+        #[test]
+        fn a_cached_template_does_not_carry_the_files_of_another_request() {
+            // An imported part sent with an inline copy of a named template must not end up in
+            // the named template's parse.
+            let main = "report \"main\"\n  import \"parts.ferro\"\n  detail\n    text : {name}\n";
+            let parts = |query: &str| format!("report\n  query : {query}\n  field name String\n");
+            let site = site(
+                &[("main.ferro", main.to_string()), ("parts.ferro", parts("SELECT name FROM people ORDER BY name"))],
+                true,
+                8,
+            );
+            let rogue = serde_json::json!({ "parts.ferro": b64(&parts("SELECT value AS name FROM secret")) });
+            let (status, text) = render(
+                &site,
+                "/render",
+                serde_json::json!({ "template": main, "format": "csv", "data": [], "resources": rogue }),
+            );
+            assert_eq!(status, 200, "{text}");
+            let (status, text) = render(&site, "/render/main", serde_json::json!({ "format": "csv" }));
+            assert_eq!(status, 200, "{text}");
+            assert!(text.contains("Ana") && !text.contains("TOPSECRET"), "{text}");
+        }
+
+        /// A request that must be refused (400, naming `what`) and must not read the secret.
+        fn refused(site: &Site, path: &str, body: serde_json::Value, what: &str) {
+            let (status, text) = render(site, path, body);
+            assert!(!text.contains("TOPSECRET"), "{text}");
+            assert_eq!(status, 400, "{text}");
+            assert!(text.contains(what), "{text}");
+        }
+
+        #[test]
+        fn parameters_never_reach_a_pasted_subreport_query() {
+            let declared = r#"<parameter name="FILTER" class="java.lang.String"/><parameter name="SORT" class="java.lang.String"/><parameter name="ID" class="java.lang.Integer"/>"#;
+            let main = |more: &str| {
+                jrxml(
+                    "main",
+                    declared,
+                    Some("SELECT 1 AS n"),
+                    r#"<field name="n" class="java.lang.Integer"/>"#,
+                    &subreport("\"people.jrxml\"", more),
+                )
+            };
+            let site = site(
+                &[
+                    // Same name in the subreport.
+                    ("same.jrxml", main(&sub_param("FILTER", "$P{FILTER} == null ? \"1=1\" : $P{FILTER}"))),
+                    // Another name: SORT becomes the subreport's FILTER.
+                    ("renamed.jrxml", main(&sub_param("FILTER", "$P{SORT} == null ? \"1=1\" : $P{SORT}"))),
+                    // Every parameter of the request, as a map.
+                    ("map.jrxml", main("<parametersMapExpression><![CDATA[$P{REPORT_PARAMETERS_MAP}]]></parametersMapExpression>")),
+                    // Through a variable.
+                    (
+                        "variable.jrxml",
+                        main(&sub_param("FILTER", "$V{where}")).replace(
+                            "<detail>",
+                            r#"<variable name="where" class="java.lang.String"><variableExpression><![CDATA[$P{SORT} == null ? "1=1" : $P{SORT}]]></variableExpression></variable><detail>"#,
+                        ),
+                    ),
+                    ("people.jrxml", people(true)),
+                ],
+                true,
+                8,
+            );
+            let what = "the server does not take it from requests";
+            refused(&site, "/render/same", serde_json::json!({ "format": "csv", "params": { "FILTER": INJECTED } }), what);
+            refused(&site, "/render/renamed", serde_json::json!({ "format": "csv", "params": { "SORT": INJECTED } }), what);
+            refused(
+                &site,
+                "/render/map",
+                serde_json::json!({ "format": "csv", "params": { "REPORT_PARAMETERS_MAP": { "FILTER": INJECTED } } }),
+                what,
+            );
+            refused(&site, "/render/map", serde_json::json!({ "format": "csv", "params": { "FILTER": INJECTED } }), what);
+            refused(&site, "/render/variable", serde_json::json!({ "format": "csv", "params": { "SORT": INJECTED } }), what);
+            // Parameters that reach no pasted text are taken as before.
+            for name in ["same", "renamed", "variable"] {
+                let (status, text) =
+                    render(&site, &format!("/render/{name}"), serde_json::json!({ "format": "csv", "params": { "ID": 7 } }));
+                assert_eq!(status, 200, "{name}: {text}");
+                assert!(text.contains("Ana"), "{name}: {text}");
+            }
+        }
+
+        #[test]
+        fn a_default_value_does_not_carry_a_request_parameter_into_the_query() {
+            let main = jrxml(
+                "main",
+                r#"<parameter name="F2" class="java.lang.String"/><parameter name="FILTER" class="java.lang.String"><defaultValueExpression><![CDATA[$P{F2} == null ? "1=1" : $P{F2}]]></defaultValueExpression></parameter>"#,
+                Some("SELECT name FROM people WHERE $P!{FILTER} ORDER BY name"),
+                r#"<field name="name" class="java.lang.String"/>"#,
+                &shows("$F{name}"),
+            );
+            // A resource bundle text, which a request can send as REPORT_RESOURCE_BUNDLE.
+            let bundle = jrxml(
+                "bundle",
+                r#"<parameter name="FILTER" class="java.lang.String"><defaultValueExpression><![CDATA[$R{filter} == null ? "1=1" : $R{filter}]]></defaultValueExpression></parameter>"#,
+                Some("SELECT name FROM people WHERE $P!{FILTER} ORDER BY name"),
+                r#"<field name="name" class="java.lang.String"/>"#,
+                &shows("$F{name}"),
+            );
+            // The locale, which a request sends as `locale`.
+            let locale = jrxml(
+                "locale",
+                r#"<parameter name="L" class="java.lang.String"><defaultValueExpression><![CDATA["" + $P{REPORT_LOCALE}]]></defaultValueExpression></parameter>"#,
+                Some("SELECT name FROM people WHERE '$P!{L}' <> '' ORDER BY name"),
+                r#"<field name="name" class="java.lang.String"/>"#,
+                &shows("$F{name}"),
+            );
+            let site = site(&[("main.jrxml", main), ("bundle.jrxml", bundle), ("locale.jrxml", locale)], true, 8);
+            refused(&site, "/render/main", serde_json::json!({ "format": "csv", "params": { "F2": INJECTED } }), "F2");
+            refused(
+                &site,
+                "/render/bundle",
+                serde_json::json!({ "format": "csv", "params": { "REPORT_RESOURCE_BUNDLE": { "filter": INJECTED } } }),
+                "REPORT_RESOURCE_BUNDLE",
+            );
+            refused(&site, "/render/locale", serde_json::json!({ "format": "csv", "locale": "es_DO" }), "locale cannot be sent");
+            for name in ["bundle", "locale"] {
+                let (status, text) = render(&site, &format!("/render/{name}"), serde_json::json!({ "format": "csv" }));
+                assert_eq!(status, 200, "{name}: {text}");
+                assert!(text.contains("Ana"), "{name}: {text}");
+            }
+            refused(
+                &site,
+                "/render/main",
+                serde_json::json!({ "format": "csv", "params": { "FILTER": INJECTED } }),
+                "is pasted into the query",
+            );
+            let (status, text) = render(&site, "/render/main", serde_json::json!({ "format": "csv" }));
+            assert_eq!(status, 200, "{text}");
+            assert!(text.contains("Ana"), "{text}");
+        }
+
+        #[test]
+        fn rows_from_the_request_never_reach_a_pasted_subreport_query() {
+            let main = jrxml(
+                "main",
+                "",
+                None,
+                r#"<field name="f" class="java.lang.String"/>"#,
+                &subreport("\"people.jrxml\"", &sub_param("FILTER", "$F{f}")),
+            );
+            let site = site(&[("main.jrxml", main), ("people.jrxml", people(true))], true, 8);
+            let rows = serde_json::json!([{ "f": INJECTED }]);
+            refused(&site, "/render/main", serde_json::json!({ "format": "csv", "data": rows }), "rows cannot be sent");
+            let head = serde_json::json!({ "format": "csv" }).to_string();
+            let body = format!("{head}\n{}\n", serde_json::json!({ "f": INJECTED }));
+            for headers in [
+                &[("Content-Type", "application/x-ndjson")][..],
+                &[("Content-Type", "application/x-ndjson"), ("Prefer", "respond-streaming")][..],
+            ] {
+                let (status, text) = call(&site.state, "/render/main", &body, headers);
+                assert!(!text.contains("TOPSECRET"), "{text}");
+                assert_eq!(status, 400, "{text}");
+            }
+        }
+
+        #[test]
+        fn parameters_never_reach_a_pasted_dataset_query() {
+            let dataset = r#"<subDataset name="ds"><parameter name="FILTER" class="java.lang.String"><defaultValueExpression><![CDATA["1=1"]]></defaultValueExpression></parameter><queryString><![CDATA[SELECT name FROM people WHERE $P!{FILTER}]]></queryString><field name="name" class="java.lang.String"/></subDataset><parameter name="WHERE" class="java.lang.String"/>"#;
+            let list = r#"<componentElement><reportElement x="0" y="0" width="400" height="20"/><jr:list xmlns:jr="http://jasperreports.sourceforge.net/jasperreports/components"><datasetRun subDataset="ds"><datasetParameter name="FILTER"><datasetParameterExpression><![CDATA[$P{WHERE} == null ? "1=1" : $P{WHERE}]]></datasetParameterExpression></datasetParameter><connectionExpression><![CDATA[$P{REPORT_CONNECTION}]]></connectionExpression></datasetRun><jr:listContents height="20">TEXT</jr:listContents></jr:list></componentElement>"#
+                .replace("TEXT", &shows("$F{name}"));
+            let main = jrxml("main", dataset, Some("SELECT 1 AS n"), r#"<field name="n" class="java.lang.Integer"/>"#, &list);
+            let site = site(&[("main.jrxml", main)], true, 8);
+            refused(&site, "/render/main", serde_json::json!({ "format": "csv", "params": { "WHERE": INJECTED } }), "WHERE");
+            let (status, text) = render(&site, "/render/main", serde_json::json!({ "format": "csv" }));
+            assert_eq!(status, 200, "{text}");
+            assert!(text.contains("Ana"), "{text}");
+        }
+
+        #[test]
+        fn a_request_does_not_choose_the_subreport_of_a_template_on_the_database() {
+            let declared = r#"<parameter name="SUBREPORT_DIR" class="java.lang.String"><defaultValueExpression><![CDATA[""]]></defaultValueExpression></parameter>"#;
+            let main = jrxml(
+                "main",
+                declared,
+                Some("SELECT 1 AS n"),
+                r#"<field name="n" class="java.lang.Integer"/>"#,
+                &subreport("$P{SUBREPORT_DIR} + \"people.jasper\"", ""),
+            );
+            // Chosen by the rows: allowed when the rows come from the database.
+            let by_row = jrxml(
+                "by_row",
+                "",
+                Some("SELECT DISTINCT kind FROM people"),
+                r#"<field name="kind" class="java.lang.String"/>"#,
+                &subreport("$F{kind} + \".jrxml\"", ""),
+            );
+            let site = site(&[("main.jrxml", main), ("by_row.jrxml", by_row), ("people.jrxml", people(false))], true, 8);
+            // The operator's default still finds it.
+            let (status, text) = render(&site, "/render/main", serde_json::json!({ "format": "csv" }));
+            assert_eq!(status, 200, "{text}");
+            assert!(text.contains("Ana"), "{text}");
+            for dir in ["", "../", "other/", "/tmp/"] {
+                refused(
+                    &site,
+                    "/render/main",
+                    serde_json::json!({ "format": "csv", "params": { "SUBREPORT_DIR": dir } }),
+                    "SUBREPORT_DIR",
+                );
+            }
+            let (status, text) = render(&site, "/render/by_row", serde_json::json!({ "format": "csv" }));
+            assert_eq!(status, 200, "{text}");
+            assert!(text.contains("Ana"), "{text}");
+            refused(
+                &site,
+                "/render/by_row",
+                serde_json::json!({ "format": "csv", "data": [{ "kind": "people" }] }),
+                "rows cannot be sent",
+            );
+        }
     }
 
     #[test]

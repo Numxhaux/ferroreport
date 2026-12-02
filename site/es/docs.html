@@ -494,7 +494,7 @@ compared with JasperReports: 46 the same pages and text, 0 differ, 2 JasperRepor
         <tr><td><code>pdfa</code></td><td><code>"2b"</code>, <code>"2u"</code>, <code>"2a"</code>, <code>"3b"</code>, <code>"3u"</code> o <code>"3a"</code> para PDF/A. Ver <a href="#pdf">PDF/A, adjuntos, cifrado</a></td></tr>
         <tr><td><code>password</code>, <code>ownerPassword</code>, <code>permissions</code></td><td>Cifran el PDF: la contraseña que lo abre, la que levanta los permisos, y lo que se permite sin ella (una lista o un texto con comas)</td></tr>
         <tr><td><code>csvSafe</code>, <code>xlsxNumbers</code></td><td><code>true</code> para proteger el CSV de fórmulas de hoja de cálculo en los datos, o para escribir los números como números en Excel y ODS. Ver <a href="#excel">Excel y CSV</a></td></tr>
-        <tr><td><code>resources</code></td><td>Imágenes y plantillas de subreportes en base64, por la ruta que usa la plantilla: <code>{"logo.png": "iVBOR..."}</code></td></tr>
+        <tr><td><code>resources</code></td><td>Imágenes y plantillas de subreportes en base64, por la ruta que usa la plantilla: <code>{"logo.png": "iVBOR..."}</code>. No con una plantilla que usa <code>--db</code></td></tr>
         <tr><td><code>template</code></td><td>Solo en <code>POST /render</code> y <code>/inspect</code>: el texto fuente del JRXML</td></tr>
         <tr><td><code>templateName</code></td><td>Solo en <code>POST /render</code>: una plantilla de la carpeta de plantillas, en vez de <code>template</code></td></tr>
       </table>
@@ -1052,8 +1052,10 @@ ferroreport render sales.jrxml --db sqlite:app.db -o sales.pdf</pre>
       </table>
       <p>La contraseña va en <code>FERROREPORT_DB_PASSWORD</code> y no en la URL, donde la mostraría la lista de procesos;
         <code>FERROREPORT_DB</code> puede llevar la URL. Usa un usuario de base de datos que solo pueda leer: la consulta se ejecuta tal como la escribió la plantilla.
-        <code>serve --db</code> le da la base de datos solo a las plantillas de <code>--templates</code>; una plantilla enviada en una petición nunca
-        la recibe, y una petición no puede fijar un parámetro que se pega en una consulta (<code>$P!{}</code>). En Rust, implementa
+        <code>serve --db</code> le da la base de datos solo a las plantillas de <code>--templates</code>, con los archivos del servidor; una
+        plantilla enviada en una petición nunca la recibe, una petición para una de ellas no puede enviar <code>resources</code>, y no puede
+        fijar un parámetro ni enviar filas cuyo valor se pegue en una consulta de la plantilla, sus datasets o sus subreportes
+        (<code>$P!{}</code>) o elija qué subreporte se carga (esas peticiones se responden con <code>400</code>). En Rust, implementa
         <code>ferroreport::sql::Connection</code> para tu propio pool y usa <code>Renderer::connection</code> y
         <code>Renderer::render_query_to</code>.</p>
       <p>Las consultas en otros lenguajes (HQL, XPath, MDX, MongoDB...) y otras bases de datos (Oracle) no se ejecutan: pásale al motor las filas
