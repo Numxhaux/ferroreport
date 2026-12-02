@@ -55,8 +55,10 @@ pub fn format_date(pattern: &str, dt: &NaiveDateTime, locale: &Locale) -> Option
                 let standalone = c == 'L' || lone_field;
                 out.push_str(&match n {
                     1 | 2 => pad(m as i64 + 1, n),
-                    3 => locale.standalone_short_months.filter(|_| standalone).unwrap_or(locale.short_months)[m].to_string(),
-                    _ => locale.standalone_months.filter(|_| standalone).unwrap_or(locale.months)[m].to_string(),
+                    3 if standalone => locale.standalone_short_months()[m].to_string(),
+                    3 => locale.short_months[m].to_string(),
+                    _ if standalone => locale.standalone_months()[m].to_string(),
+                    _ => locale.months[m].to_string(),
                 });
             }
             'd' => out.push_str(&pad(dt.day() as i64, n)),
