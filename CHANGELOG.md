@@ -6,6 +6,9 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 
 ## Unreleased
 
+- `migrate --jasper`, `tools/oracle/run.sh` and `tools/samples.py` start Java in the en_US
+  locale (with UTC, as before), so `new SimpleDateFormat("MMMM")`, `String.format("%.2f", ...)`
+  and the like no longer differ on a machine set to another language. Thanks to @tony88pisa (#84).
 - Locales: tags are read without regard to case or separator, as Java reads them: `ES`, `es-es`
   and `DE-ch` format as `es`, `es_ES` and `de_CH` (`de-ch` formatted as `de_DE` and `ES` as
   `en_US` before). Thanks to @abhicodes-007 (#162).

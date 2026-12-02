@@ -28,9 +28,10 @@ fn migrate_checks_and_converts_a_folder_of_templates() {
     std::fs::remove_dir_all(&out).ok();
 }
 
-/// A stand-in for `java` on the PATH: answers the jobs MigrateCheck is given (an empty CSV and
-/// no pages, as JasperReports gives for a template with no bands and no rows), or only the
-/// first one before crashing, as a JVM that runs out of memory partway through does.
+/// A stand-in for `java` on the PATH: writes the arguments it was started with to `args` next to
+/// itself, one per line, and answers the jobs MigrateCheck is given (an empty CSV and no pages,
+/// as JasperReports gives for a template with no bands and no rows), or only the first one
+/// before crashing, as a JVM that runs out of memory partway through does.
 #[cfg(unix)]
 fn fake_java(dir: &std::path::Path, crash_after_first: bool) -> std::path::PathBuf {
     use std::os::unix::fs::PermissionsExt;
@@ -42,7 +43,7 @@ fn fake_java(dir: &std::path::Path, crash_after_first: bool) -> std::path::PathB
         "while IFS= read -r line; do answer \"$line\"; done\n"
     };
     let script = format!(
-        "#!/bin/sh\nanswer() {{\n  id=$(printf '%s' \"$1\" | cut -f1)\n  stem=$(printf '%s' \"$1\" | cut -f5)\n  : > \"$stem.csv\"\n  printf '%s\\tok\\t0\\t1\\t1\\tok\\n' \"$id\"\n}}\n{body}"
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$(dirname \"$0\")/args\"\nanswer() {{\n  id=$(printf '%s' \"$1\" | cut -f1)\n  stem=$(printf '%s' \"$1\" | cut -f5)\n  : > \"$stem.csv\"\n  printf '%s\\tok\\t0\\t1\\t1\\tok\\n' \"$id\"\n}}\n{body}"
     );
     let java = bin.join("java");
     std::fs::write(&java, script).unwrap();
@@ -101,6 +102,26 @@ fn migrate_jasper_strict_passes_when_every_template_is_compared() {
     assert_eq!(json["notCompared"], 0);
     for r in json["results"].as_array().unwrap() {
         assert!(r["jasperNotCompared"].is_null() && r["jasper"]["same"] == true, "{r}");
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Java is started in UTC and en_US, whatever the machine's zone and language: expressions such
+/// as new SimpleDateFormat("MMMM") or String.format("%.2f", ...) follow the runtime's own (#84).
+#[cfg(unix)]
+#[test]
+fn migrate_jasper_starts_java_in_utc_and_en_us() {
+    let dir = empty_templates("locale", &["a"]);
+    let java = fake_java(&dir, false);
+    let (out, _) = migrate_with(&dir, &java, &[]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let args = std::fs::read_to_string(java.join("args")).unwrap();
+    let args: Vec<&str> = args.lines().collect();
+    let classpath = args.iter().position(|a| *a == "-cp").expect("a classpath");
+    for flag in ["-Djava.awt.headless=true", "-Duser.timezone=UTC", "-Duser.language=en", "-Duser.country=US"] {
+        // JVM options only count before the program to run.
+        let at = args.iter().position(|a| *a == flag).unwrap_or_else(|| panic!("{flag} in {args:?}"));
+        assert!(at < classpath, "{flag} after -cp in {args:?}");
     }
     std::fs::remove_dir_all(&dir).ok();
 }

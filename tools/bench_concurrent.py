@@ -68,7 +68,8 @@ def main():
         data, params = fx / "data.json", fx / "params.json"
         rows = []
         for threads in args.threads:
-            jasper = measured(["java", "-Djava.awt.headless=true", "-Duser.language=en", "-Duser.country=US", "-cp", f"{classes}:{args.lib}/*", "Concurrent", fx / "report.jrxml",
+            # Started as tools/oracle/run.sh starts it: UTC and en_US, whatever the machine's are.
+            jasper = measured(["java", "-Djava.awt.headless=true", "-Duser.timezone=UTC", "-Duser.language=en", "-Duser.country=US", "-cp", f"{classes}:{args.lib}/*", "Concurrent", fx / "report.jrxml",
                                data if data.exists() else "-", params if params.exists() else "-", threads, args.seconds])
             ferro = measured([example, fx, threads, args.seconds])
             rows.append({"threads": threads, "jasper": jasper, "ferroreport": ferro})

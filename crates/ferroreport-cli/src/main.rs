@@ -332,6 +332,14 @@ fn data_beside(file: &Path) -> (Option<PathBuf>, Option<PathBuf>) {
     (first([format!("{stem}.json"), "data.json".into()]), first([format!("{stem}.params.json"), "params.json".into()]))
 }
 
+/// How `--jasper` starts Java: with no display, in UTC and in en_US, as MigrateCheck's
+/// REPORT_TIME_ZONE and REPORT_LOCALE and ferroreport's defaults. Expressions that use the
+/// runtime's own zone or locale (new SimpleDateFormat("MMMM"), String.format("%.2f", ...), HOUR,
+/// DATEFORMAT...) would otherwise come out in the machine's zone and language in JasperReports
+/// only. Given on the command line, they win over JAVA_TOOL_OPTIONS. tools/oracle/run.sh and
+/// tools/samples.py start the reference renderer the same way.
+const JAVA_FLAGS: [&str; 4] = ["-Djava.awt.headless=true", "-Duser.timezone=UTC", "-Duser.language=en", "-Duser.country=US"];
+
 /// Renders every template that loads with JasperReports (the jars in `lib`, run with the
 /// `java` of the machine) and with ferroreport, from the same rows, and compares pages, the
 /// CSV export (every text and number, in place), the pictures of the pages (with `pdftoppm`,
@@ -391,11 +399,9 @@ fn compare_with_jasper(
     }
     let separator = if cfg!(windows) { ";" } else { ":" };
     let classpath = format!("{}{separator}{}", lib.join("*").display(), work.display());
-    // UTC, as MigrateCheck's REPORT_TIME_ZONE and ferroreport's defaults: expressions that use
-    // the runtime's own zone (new SimpleDateFormat(...), HOUR, DATEFORMAT...) would otherwise be
-    // shifted in JasperReports only, on a machine outside UTC.
     let mut child = std::process::Command::new("java")
-        .args(["-Djava.awt.headless=true", "-Duser.timezone=UTC", "-Duser.language=en", "-Duser.country=US", "-cp", &classpath])
+        .args(JAVA_FLAGS)
+        .args(["-cp", &classpath])
         .arg(&program)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
