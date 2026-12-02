@@ -2201,17 +2201,33 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                         // Subreport content breaks between its bands; the page and column
                         // headers of the subreport are printed again where it continues.
                         let all = m.content.take().unwrap_or_default();
-                        let footers: Vec<Segment> = all.iter().filter(|s| s.footer).cloned().collect();
-                        let segments: Vec<Segment> = all.iter().filter(|s| !s.footer).cloned().collect();
+                        // The content's bands (with where each is in `all`), and the page footer
+                        // for a page that ends before each: the last one given before it, else
+                        // the last one of all (see `Filler::flow_footer`).
+                        let mut segments: Vec<&Segment> = Vec::new();
+                        let mut at = Vec::new();
+                        let mut before = Vec::new();
+                        let mut footer = None;
+                        for (i, s) in all.iter().enumerate() {
+                            if s.footer {
+                                footer = Some(i);
+                            } else {
+                                segments.push(s);
+                                at.push(i);
+                                before.push(footer);
+                            }
+                        }
+                        let last_footer = footer;
+                        let footer_after = |k: usize| before.get(k + 1).copied().flatten().or(last_footer).map(|i| &all[i]);
                         // A table's frame takes its top and bottom padding on every page.
                         let room = a - y - m.component_box.map_or(0.0, |b| b.vertical_padding());
-                        let fits_whole = Segment::flow_height(&segments) <= room + 1e-3;
+                        let fits_whole = segments.iter().map(|s| s.height).sum::<f32>() <= room + 1e-3;
                         // When the content continues on the next page, its page footer prints on
                         // this page too, so leave room for it.
-                        let footer_h = if fits_whole { 0.0 } else { footers.iter().map(|f| f.height).sum() };
+                        let footer_h = |k: usize| if fits_whole { 0.0 } else { footer_after(k).map_or(0.0, |f| f.height) };
                         let mut used = 0.0;
                         let mut k = 0;
-                        while k < segments.len() && used + segments[k].height + footer_h <= room + 1e-3 {
+                        while k < segments.len() && used + segments[k].height + footer_h(k) <= room + 1e-3 {
                             used += segments[k].height;
                             k += 1;
                         }
@@ -2222,16 +2238,16 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                             rest.push(cont);
                             continue;
                         }
-                        let mut part = segments[..k].to_vec();
+                        let mut part: Vec<Segment> = segments[..k].iter().map(|s| (*s).clone()).collect();
                         if k < segments.len() {
-                            let mut tail: Vec<Segment> = segments.iter().filter(|s| s.header).cloned().collect();
-                            tail.extend(segments[k..].iter().cloned());
-                            tail.extend(footers.iter().cloned());
+                            let mut tail: Vec<Segment> = segments.iter().filter(|s| s.header).map(|s| (*s).clone()).collect();
+                            // The rest, with the page footers given since the last band printed.
+                            tail.extend(all[at[k - 1] + 1..].iter().cloned());
                             let mut cont = freeze(el, None);
                             cont.kind = ElementKind::Content { segments: Arc::new(tail), framed };
                             rest.push(cont);
                             // Jasper prints it right after the last band that fits.
-                            part.extend(footers.iter().map(|f| Segment { footer: false, ..f.clone() }));
+                            part.extend(footer_after(k - 1).map(|f| Segment { footer: false, ..f.clone() }));
                         }
                         m.content = Some(Arc::new(part));
                         h = a - y;
@@ -3717,14 +3733,21 @@ struct Filler<'a> {
     flow: Option<Vec<FlowMark>>,
     /// The bands being printed are page or column headers.
     flow_header: bool,
+    /// Subreport mode with a page footer that depends on the values: before each band, the
+    /// page footer is laid out for a page that would end there (see `flow_footer`).
+    flow_footers: bool,
+    /// Something other than page and column headers has been printed in subreport mode.
+    flow_started: bool,
 }
 
-/// One band printed in subreport mode: its position and its range of page items.
+/// One band printed in subreport mode: its position and its range of page items. `footer`:
+/// the page footer for a page that ends there, not part of the flow.
 struct FlowMark {
     y: f32,
     height: f32,
     items: std::ops::Range<usize>,
     header: bool,
+    footer: bool,
 }
 
 impl<'a> Filler<'a> {
@@ -4099,7 +4122,9 @@ impl<'a> Filler<'a> {
                 height: layout.height,
                 items: first_item..first_item + layout.items.len(),
                 header: self.flow_header,
+                footer: false,
             });
+            self.flow_started |= !self.flow_header;
         }
         for mut laid in layout.items {
             translate(&mut laid.item, dx, y);
@@ -4112,6 +4137,56 @@ impl<'a> Filler<'a> {
             }
             self.pages[local].items.push(laid.item);
         }
+    }
+
+    /// In subreport mode, before a band that goes on the flow: the page footer JasperReports
+    /// prints when the page ends right before that band (`fillPageBreak`), with the values of
+    /// that moment, the running totals so far rather than the final ones. The page the content
+    /// is cut on takes the one for where it is cut (`Segment::footer`). Its
+    /// `evaluationTime="Page"` values are those of that moment too; the others are filled in
+    /// when their time comes, as everywhere else.
+    fn flow_footer(&mut self, mode: Values) -> Result<()> {
+        if !self.flow_footers || !self.flow_started {
+            return Ok(());
+        }
+        let Some(pf) = self.report.page_footer.as_ref() else { return Ok(()) };
+        // Before a detail band, the page shows the record before it, unless a group starts
+        // with this one (JRVerticalFiller.fillDetail).
+        let mode = match mode {
+            Values::Estimated if self.changed_groups.is_empty() => Values::Old,
+            Values::Estimated => Values::Committed,
+            m => m,
+        };
+        let (height, laid) = self.layout(pf, mode)?.map_or((0.0, Vec::new()), |l| (l.height, l.items));
+        let local = self.pages.len() - 1;
+        let page = self.page_base + local;
+        let first_item = self.pages[local].items.len();
+        let (dx, y) = (self.report.margins.left, self.offset_y);
+        let mut now = Vec::new();
+        for mut laid in laid {
+            translate(&mut laid.item, dx, y);
+            let item = self.pages[local].items.len();
+            if let Some(mut text) = laid.deferred {
+                text.x += dx;
+                text.y += y;
+                let p = Pending { page, item, text };
+                if p.text.time == EvaluationTime::Report {
+                    self.pending_final.push(p);
+                } else {
+                    now.push(p);
+                }
+            }
+            self.pages[local].items.push(laid.item);
+        }
+        if let Some(marks) = &mut self.flow {
+            marks.push(FlowMark { y, height, items: first_item..self.pages[local].items.len(), header: false, footer: true });
+        }
+        // The page ends here: its own values are known.
+        let others = std::mem::replace(&mut self.pending, now);
+        let resolved = self.resolve_pending(|t| matches!(t.time, EvaluationTime::Page | EvaluationTime::Column), mode);
+        let mut waiting = std::mem::replace(&mut self.pending, others);
+        self.pending.append(&mut waiting);
+        resolved
     }
 
     /// Sets a variable from a subreport return value. The variables seen by the record being
@@ -4496,6 +4571,9 @@ impl<'a> Filler<'a> {
     fn print_body_band_in_column(&mut self, band: &Band, mode: Values) -> Result<()> {
         let mut charged = 0;
         let Some(first) = self.once(&mut charged, |f| f.layout(band, mode))? else { return Ok(()) };
+        if self.flow.is_some() {
+            self.flow_footer(mode)?;
+        }
         let footer_mode = if mode == Values::Estimated { Values::Committed } else { mode };
         let mut elements: Vec<Element> = band.elements.clone();
         let mut design_h = band.height;
@@ -4899,6 +4977,9 @@ impl<'a> Filler<'a> {
                     }
                 } else {
                     if let Some(l) = layout {
+                        if self.flow.is_some() {
+                            self.flow_footer(Values::Committed)?;
+                        }
                         let y = self.offset_y;
                         self.emit(l, y);
                         self.offset_y += h;
@@ -5099,6 +5180,7 @@ fn fill_flow_inner(
     }
     let mut filler = new_filler(report, Rows::from_slice(records, report), params, fonts, images, env)?;
     filler.flow = Some(Vec::new());
+    filler.flow_footers = !report.horizontal && report.page_footer.as_ref().is_some_and(|b| !fixed_band(b));
     filler.row_heights = row_heights;
     filler.run()?;
     let vars = filler.var_index.iter().map(|(name, &i)| (name.clone(), filler.committed[i].value.clone())).collect();
@@ -5128,16 +5210,18 @@ fn fill_flow_inner(
                 row.height = row.height.max(mark.height);
                 row.items.extend(seg);
             }
-            _ => segments.push(Segment { height: mark.height, items: seg, header: mark.header, footer: false }),
+            _ => segments.push(Segment { height: mark.height, items: seg, header: mark.header, footer: mark.footer }),
         }
         last_y = mark.y;
     }
     if !marks.is_empty() && report.margins.bottom > 0.0 {
         segments.push(Segment { height: report.margins.bottom, items: Vec::new(), header: false, footer: false });
     }
-    // The page footer for the pages this content continues past (see `Segment::footer`). A
-    // report that printed nothing (no rows and `whenNoDataType="NoPages"`) has no pages to
-    // continue past: it stays empty, so a subreport of it is blank (isRemoveLineWhenBlank).
+    // The page footer for a page that ends after the last band, which the pages this content
+    // continues past also take when the footer is the same whatever the values (see
+    // `Segment::footer` and `Filler::flow_footer`). A report that printed nothing (no rows and
+    // `whenNoDataType="NoPages"`) has no pages to continue past: it stays empty, so a
+    // subreport of it is blank (isRemoveLineWhenBlank).
     if let Some(pf) = report.page_footer.as_ref().filter(|_| !marks.is_empty()) {
         if let Some(l) = filler.layout(pf, Values::Committed)? {
             let items = l
@@ -5153,6 +5237,24 @@ fn fill_flow_inner(
         }
     }
     Ok((segments, vars))
+}
+
+/// Whether a band prints the same whatever the record and the values: nothing in it is
+/// evaluated.
+fn fixed_band(band: &Band) -> bool {
+    fn fixed(e: &Element) -> bool {
+        e.print_when.is_none()
+            && e.conditional.is_none()
+            && e.link.is_none()
+            && e.print_repeated_values
+            && match &e.kind {
+                ElementKind::Text(t) => matches!(t.content, TextContent::Static(_)) && t.field.is_none(),
+                ElementKind::Line { .. } | ElementKind::Rectangle { .. } | ElementKind::Ellipse { .. } => true,
+                ElementKind::Frame { children, .. } => children.iter().all(fixed),
+                _ => false,
+            }
+    }
+    band.print_when.is_none() && band.elements.iter().all(fixed)
 }
 
 fn new_filler<'a>(
@@ -5326,5 +5428,7 @@ fn new_filler<'a>(
         in_column: false,
         flow: None,
         flow_header: false,
+        flow_footers: false,
+        flow_started: false,
     })
 }
