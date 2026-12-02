@@ -32,13 +32,21 @@ and what stays the operator's job.
 - **Templates:** JRXML, `.ferro`, style templates (`.jrtx`), and subreports supplied by callers or
   sent in a request. In `ferroreport serve`, `--db` is only attached to templates loaded from the
   operator's `--templates` directory, never to inline templates sent in `POST /render` (`prepare()`
-  in `crates/ferroreport-cli/src/serve.rs`).
+  in `crates/ferroreport-cli/src/serve.rs`). A request for such a template cannot bring files
+  (`resources` is refused with `400`), so its subreports, style templates and imported parts come
+  only from the server's folders. Parsed templates are cached per template text and per folders
+  and request files read, so one request's files never reach another request's template.
 - **Rows and parameters.** On database-backed templates, `$P{}` values are sent as bound query
   parameters (`prepare()` in `crates/ferroreport/src/sql.rs`), and `serve` rejects request
   parameters that the main query pastes in as `$P!{}` SQL text (`pasted_params()` in
   `crates/ferroreport-cli/src/serve.rs`, tested by `finds_the_parameters_pasted_into_a_query`).
-  The queries of subreports and datasets are not checked this way: a template that passes a
-  request parameter on to one of them as `$P!{}` pastes it in.
+  With `--db`, a request also cannot set a parameter, send rows or set a locale when that value
+  would be pasted into the text of any query the template, its datasets or its subreports run, or
+  would choose which subreport is loaded (`crates/ferroreport-cli/src/guard.rs`). ferroreport
+  follows these values through subreport and dataset parameters, parameters maps, default values,
+  variables and `$R{}` texts; where it cannot tell which subreport will be loaded before the
+  render, it refuses everything handed to it. Queries still run with the database user's rights:
+  give `--db` a user that can only read what the reports need.
 - **Images and other resources sent in a request** (`resources`, `data:` URIs, `byte[]` fields).
 - **HTTP clients** talking to `ferroreport serve`, including request headers such as
   `X-Request-Id` (`request_id()` in `crates/ferroreport-cli/src/serve.rs` keeps only printable
