@@ -1132,7 +1132,10 @@ ferroreport.render_to_file("sales.jrxml", "sales.pdf", rows)</pre>
         <code>pt_AO</code> with <code>pt_PT</code>'s, a language not listed with <code>en_US</code>'s) but stays the report's locale,
         as in JasperReports: <code>$P{REPORT_LOCALE}</code> is <code>fr_MC</code> (its <code>getCountry()</code> is
         <code>MC</code>, its <code>getDisplayName($P{REPORT_LOCALE})</code> <code>français (Monaco)</code>), <code>$R{key}</code> reads <code>messages_fr_MC.properties</code>,
-        then <code>messages_fr</code>, then <code>messages</code>, and a tagged PDF is in <code>fr-MC</code>.</p>
+        then <code>messages_fr</code>, then <code>messages</code>, and a tagged PDF is in <code>fr-MC</code>. The currency sign
+        <code>¤</code> is the one Java gives the tag itself: <code>Kz</code> for <code>pt_AO</code>, <code>￥</code> for
+        <code>ja_JP</code>, <code>£</code> for <code>en_GB</code>, and <code>¤</code> itself for a tag without a country or with one
+        that has no currency (<code>es</code>, <code>en</code>, <code>es_419</code>).</p>
       <p>Dates are kept as written, without time zone conversion. <code>new Date()</code> in an expression is the current time, unless you
         fix it with <code>now</code>, which makes the output byte-for-byte reproducible.</p>
 
