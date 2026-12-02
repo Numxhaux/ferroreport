@@ -318,7 +318,7 @@ def main():
         # JasperReports 7 needs Java 21 (its JFreeChart is built for it): leave it unset there.
         # The rows' dates are UTC, and so is the Java runtime's own time zone, which methods such
         # as Date.getMonth() use, whatever the machine's is.
-        jcode, jtext, jsec = run([os.environ.get("ORACLE_JAVA", "java"), "-Djava.awt.headless=true", "-Duser.timezone=UTC", f"-Duser.home={out_root / '.java-home'}", "-cp", classpath, "Oracle", str(template),
+        jcode, jtext, jsec = run([os.environ.get("ORACLE_JAVA", "java"), "-Djava.awt.headless=true", "-Duser.timezone=UTC", "-Duser.language=en", "-Duser.country=US", f"-Duser.home={out_root / '.java-home'}", "-cp", classpath, "Oracle", str(template),
                                   str(data_file) if rows is not None else "-", str(jasper_pdf), str(params_file)], cwd=sample)
         cmd = [args.bin, "render", str(template), "-o", str(ours_pdf), "-q", "-p", str(params_file), "--timeout", "120"]
         for r in resources:
