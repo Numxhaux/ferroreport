@@ -396,7 +396,7 @@ ferroreport render invoice.jrxml -d rows.json \
   --resources ./brand</pre>
       <h3>doctor</h3>
       <p>Muestra lo que usa una plantilla y si ferroreport la puede generar, imágenes incluidas: una imagen que la plantilla nombra por su
-        ruta (<code>"logo.webp"</code>), encontrada junto a ella o en las carpetas que se den con <code>-r</code>, se reporta cuando su
+        ruta (<code>"logo.bmp"</code>), encontrada junto a ella o en las carpetas que se den con <code>-r</code>, se reporta cuando su
         formato no se puede dibujar. Córrelo sobre una plantilla antes de depender de ella. Ver
         <a href="#check">Revisar una plantilla</a>.</p>
       <h3>convert</h3>
@@ -765,7 +765,7 @@ std::fs::write("invoice.pdf", pdf)?;</pre>
         expresión de un subreporte. ferroreport los busca en la carpeta de la plantilla, después en las carpetas de recursos que agregas, y después entre los
         recursos que pasas en memoria. Una ruta nunca puede salir de esas carpetas, y las URL remotas no se descargan.</p>
       <p>Las imágenes son PNG, JPEG, GIF (su primera imagen, con su color transparente), TIFF (su primera página: grises, RGB, paleta, CMYK o YCbCr;
-        sin comprimir, PackBits, LZW, Deflate, JPEG o CCITT Grupo 4, como se suelen guardar escaneos y firmas) o SVG. También pueden venir de los datos: un campo <code>byte[]</code> con contenido en base64, o un campo de texto con una
+        sin comprimir, PackBits, LZW, Deflate, JPEG o CCITT Grupo 4, como se suelen guardar escaneos y firmas), WebP (con o sin pérdida, con su transparencia; de una animación, su primer cuadro) o SVG. También pueden venir de los datos: un campo <code>byte[]</code> con contenido en base64, o un campo de texto con una
         expresión en base64.</p>
       <p>Un subreporte recibe sus filas de un arreglo anidado en la fila del reporte principal:</p>
 <pre data-lang="json xml"># Fila del reporte principal
@@ -1195,7 +1195,7 @@ invoice.jrxml: report `invoice`
 
       <h2 id="support">Qué está soportado</h2>
       <p>Bandas y saltos de página, grupos y variables, frames, imágenes, subreportes, tablas (<code>jr:table</code>), listas (<code>jr:list</code>), crosstabs, todos los tipos de gráfico de JasperReports, códigos de barras (QR, DataMatrix, PDF417, Code 128, EAN-128, Code 39, EAN-13, EAN-8, UPC-A, UPC-E, Interleaved 2 of 5, Codabar, POSTNET, Royal Mail, USPS Intelligent Mail, y todos los tipos del componente Barbecue menos PostNet), enlaces, anclas y marcadores, campos de formulario PDF, icon labels, texto con estilos, HTML y RTF, sangrías de párrafo y tabulaciones,
-        rotación, varias columnas en cualquiera de los dos órdenes de impresión, estilos condicionales y plantillas de estilos, imágenes PNG, JPEG, GIF, TIFF y SVG (también RealHeight y RealSize), datos de JSON o de bases de datos SQL, expresiones Groovy y la librería de funciones de JasperReports, desde plantillas JRXML 6, JRXML 7 o
+        rotación, varias columnas en cualquiera de los dos órdenes de impresión, estilos condicionales y plantillas de estilos, imágenes PNG, JPEG, GIF, TIFF, WebP y SVG (también RealHeight y RealSize), datos de JSON o de bases de datos SQL, expresiones Groovy y la librería de funciones de JasperReports, desde plantillas JRXML 6, JRXML 7 o
         <code>.ferro</code>, exportado a PDF (etiquetado, PDF/UA-1; PDF/A-2 y PDF/A-3 con adjuntos; cifrado; firmado), Excel, Word, PowerPoint, OpenDocument (ODS, ODT), CSV o HTML. La
         <a href="https://github.com/cristianEncarnacion/ferroreport#compatibility">tabla de compatibilidad</a> del repositorio (en inglés) lista cada
         función y lo que todavía falta, y <code>ferroreport doctor</code> da la respuesta para tu propia plantilla.</p>
