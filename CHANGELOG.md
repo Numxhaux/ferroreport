@@ -10,7 +10,11 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
   boundaries, protections tied to code and tests, out-of-scope items, and default limits by entry
   point), linked from the README (#107).
 - Styled text: the color names `green` and `orange` are Java's (`#00FF00`, `#FFC800`), as
-  JasperReports draws them, not CSS's (`#008000`, `#FFA500`); HTML markup is unchanged (#120).
+  JasperReports draws them, not CSS's (`#008000`, `#FFA500`). HTML markup (`<font color>`) reads
+  the names JasperReports' HTML processor reads, the sixteen HTML colors and `orange`: `green`
+  stays `#008000`, `orange` is `#FF8000` (was `#FFA500`), `lime`, `navy`, `purple`, `silver`,
+  `maroon`, `olive`, `teal`, `aqua` and `fuchsia` now color the text, and `cyan`, `magenta`,
+  `pink`, `lightGray` and `darkGray`, which it does not know, leave the color as it was (#120).
 - `migrate --jasper`: a missing or unreadable JasperReports CSV is reported as not compared,
   with the read error (#158).
 - `migrate --jasper`: a `.ferro` source that can no longer be read when it is converted for
