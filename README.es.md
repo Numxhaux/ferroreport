@@ -325,7 +325,7 @@ lista), así que el JRXML convertido funciona también en JasperReports:
 
 - Bandas completas, incluida la división de bandas y frames entre páginas (`splitType`), y un
   título que no cabe en una página y sigue en las siguientes, como en JasperReports.
-- Texto estático y dinámico, líneas, rectángulos, elipses, frames, imágenes PNG, JPEG, GIF, TIFF (su primera página) y SVG
+- Texto estático y dinámico, líneas, rectángulos, elipses, frames, imágenes PNG, JPEG, GIF, TIFF (su primera página), WebP y SVG
   (en el PDF, el SVG se dibuja como vectores), subreportes, icon labels, y códigos de los
   componentes barcode4j: QR, DataMatrix, PDF417, Code 128,
   EAN-128, Code 39 (con ASCII completo), EAN-13, EAN-8, UPC-A, UPC-E, Interleaved 2 of 5,

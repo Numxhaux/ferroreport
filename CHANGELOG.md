@@ -39,6 +39,15 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
   Separators, digits and the locales that have data of their own are unchanged. The signs come
   from the JDK, for every language Java 21.0.13 has and an unknown one, with every two-letter
   and three-digit region: 390,741 tags, each checked against Java (#161).
+- Images: WebP, from files, base64 data or `byte[]` fields, in every output format: lossy and
+  lossless, with its alpha channel, and the first frame of an animation (drawn where it sits on
+  the animation's canvas, the rest left transparent). Pixels are the ones libwebp, the reference
+  decoder, gives, in five test files and in the `tree.webp` of JasperReports' `images` sample,
+  whose row comes out as JasperReports 7.1.1 draws the same picture saved as PNG. PDF embeds the
+  pixels; Excel, Word, PowerPoint, OpenDocument and HTML get a PNG. A broken or hostile file
+  gives an error, never a crash, and images larger than 64 million pixels are refused as PNGs
+  are. WebP is read with the `image-webp` crate (MIT or Apache-2.0), a new dependency, with
+  `byteorder-lite` (Unlicense or MIT) (#173).
 - Locales: tags are read without regard to case or separator, as Java reads them: `ES`, `es-es`
   and `DE-ch` format as `es`, `es_ES` and `de_CH` (`de-ch` formatted as `de_DE` and `ES` as
   `en_US` before). Thanks to @abhicodes-007 (#162).
@@ -74,7 +83,7 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
   plane whose tiles overhang the image. A broken or hostile file gives an error too, never a
   crash, and images larger than 64 million pixels are refused as PNGs are. TIFF is read with the
   `tiff` crate (MIT), a new dependency.
-- `ferroreport doctor` reports the images a template names by path (`"logo.webp"`) that cannot
+- `ferroreport doctor` reports the images a template names by path (`"logo.bmp"`) that cannot
   be drawn: an unsupported format, or a remote URL. It looks for them next to the template and
   in the folders given with `-r`, as `render` does.
 - Examples: runnable Spring Boot and Quarkus invoice services in `examples/integrations/`, each

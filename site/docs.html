@@ -395,7 +395,7 @@ ferroreport render invoice.jrxml -d rows.json \
   --resources ./brand</pre>
       <h3>doctor</h3>
       <p>Lists what a template uses and whether ferroreport can render it, pictures included: an image the template names by path
-        (<code>"logo.webp"</code>), found next to it or in the folders given with <code>-r</code>, is reported when its format cannot be
+        (<code>"logo.bmp"</code>), found next to it or in the folders given with <code>-r</code>, is reported when its format cannot be
         drawn. Run it on a template before you rely on it. See
         <a href="#check">Check a template</a>.</p>
       <h3>convert</h3>
@@ -764,7 +764,7 @@ std::fs::write("invoice.pdf", pdf)?;</pre>
         subreport expression. ferroreport looks for them in the template's folder, then in the resource folders you add, then among the
         resources you pass in memory. A path can never leave those folders, and remote URLs are not fetched.</p>
       <p>Images are PNG, JPEG, GIF (its first picture, with its transparent color), TIFF (its first page: gray, RGB, palette, CMYK or YCbCr;
-        uncompressed, PackBits, LZW, Deflate, JPEG or CCITT Group 4, as scans and signatures are often kept) or SVG. They can also come from the data: a <code>byte[]</code> field with base64 content, or a string field with a
+        uncompressed, PackBits, LZW, Deflate, JPEG or CCITT Group 4, as scans and signatures are often kept), WebP (lossy or lossless, with its transparency; the first frame of an animation) or SVG. They can also come from the data: a <code>byte[]</code> field with base64 content, or a string field with a
         base64 expression.</p>
       <p>A subreport gets its rows from a nested array in the parent row:</p>
 <pre data-lang="json xml"># Parent row
@@ -1197,7 +1197,7 @@ invoice.jrxml: report `invoice`
 
       <h2 id="support">What is supported</h2>
       <p>Bands and page breaks, groups and variables, frames, images, subreports, tables (<code>jr:table</code>), lists (<code>jr:list</code>), crosstabs, every JasperReports chart type, barcodes (QR, DataMatrix, PDF417, Code 128, EAN-128, Code 39, EAN-13, EAN-8, UPC-A, UPC-E, Interleaved 2 of 5, Codabar, POSTNET, Royal Mail, USPS Intelligent Mail, and every type of the Barbecue component but PostNet), links, anchors and bookmarks, PDF form fields, icon labels, styled, HTML and RTF text, paragraph indents and tab stops,
-        rotation, multi-column layouts in either print order, conditional styles and style templates, PNG, JPEG, GIF, TIFF and SVG images (RealHeight and RealSize too), data from JSON or SQL databases, Groovy expressions and JasperReports' function library, from JRXML 6, JRXML 7 or
+        rotation, multi-column layouts in either print order, conditional styles and style templates, PNG, JPEG, GIF, TIFF, WebP and SVG images (RealHeight and RealSize too), data from JSON or SQL databases, Groovy expressions and JasperReports' function library, from JRXML 6, JRXML 7 or
         <code>.ferro</code> templates, exported to PDF (tagged, PDF/UA-1; PDF/A-2 and PDF/A-3 with attachments; encrypted; signed), Excel, Word, PowerPoint, OpenDocument (ODS, ODT), CSV or HTML. The
         <a href="https://github.com/cristianEncarnacion/ferroreport#compatibility">compatibility table</a> in the repository lists every
         feature and what is not there yet, and <code>ferroreport doctor</code> gives the answer for your own template.</p>

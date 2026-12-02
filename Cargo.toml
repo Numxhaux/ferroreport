@@ -13,6 +13,12 @@ authors = ["Cristian Encarnacion"]
 rust-version = "1.86"
 homepage = "https://github.com/cristianEncarnacion/ferroreport"
 
+# image-webp checks one of its alpha-blending bounds with a `debug_assert!` that is one too
+# strict (a pixel of alpha 1 over a transparent canvas trips it, with no overflow): checks that
+# are off in release builds stay off in tests, so they test what ships. Overflow checks stay on.
+[profile.dev.package.image-webp]
+debug-assertions = false
+
 [profile.release]
 lto = "thin"
 codegen-units = 1
