@@ -680,6 +680,9 @@ struct LayoutEnv<'a> {
     /// The least height the band being laid out may end with (the row of a horizontal list
     /// it shares with taller ones). Only for that band, not for what is inside it.
     min_height: f32,
+    /// Tables, lists and subreports split where they are even when their own height does not
+    /// fit: the band is on a page that has nothing else on it, where moving them gains nothing.
+    split_tall: bool,
 }
 
 /// Evaluates a chart's title, axis labels and range limits.
@@ -2201,6 +2204,15 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                         // Subreport content breaks between its bands; the page and column
                         // headers of the subreport are printed again where it continues.
                         let all = m.content.take().unwrap_or_default();
+                        // One whose own height does not fit moves whole to the next page, even
+                        // when its first rows would (JRFillSubreport and JRFillComponentElement
+                        // prepare); one already going on from a page before splits anywhere.
+                        if !le.split_tall && !matches!(el.kind, ElementKind::Content { .. }) && y + el.height > a + 1e-3 {
+                            let mut cont = freeze(el, None);
+                            cont.kind = ElementKind::Content { segments: all, framed };
+                            rest.push(cont);
+                            continue;
+                        }
                         // The content's bands (with where each is in `all`), and the page footer
                         // for a page that ends before each: the last one given before it, else
                         // the last one of all (see `Filler::flow_footer`).
@@ -3498,6 +3510,7 @@ fn place_cell(
         report: le.report,
         records: le.records,
         min_height: 0.0,
+        split_tall: le.split_tall,
     };
     let layout = layout_elements(&mut cell_le, std::slice::from_ref(&frame), y + h, None)?;
     out.extend(layout.items);
@@ -3702,6 +3715,8 @@ struct Filler<'a> {
     groups_read_variables: bool,
     /// A band split across columns is being continued: its record has been counted.
     split_carry: bool,
+    /// Lay out with [`LayoutEnv::split_tall`].
+    split_tall: bool,
     /// The values group headers are printed again with on a new page.
     reprint_mode: Values,
     /// With `printOrder="Horizontal"`: the row of columns being filled (its top, its height).
@@ -4023,6 +4038,7 @@ impl<'a> Filler<'a> {
             report: self.report,
             records: self.rows.seen(),
             min_height,
+            split_tall: self.split_tall,
         };
         let mut layout = layout_elements(&mut le, &band.elements, band.height, avail)?;
         self.plan_auto(&mut layout, record, &vars);
@@ -4055,10 +4071,25 @@ impl<'a> Filler<'a> {
             report: self.report,
             records: self.rows.seen(),
             min_height: 0.0,
+            split_tall: self.split_tall,
         };
         let mut layout = layout_elements(&mut le, elements, design_h, avail)?;
         self.plan_auto(&mut layout, record, &vars);
         Ok(layout)
+    }
+
+    /// Lays out what fits of `elements` in `space`. Where nothing fits on a page that has
+    /// nothing on it yet, tables, lists and subreports whose own height does not fit split
+    /// there all the same, rather than wait for a page with more room that never comes.
+    fn cut(&mut self, charged: &mut usize, elements: &[Element], design_h: f32, mode: Values, space: f32) -> Result<BandLayout> {
+        let part = self.once(charged, |f| f.layout_elems(elements, design_h, mode, Some(space)))?;
+        if !part.items.is_empty() || self.page_has_content {
+            return Ok(part);
+        }
+        self.split_tall = true;
+        let part = self.once(charged, |f| f.layout_elems(elements, design_h, mode, Some(space)));
+        self.split_tall = false;
+        part
     }
 
     fn plan_auto(&self, layout: &mut BandLayout, record: Option<&Record>, vars: &[VarState]) {
@@ -4334,7 +4365,7 @@ impl<'a> Filler<'a> {
         let mut first = Some(full);
         loop {
             let space = limit - self.offset_y;
-            let part = self.once(&mut charged, |f| f.layout_elems(&elements, design_h, Values::Committed, Some(space)))?;
+            let part = self.cut(&mut charged, &elements, design_h, Values::Committed, space)?;
             if part.items.is_empty() {
                 // Nothing fits even on a new page: print it whole rather than loop forever.
                 let whole = match first.take() {
@@ -4611,7 +4642,7 @@ impl<'a> Filler<'a> {
                 self.in_column = true;
                 continue;
             }
-            let part = self.once(&mut charged, |f| f.layout_elems(&elements, design_h, mode, Some(space)))?;
+            let part = self.cut(&mut charged, &elements, design_h, mode, space)?;
             let rest = part.rest.clone().unwrap_or_default();
             let keep_top = part.rest_reprints;
             if part.items.is_empty() && !self.page_has_content {
@@ -4947,60 +4978,65 @@ impl<'a> Filler<'a> {
                 let mut charged = 0;
                 let layout = self.once(&mut charged, |f| f.layout(summary, Values::Committed))?;
                 let h = layout.as_ref().map(|l| l.height).unwrap_or(0.0);
-                // A summary with splitType="Immediate" starts on this page when its first
-                // element fits (JasperReports' break height), and goes on over the next pages.
-                let break_height = summary.elements.iter().map(|e| e.y + e.height).fold(summary.height, f32::min);
-                let splits_here = summary.split_type == SplitType::Immediate
-                    && layout.is_some()
-                    && !r.summary_new_page
-                    && self.column == 0
-                    && self.offset_y + h > self.body_limit() + 1e-3
-                    && self.offset_y + break_height <= self.body_limit() + 1e-3;
-                if splits_here {
-                    self.split_summary(summary, &mut charged)?;
-                } else if r.summary_new_page || self.column > 0 || self.offset_y + h > self.body_limit() + 1e-3 {
-                    self.page_footers(false, Values::Committed)?;
-                    self.new_page()?;
-                    if r.summary_with_page_header_and_footer {
-                        self.page_headers()?;
-                    } else {
-                        self.footers_done = true;
-                    }
-                    if let Some(l) = self.once(&mut charged, |f| f.layout(summary, Values::Committed))? {
-                        let y = self.offset_y;
-                        let h = l.height;
-                        self.emit(l, y);
-                        self.offset_y += h;
-                    }
-                    if r.summary_with_page_header_and_footer {
-                        self.page_footers(true, Values::Committed)?;
-                    }
-                } else {
-                    if let Some(l) = layout {
+                let here = !r.summary_new_page && self.column == 0;
+                // JasperReports' break height: where a summary with splitType="Immediate" may
+                // start (its first element fits), else its own height.
+                let break_height = match summary.split_type {
+                    SplitType::Immediate => summary.elements.iter().map(|e| e.y + e.height).fold(summary.height, f32::min),
+                    _ => summary.height,
+                };
+                match layout {
+                    Some(l) if here && self.offset_y + h <= self.body_limit() + 1e-3 => {
                         if self.flow.is_some() {
                             self.flow_footer(Values::Committed)?;
                         }
                         let y = self.offset_y;
                         self.emit(l, y);
                         self.offset_y += h;
+                        self.page_footers(true, Values::Committed)?;
                     }
-                    self.page_footers(true, Values::Committed)?;
+                    // It starts on this page and goes on over the next ones: what fits stays
+                    // here, as JasperReports does unless the band prevents splitting.
+                    Some(_)
+                        if here
+                            && summary.split_type != SplitType::Prevent
+                            && self.offset_y + break_height <= self.body_limit() + 1e-3 =>
+                    {
+                        self.split_summary(summary, &mut charged, true)?;
+                    }
+                    None if here && self.offset_y <= self.body_limit() + 1e-3 => self.page_footers(true, Values::Committed)?,
+                    layout => {
+                        self.page_footers(false, Values::Committed)?;
+                        self.new_page()?;
+                        if r.summary_with_page_header_and_footer {
+                            self.page_headers()?;
+                        } else {
+                            self.footers_done = true;
+                        }
+                        if layout.is_some() {
+                            self.split_summary(summary, &mut charged, false)?;
+                        } else if r.summary_with_page_header_and_footer {
+                            self.page_footers(true, Values::Committed)?;
+                        }
+                    }
                 }
             }
         }
         self.resolve_pending(|_| true, Values::Committed)
     }
 
-    /// Prints a summary that does not fit the rest of the page and may split there, as
-    /// JasperReports does (`fillSummaryNoLastFooterSamePage`): what fits on this page, which
-    /// keeps its page footer, then the rest on new pages, which have the page header and
-    /// footer only with `isSummaryWithPageHeaderAndFooter`.
-    fn split_summary(&mut self, summary: &Band, charged: &mut usize) -> Result<()> {
+    /// Prints a summary that may not fit the rest of the page, splitting it as JasperReports
+    /// does (`fillSummaryNoLastFooterSamePage`, `fillSummaryNoLastFooterNewPage` and
+    /// `fillSummaryOverflow`): what fits on this page, then the rest on new pages, its tables,
+    /// lists, subreports and texts going on where they stopped. `first` is when it starts on the
+    /// page the report's body ended on, which keeps its page footer; the pages of the summary
+    /// alone have the page header and footer only with `isSummaryWithPageHeaderAndFooter`.
+    fn split_summary(&mut self, summary: &Band, charged: &mut usize, first: bool) -> Result<()> {
         let r = self.report;
         let mode = Values::Committed;
         let mut elements = summary.elements.clone();
         let mut design_h = summary.height;
-        let mut first = true;
+        let mut first = first;
         loop {
             let limit = if first {
                 self.body_limit()
@@ -5018,8 +5054,9 @@ impl<'a> Filler<'a> {
                 self.page_has_content = true;
                 break;
             }
-            let part = self.once(charged, |f| f.layout_elems(&elements, design_h, mode, Some(space)))?;
+            let part = self.cut(charged, &elements, design_h, mode, space)?;
             let rest = part.rest.clone().unwrap_or_default();
+            let keep_top = part.rest_reprints;
             if part.items.is_empty() && !self.page_has_content {
                 // Nothing fits even on an empty page: print it whole rather than loop forever.
                 let (y, h) = (self.offset_y, full.height);
@@ -5044,7 +5081,7 @@ impl<'a> Filler<'a> {
                 break;
             }
             elements = rest;
-            let moved = move_to_top(&mut elements);
+            let moved = if keep_top { 0.0 } else { move_to_top(&mut elements) };
             design_h = (design_h - moved).max(0.0);
         }
         if first || r.summary_with_page_header_and_footer {
@@ -5369,6 +5406,7 @@ fn new_filler<'a>(
         stepped,
         groups_read_variables,
         split_carry: false,
+        split_tall: false,
         reprint_mode: Values::Committed,
         row: None,
         row_heights: Vec::new(),

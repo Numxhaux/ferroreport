@@ -97,6 +97,20 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
   variable or a resource bundle text (`$R{}`); before, only the parameters pasted into the
   template's own query were refused. A parsed template is reused only for requests that read
   it with the same folders and request files. Servers without `--db` answer as before.
+- Summary: a table, list or subreport longer than the rest of the page goes on over the next
+  pages, as in the detail and the other bands, with `isSummaryNewPage`,
+  `isSummaryWithPageHeaderAndFooter` and every `splitType` (#169). Before, a summary that did not
+  fit moved whole to a new page and what did not fit there was cut off (the new fixture lost rows
+  21 to 30 of its table, its list and its last line: 2 pages instead of 4). A summary with the
+  default `splitType` now starts under the last band when its own height fits there (Prevent: on a
+  new page) and goes on from there, as JasperReports does. Also in every band: a table, list or
+  subreport whose own height does not fit above the page's end moves whole to the next page, even
+  when its first rows would fit (JasperReports does not start it there); on a page with nothing
+  else on it, it still splits there. Measured in the detail too: such a table no longer prints its
+  header and first row at the bottom of the page. Reports whose summary fits where it is printed
+  render as before. New fixture `71-summary-table-split`: the same pixels as 6.20.6 and 7.1.1;
+  with the summary on a new page, with page header and footer, Prevent, Immediate and a subreport,
+  the same pages as both too (`crates/ferroreport/tests/summary.rs`).
 - Locales: tags are read without regard to case or separator, as Java reads them: `ES`, `es-es`
   and `DE-ch` format as `es`, `es_ES` and `de_CH` (`de-ch` formatted as `de_DE` and `ES` as
   `en_US` before). Thanks to @abhicodes-007 (#162).
