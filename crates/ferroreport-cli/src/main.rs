@@ -8,6 +8,7 @@ use std::time::Instant;
 
 #[cfg(feature = "db")]
 mod db;
+mod guard;
 mod pixels;
 mod serve;
 mod signing;

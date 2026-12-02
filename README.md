@@ -273,9 +273,11 @@ the way a JasperReports project already has it (`jdbc:postgresql://...`). Put th
 use a database user that can only read: the query runs as the template wrote it. For
 PostgreSQL, `sslmode` works as it does in `psql`: `prefer` (the default) and `require` encrypt
 without checking the certificate, `verify-full` checks it (against `sslrootcert` when given).
-`serve --db` gives the database to the templates of `--templates` only: a template sent in a
-request never gets it, and a request cannot set a parameter that is pasted into a query
-(`$P!{}`). The same fixture renders the same from SQLite, PostgreSQL and MariaDB, and the same
+`serve --db` gives the database to the templates of `--templates` only, with the server's own
+files: a template sent in a request never gets it, a request for one of them cannot send
+`resources`, and it cannot set a parameter, or send rows, whose value is pasted into a query the
+template, its datasets or its subreports run (`$P!{}`) or chooses which subreport is loaded
+(those requests are answered `400`). The same fixture renders the same from SQLite, PostgreSQL and MariaDB, and the same
 as JasperReports given those rows. In Rust, implement `ferroreport::sql::Connection` for your
 own pool and call `Renderer::connection` and `Renderer::render_query_to`.
 

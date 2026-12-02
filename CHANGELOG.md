@@ -6,6 +6,16 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 
 ## Unreleased
 
+- `serve`: a request for a template of `--templates` on a server started with `--db` cannot
+  send `resources` any more: it is answered `400` (`resources cannot be sent with a template
+  that uses --db`), and the template's subreports, style templates and imported parts are read
+  from the server's folders only. Such a request also cannot set a parameter, or send rows,
+  whose value ends up pasted (`$P!{}`) into any query the template runs, its subreports' and
+  datasets' included, or chooses which subreport is loaded (`$P{SUBREPORT_DIR}`), whether
+  directly or through a subreport or dataset parameter, a parameters map, a default value, a
+  variable or a resource bundle text (`$R{}`); before, only the parameters pasted into the
+  template's own query were refused. A parsed template is reused only for requests that read
+  it with the same folders and request files. Servers without `--db` answer as before.
 - Locales: tags are read without regard to case or separator, as Java reads them: `ES`, `es-es`
   and `DE-ch` format as `es`, `es_ES` and `de_CH` (`de-ch` formatted as `de_DE` and `ES` as
   `en_US` before). Thanks to @abhicodes-007 (#162).

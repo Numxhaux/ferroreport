@@ -200,8 +200,11 @@ ferroreport render ventas.jrxml --db "jdbc:sqlserver://db:1433;databaseName=erp;
 
 PostgreSQL, MySQL y MariaDB, SQL Server y SQLite; la URL puede ser la JDBC que ya tiene el
 proyecto. La contraseña va en `FERROREPORT_DB_PASSWORD`, no en la URL, y conviene un usuario
-de solo lectura. En `serve --db`, solo las plantillas de `--templates` usan la base; una
-plantilla enviada en la petición nunca la recibe.
+de solo lectura. En `serve --db`, solo las plantillas de `--templates` usan la base, con los
+archivos del servidor: una plantilla enviada en la petición nunca la recibe, una petición para
+una de ellas no puede enviar `resources`, y no puede fijar un parámetro ni enviar filas cuyo
+valor se pegue en una consulta de la plantilla, sus datasets o sus subreportes (`$P!{}`) o elija
+qué subreporte se carga (esas peticiones se responden con `400`).
 
 En Python, las filas de las librerías con las que lees los datos entran así:
 
