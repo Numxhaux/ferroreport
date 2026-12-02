@@ -10,6 +10,163 @@ Please report security problems privately through GitHub's
 rather than in a public issue. Include a template and data that show the problem if you can. You
 will get an answer within a few days, and a fix as soon as possible.
 
+## Threat model
+
+This section states what ferroreport trusts, what it treats as hostile, what the code enforces,
+and what stays the operator's job.
+
+### Trusted
+
+- **The operator and host configuration:** command-line flags, environment variables
+  (`FERROREPORT_*`), `--templates`, `--resources`, registered fonts (`--font`, `--font-set`,
+  `Renderer::register_font`) and font extensions (`jasperreports_extension.properties`, read by
+  `Renderer::load_font_extensions` in `crates/ferroreport/src/lib.rs`), `--db` connections and
+  credentials, and signing keys and certificates (`--sign-key`, `--sign-cert`).
+- **The binary and its release files.** When the Java library downloads an engine binary on first
+  run, it fetches over HTTPS and verifies the archive against the release's `SHA256SUMS`
+  (`bindings/java/src/main/java/io/github/cristianencarnacion/ferroreport/Binary.java`; disable
+  with `-Dferroreport.download=false`).
+
+### Not trusted
+
+- **Templates:** JRXML, `.ferro`, style templates (`.jrtx`), and subreports supplied by callers or
+  sent in a request. In `ferroreport serve`, `--db` is only attached to templates loaded from the
+  operator's `--templates` directory, never to inline templates sent in `POST /render` (`prepare()`
+  in `crates/ferroreport-cli/src/serve.rs`). A request for such a template cannot bring files
+  (`resources` is refused with `400`), so its subreports, style templates and imported parts come
+  only from the server's folders. Parsed templates are cached per template text and per folders
+  and request files read, so one request's files never reach another request's template.
+- **Rows and parameters.** On database-backed templates, `$P{}` values are sent as bound query
+  parameters (`prepare()` in `crates/ferroreport/src/sql.rs`), and `serve` rejects request
+  parameters that the main query pastes in as `$P!{}` SQL text (`pasted_params()` in
+  `crates/ferroreport-cli/src/serve.rs`, tested by `finds_the_parameters_pasted_into_a_query`).
+  With `--db`, a request also cannot set a parameter, send rows or set a locale when that value
+  would be pasted into the text of any query the template, its datasets or its subreports run, or
+  would choose which subreport is loaded (`crates/ferroreport-cli/src/guard.rs`). ferroreport
+  follows these values through subreport and dataset parameters, parameters maps, default values,
+  variables and `$R{}` texts; where it cannot tell which subreport will be loaded before the
+  render, it refuses everything handed to it. Queries still run with the database user's rights:
+  give `--db` a user that can only read what the reports need.
+- **Images and other resources sent in a request** (`resources`, `data:` URIs, `byte[]` fields).
+- **HTTP clients** talking to `ferroreport serve`, including request headers such as
+  `X-Request-Id` (`request_id()` in `crates/ferroreport-cli/src/serve.rs` keeps only printable
+  ASCII up to 128 characters, tested by
+  `requests_keep_their_own_id_when_it_is_printable_and_short`).
+
+### What is protected
+
+- **The host.**
+  - *No code runs.* Expressions are interpreted from a fixed allow-list (`eval()` in
+    `crates/ferroreport/src/expr/eval.rs`, tested by `dangerous_expressions_are_rejected`),
+    `.jasper` files are never deserialized (`ImageStore::load_report()` in
+    `crates/ferroreport/src/image.rs` reads `.jrxml` or `.ferro` instead), XML `DOCTYPE`
+    declarations and custom entities are refused (`parse_with()` in
+    `crates/ferroreport/src/xml.rs`, tested by `rejects_doctype`), and HTML output escapes all
+    template and data text with no scripts (`escape()` in `crates/ferroreport/src/html.rs`, tested
+    by `html_pages_carry_the_report_as_text_and_escape_it` in
+    `crates/ferroreport/tests/streaming.rs`).
+  - *No files outside the resource folders.* Images, subreports, style templates, resource bundles
+    and `.ferro` imports are confined to the configured roots by `check_relative()`,
+    `ImageStore::resolve()` and `ImageStore::read_every()` (`crates/ferroreport/src/image.rs`,
+    tested by `rejects_paths_outside_the_resource_directory`,
+    `refuses_links_out_of_the_resource_directory`, and
+    `templates_outside_the_resource_dirs_are_refused` in `crates/ferroreport/tests/subreports.rs`),
+    refusing absolute paths, `..` and symlinks pointing outside; with no resource folder, nothing
+    is read from disk. Named templates in `serve` are confined to `--templates` by `safe_name()`
+    and a `canonicalize()` prefix check in `prepare()` (`crates/ferroreport-cli/src/serve.rs`,
+    tested by `template_names_stay_relative`). SVG parsing disables external file and URL
+    resolution (`svg::parse()` in `crates/ferroreport/src/svg.rs`).
+  - *No network from templates or data.* `ImageStore::load_location()` and
+    `ImageStore::load_report()` (`crates/ferroreport/src/image.rs`) refuse `://` locations (only
+    `data:` URIs are accepted for images), `svg::parse()` disables remote hrefs, and `eval()` has
+    no network operations.
+- **Availability.** Structural caps apply on every entry point: XML depth (`MAX_DEPTH = 100` in
+  `crates/ferroreport/src/xml.rs`, tested by `rejects_deep_nesting`), expression depth
+  (`MAX_DEPTH = 256` in `crates/ferroreport/src/expr/parser.rs`, tested by
+  `rejects_expressions_nested_too_deep`), finite template sizes up to 10 million (`number()` in
+  `crates/ferroreport/src/jrxml.rs`, tested by `sizes_that_are_not_numbers_of_points_are_refused`
+  in `crates/ferroreport/tests/hostile.rs`), style-template and `.ferro` import nesting
+  (`MAX_STYLE_TEMPLATES = 8` in `jrxml.rs`; depth 16 in `imports()` in
+  `crates/ferroreport/src/template.rs`), image dimensions before decoding (`MAX_PIXELS = 64_000_000`
+  in `crates/ferroreport/src/image.rs` for PNG, GIF and TIFF, tested by
+  `refuses_images_claiming_huge_sizes`; JPEG has no pixel cap: only its header is read, its pixels
+  are never decompressed and its bytes are passed on as they are),
+  subreport/table/list nesting and total runs (`MAX_SUBREPORT_DEPTH = 8`,
+  `MAX_SUBREPORT_RUNS = 500_000` in `crates/ferroreport/src/fill.rs`, tested by
+  `runaway_recursion_is_stopped` in `crates/ferroreport/tests/subreports.rs`), and single JSON row
+  size (`MAX_ROW_BYTES = 256 MB` in `crates/ferroreport/src/data.rs`). Page, row and time limits
+  are enforced by `Limits::check_pages()` and the free functions `check_time()` and `count_rows()` in
+  `crates/ferroreport/src/fill.rs` (tested by `limits_stop_a_render`,
+  `a_row_limit_stops_a_report_that_reads_more_than_it_prints` and
+  `the_row_limit_counts_the_rows_of_subreports_and_datasets` in
+  `crates/ferroreport/tests/streaming.rs`, `the_time_limit_reaches_tables_inside_the_report` in
+  `crates/ferroreport/tests/hostile.rs`, and `the_row_limit_counts_the_rows_of_subreport_queries`
+  in `crates/ferroreport/tests/sql.rs`). In `serve`, `check()` refuses to bind a non-local address
+  without `--token` or `--allow-anonymous` (tested by `a_public_address_needs_a_token`),
+  `answer()` enforces `--max-body`, `--max-rows` goes to `Renderer::max_rows` and its
+  `Error::Limit` is answered `413` by `status_of()` (tested by
+  `a_report_that_reads_too_many_rows_is_answered_413_and_counted`), `RateLimiter::allow()`
+  enforces `--rate-limit` (tested by `clients_are_limited_per_minute`), and `Spool` in
+  `crates/ferroreport-cli/src/spool.rs` enforces `--spool-memory` and `--spool-disk` (tested by
+  `refuses_what_does_not_fit`). Mutation tests (`crates/ferroreport/tests/hostile.rs`) run on every
+  push, and libFuzzer targets live in `fuzz/fuzz_targets/` (`template.rs`, `expression.rs`,
+  `rows.rs`, `query.rs`).
+- **Other requests on the same server.** Input, limit and spool errors return `400`, `413`, `422`
+  or `507` (`status_of()` in `crates/ferroreport-cli/src/serve.rs`, tested by
+  `errors_are_answered_with_the_status_that_says_whose_they_are`). An unexpected panic during a
+  render is caught with `std::panic::catch_unwind` in the worker loop (`run()`) and in
+  `respond_streaming()`, answers `500` (or aborts a chunked stream without the closing `0` chunk
+  if bytes were already sent, `Streamed::send()`, tested by
+  `a_streamed_document_ends_with_the_last_chunk_only_when_it_is_whole`), and the server keeps
+  serving other requests.
+- **Secrets.** PDF encryption passwords (`Encryption`'s `Debug` impl redacts them in
+  `crates/ferroreport/src/crypt.rs`; `Report.java` passes them via environment variables), signing
+  passwords (`FERROREPORT_SIGN_PASSWORD` in `crates/ferroreport-cli/src/signing.rs`), database
+  passwords (`FERROREPORT_DB_PASSWORD` in `crates/ferroreport-cli/src/db.rs`), and the bearer token
+  (compared in constant time by `same_secret()` in `crates/ferroreport-cli/src/serve.rs`, whose
+  answers `secrets_compare_exactly` tests) are never written to rendered output or access logs
+  (`AccessLog::line()` in `crates/ferroreport-cli/src/serve.rs`, tested by
+  `an_access_log_line_is_one_json_object`). Pass secrets through environment variables rather than
+  CLI arguments or `--db` URLs so they stay out of process lists and URL parse errors. Note that
+  the JSON access log's `error` field can quote up to 300 characters of a malformed input value.
+
+### Out of scope, or the operator's job
+
+- **TLS.** `ferroreport serve` speaks plain HTTP (`TcpListener` and `tiny_http::Server` in
+  `serve::run()`). Put a reverse proxy in front to terminate TLS.
+- **Access control beyond one bearer token.** `serve` checks a single shared `--token` (`answer()`
+  in `crates/ferroreport-cli/src/serve.rs`) for every route except `GET /health`. Per-user or
+  per-route authorization belongs in the caller or proxy.
+- **Keeping one tenant's templates from another's in a shared `--templates` folder.** Any client
+  with the bearer token can request any relative path inside `--templates` (`safe_name()` in
+  `serve.rs`). Run separate instances or enforce tenant routing in a proxy.
+- **Renders with no limits set.** `Limits::default()` (`crates/ferroreport/src/fill.rs`) and
+  `Renderer::max_rows` leave time, page and row limits unset (and `serve --timeout 0` disables its
+  timeout). Without limits, untrusted templates or data can exhaust CPU, memory or disk.
+- **Timing side channels.** Only the bearer token comparison is constant-time (`same_secret()` in
+  `serve.rs`); render duration, template cache hits (`TemplateCache`) and error paths are not.
+- **Bugs in PDF readers** (and other viewers opening exported XLSX, DOCX, PPTX, ODS, ODT, CSV or
+  HTML files).
+- **CSV formula injection without `--csv-safe`.** `CsvOptions::default()` in
+  `crates/ferroreport/src/csv.rs` leaves `guard_formulas` off to match JasperReports byte for byte
+  (tested by `spots_formulas_but_not_numbers`); enable `--csv-safe` (`csvSafe`, `csv_safe=True`,
+  `CsvOptions::guard_formulas`) when untrusted CSV output may be opened in a spreadsheet.
+
+### Default limits by entry point
+
+Structural caps (nesting, image pixels, subreport depth and runs) are always on. Operational limits
+differ by entry point:
+
+| Entry point | Time limit | Page limit | Row limit | Request / row size |
+|---|---|---|---|---|
+| `ferroreport serve` (`crates/ferroreport-cli/src/main.rs` `serve()`) | `60 s` (`--timeout`, `0` for none) | none (`--max-pages`) | none (`--max-rows`) | `50 MB` body (`--max-body`; first line only for NDJSON); `256 MB` per streamed row (`MAX_ROW_BYTES`); `32 MB` spool memory / `4 GB` spool disk |
+| `ferroreport watch` (`crates/ferroreport-cli/src/main.rs`, the preview check) | `10 s` (fixed) | `50` (fixed) | none | none beyond `MAX_ROW_BYTES` |
+| `ferroreport render` (`crates/ferroreport-cli/src/main.rs` `render()`) | none (`--timeout`) | none (`--max-pages`) | none (`--max-rows`) | `256 MB` per JSON row (`--max-row`, `MAX_ROW_BYTES`) |
+| Rust library (`Renderer::new()`, `crates/ferroreport/src/lib.rs`) | none (`Limits::default()`) | none (`Limits::default()`) | none (`Renderer::max_rows`) | `256 MB` per JSON row in `JsonRows` (`MAX_ROW_BYTES`) |
+| Python (`bindings/python/src/lib.rs` `render()`) | none (`timeout=`) | none (`max_pages=`) | none (`max_rows=`) | `256 MB` per JSON row via `JsonRows` |
+| JavaScript / Wasm (`bindings/wasm/src/lib.rs` `render()`) | none (no clock in Wasm) | none (`maxPages`) | none (`maxRows`) | bounded by Wasm / JS memory |
+| Java (`Ferroreport.local()`, `Report.java`) | none (`.timeout()`) | none (`.maxPages()`) | none (`.maxRows()`) | `256 MB` per JSON row (calls `ferroreport render`); `Ferroreport.server()` uses the server's limits |
+
 ## What a template cannot do
 
 - **Run code.** Expressions are interpreted from a fixed list of operations (string, number, date

@@ -1,5 +1,6 @@
 //! Value formatting: Java `toString`, `DecimalFormat` and `SimpleDateFormat`.
 
+mod currency;
 pub mod date;
 pub mod locale;
 mod locale_names;

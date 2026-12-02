@@ -542,9 +542,43 @@ fn carry_paragraph(fonts: &mut FontSet, from: &Element, to: &Element) {
     }
 }
 
+/// What a placeholder for an element already printed in full is (see [`placeholder`]).
+const PLACEHOLDER: &str = "\u{0}Placeholder";
+
+/// An element already printed in full where its band continues, kept only for its designed
+/// place in its element group: never printed, and not where the continuation starts.
+fn placeholder(el: &Element) -> Element {
+    Element {
+        key: el.key.clone(),
+        x: el.x,
+        y: el.y,
+        width: el.width,
+        height: el.height,
+        position_type: PositionType::Fix,
+        stretch_type: StretchType::NoStretch,
+        mode: Mode::Transparent,
+        forecolor: el.forecolor,
+        backcolor: el.backcolor,
+        print_when: Some(Expr::Lit(Value::Bool(false))),
+        remove_line_when_blank: false,
+        print_when_detail_overflows: false,
+        print_repeated_values: true,
+        print_in_first_whole_band: false,
+        print_when_group_changes: None,
+        conditional: None,
+        tag: None,
+        link: None,
+        kind: ElementKind::Unsupported(PLACEHOLDER.to_string()),
+    }
+}
+
+fn is_placeholder(el: &Element) -> bool {
+    matches!(&el.kind, ElementKind::Unsupported(what) if what == PLACEHOLDER)
+}
+
 /// Moves elements up so the first one starts at the top; returns the offset removed.
 fn move_to_top(elements: &mut [Element]) -> f32 {
-    let first = elements.iter().map(|e| e.y).fold(f32::INFINITY, f32::min);
+    let first = elements.iter().filter(|e| !is_placeholder(e)).map(|e| e.y).fold(f32::INFINITY, f32::min);
     if !first.is_finite() {
         return 0.0;
     }
@@ -646,6 +680,9 @@ struct LayoutEnv<'a> {
     /// The least height the band being laid out may end with (the row of a horizontal list
     /// it shares with taller ones). Only for that band, not for what is inside it.
     min_height: f32,
+    /// Tables, lists and subreports split where they are even when their own height does not
+    /// fit: the band is on a page that has nothing else on it, where moving them gains nothing.
+    split_tall: bool,
 }
 
 /// Evaluates a chart's title, axis labels and range limits.
@@ -1550,6 +1587,109 @@ struct Measured {
     component_box: Option<crate::table::ComponentBox>,
 }
 
+/// Whether a frame's children change when the frame is stretched taller than they need: some
+/// follow its height or bottom, and none is filled from data of its own.
+fn follows_frame_height(children: &[Element]) -> bool {
+    fn fills(els: &[Element]) -> bool {
+        els.iter().any(|e| match &e.kind {
+            ElementKind::Subreport(_)
+            | ElementKind::Table(_)
+            | ElementKind::List(_)
+            | ElementKind::Crosstab(_)
+            | ElementKind::CrosstabRest(_)
+            | ElementKind::Content { .. } => true,
+            ElementKind::Frame { children, .. } => fills(children),
+            _ => false,
+        })
+    }
+    let follows = children.iter().any(|e| {
+        let group_bottom = crate::model::element_group(e.key.as_deref()).1;
+        matches!(e.stretch_type, StretchType::ContainerHeight | StretchType::RelativeToBandHeight)
+            || (e.stretch_type == StretchType::ContainerBottom && !group_bottom)
+            || e.position_type == PositionType::FixRelativeToBottom
+    });
+    follows && !fills(children)
+}
+
+/// Whether an element whose element group path is `member` is in the group `group` (the band or
+/// frame itself when empty), directly or in a group inside it.
+fn in_group(member: &str, group: &str) -> bool {
+    member == group || (member.starts_with(group) && member.as_bytes().get(group.len()) == Some(&b'/'))
+}
+
+/// How much the element group `group` grew, as JasperReports measures it
+/// (JRFillElementGroup.getStretchHeightDiff): from the element that now ends highest to the
+/// lowest end, against the same span in the design (from the element designed to end highest);
+/// what is not printed only counts in the design. For the band or frame itself the designed
+/// span is taken in the elements' vertical order, as JRFillElementContainer.initElements does.
+/// Where the container is cut at `avail`, what goes on past it ends there, as JasperReports
+/// prepares an element that does not fit (it takes the room left and overflows).
+#[allow(clippy::too_many_arguments)]
+fn group_growth(
+    group: &str,
+    groups: &[(&str, bool)],
+    elements: &[&Element],
+    order: &[usize],
+    ey: &[f32],
+    new_y: &[f32],
+    measured: &[Measured],
+    avail: Option<f32>,
+) -> f32 {
+    let design_order: Vec<usize> = (0..elements.len()).collect();
+    let members = |seq: &[usize]| -> Vec<usize> { seq.iter().copied().filter(|&j| in_group(groups[j].0, group)).collect() };
+    let designed = members(if group.is_empty() { order } else { &design_order });
+    let (mut top, mut bottom) = (None::<usize>, f32::MIN);
+    for &j in &designed {
+        let end = ey[j] + elements[j].height;
+        if top.is_none_or(|t| end < ey[t] + elements[t].height) {
+            top = Some(j);
+        }
+        bottom = bottom.max(end);
+    }
+    let (mut now_top, mut now_bottom) = (None::<usize>, f32::MIN);
+    for j in members(&design_order) {
+        if !measured[j].visible {
+            continue;
+        }
+        let ends = |k: usize| {
+            let end = new_y[k] + measured[k].new_h;
+            avail.map_or(end, |a| end.min(a.max(new_y[k])))
+        };
+        let end = ends(j);
+        if now_top.is_none_or(|t| end < ends(t)) {
+            now_top = Some(j);
+        }
+        now_bottom = now_bottom.max(end);
+    }
+    match (top, now_top) {
+        (Some(t), Some(n)) => ((now_bottom - new_y[n]) - (bottom - ey[t])).max(0.0),
+        _ => 0.0,
+    }
+}
+
+/// Moves down what floats below element `i` after it stretched, and what floats below those
+/// (JRFillElement.moveDependantElements): each keeps its designed distance to the bottom of the
+/// element above it, less what blank elements between them gave back.
+fn push_down(i: usize, elements: &[&Element], ey: &[f32], new_y: &mut [f32], measured: &[Measured], collapsed_above: &[f32]) {
+    let mut pending = vec![i];
+    while let Some(i) = pending.pop() {
+        let above = elements[i];
+        for (j, el) in elements.iter().enumerate() {
+            let overlaps = above.x < el.x + el.width && el.x < above.x + above.width;
+            if j == i || el.position_type != PositionType::Float || !overlaps || ey[i] + above.height > ey[j] + 1e-3 {
+                continue;
+            }
+            let y = new_y[i] + measured[i].new_h + (ey[j] - (ey[i] + above.height)) - (collapsed_above[j] - collapsed_above[i]);
+            if y > new_y[j] + 1e-3 {
+                new_y[j] = y;
+                if measured[j].visible {
+                    pending.push(j);
+                }
+            }
+        }
+    }
+}
+
 /// Lays out `elements` in a container of design height `design_h`. With `avail`, content
 /// below that height is not printed but returned as [`BandLayout::rest`], the way
 /// JasperReports splits a stretching band or frame across pages.
@@ -1782,6 +1922,7 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
     // JasperReports' JRFillElementContainer.removeBlankElements, run in the elements' order;
     // without stretching it comes to the ranges of the design.
     let mut collapsed_below = vec![0.0f32; elements.len()];
+    let mut collapsed_above = vec![0.0f32; elements.len()];
     let mut removed = 0.0f32;
     for &i in &removable {
         let gap = elements[i].height;
@@ -1812,9 +1953,50 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
             }
             if new_y[j] >= bottom - 1e-3 {
                 new_y[j] -= gap;
+                collapsed_above[j] += gap;
             }
         }
         removed += gap;
+    }
+
+    // 2c. What stretches with its element group (RelativeToTallestObject, ElementGroupHeight,
+    // ElementGroupBottom) grows by what that group grew, before the container's height is
+    // known, and pushes down what floats below it (JRFillElementContainer
+    // .stretchElementsToElementGroup). The group is the innermost <elementGroup> around the
+    // element, or its band or frame.
+    let natural: Vec<f32> = measured.iter().map(|m| m.new_h).collect();
+    let groups: Vec<(&str, bool)> = elements
+        .iter()
+        .map(|e| {
+            let (path, bottom, _) = crate::model::element_group(e.key.as_deref());
+            (path, bottom)
+        })
+        .collect();
+    let mut grown: Vec<(&str, f32)> = Vec::new();
+    for &i in &order {
+        let el = elements[i];
+        let (path, bottom) = groups[i];
+        let with_group = match el.stretch_type {
+            StretchType::RelativeToTallestObject => true,
+            StretchType::ContainerBottom => bottom,
+            _ => false,
+        };
+        if !with_group || !measured[i].visible {
+            continue;
+        }
+        let growth = match grown.iter().find(|g| g.0 == path) {
+            Some(g) => g.1,
+            None => {
+                let g = group_growth(path, &groups, elements.as_slice(), &order, &ey, &new_y, &measured, avail);
+                grown.push((path, g));
+                g
+            }
+        };
+        let target = if bottom { ey[i] + el.height + growth - new_y[i] } else { el.height + growth };
+        if target > measured[i].new_h + 1e-3 {
+            measured[i].new_h = target;
+            push_down(i, elements.as_slice(), &ey, &mut new_y, &measured, &collapsed_above);
+        }
     }
 
     // 3. Container height.
@@ -1829,6 +2011,9 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
     design_h = (design_h - removed).max(0.0);
     let height = design_h.max(kept).max(min_height);
     let growth = height - design_h;
+    // What JasperReports stretches ContainerBottom elements by: the container's height less
+    // its designed height, blank elements' space included.
+    let container_stretch = growth - removed;
 
     // 4. Emit primitives, cutting at `avail` when the content does not fit.
     let limit = match avail {
@@ -1840,7 +2025,10 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
     let mut reprint: Vec<Element> = Vec::new();
     // What an element leaves for the next page keeps its frame (a table or list with a box).
     let mut boxed_from = (0, 0);
+    // How much of the rest and of what is printed again each element left (see 4b).
+    let mut left: Vec<(usize, usize)> = Vec::with_capacity(elements.len() + 1);
     for (i, el) in elements.iter().enumerate() {
+        left.push((rest.len(), reprint.len()));
         if i > 0 {
             rebox(&mut rest[boxed_from.0..], &mut reprint[boxed_from.1..], boxes[i - 1], &measured[i - 1]);
         }
@@ -1858,11 +2046,15 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
         let mut h = m.new_h;
         let mut y = new_y[i];
         match el.stretch_type {
-            StretchType::RelativeToBandHeight | StretchType::ContainerHeight | StretchType::RelativeToTallestObject => {
-                h = h.max(el.height + growth)
+            StretchType::RelativeToBandHeight | StretchType::ContainerHeight => h = h.max(el.height + growth),
+            // Keeps the distance from its bottom to the container's bottom it was designed with
+            // (JRFillElement.stretchElementToContainer); ElementGroupBottom did so in 2c.
+            StretchType::ContainerBottom if !groups[i].1 => {
+                let top = if el.position_type == PositionType::FixRelativeToBottom { y + growth } else { y };
+                h = h.max(el.y + el.height + container_stretch - top);
             }
-            StretchType::ContainerBottom => h = height - y,
-            StretchType::NoStretch => {}
+            // Stretched with its element group in 2c.
+            StretchType::RelativeToTallestObject | StretchType::ContainerBottom | StretchType::NoStretch => {}
         }
         // An icon label that does not stretch with its container is printed as tall as it
         // asked to be, even when that is less than its designed height: JasperReports gives
@@ -2012,17 +2204,42 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                         // Subreport content breaks between its bands; the page and column
                         // headers of the subreport are printed again where it continues.
                         let all = m.content.take().unwrap_or_default();
-                        let footers: Vec<Segment> = all.iter().filter(|s| s.footer).cloned().collect();
-                        let segments: Vec<Segment> = all.iter().filter(|s| !s.footer).cloned().collect();
+                        // One whose own height does not fit moves whole to the next page, even
+                        // when its first rows would (JRFillSubreport and JRFillComponentElement
+                        // prepare); one already going on from a page before splits anywhere.
+                        if !le.split_tall && !matches!(el.kind, ElementKind::Content { .. }) && y + el.height > a + 1e-3 {
+                            let mut cont = freeze(el, None);
+                            cont.kind = ElementKind::Content { segments: all, framed };
+                            rest.push(cont);
+                            continue;
+                        }
+                        // The content's bands (with where each is in `all`), and the page footer
+                        // for a page that ends before each: the last one given before it, else
+                        // the last one of all (see `Filler::flow_footer`).
+                        let mut segments: Vec<&Segment> = Vec::new();
+                        let mut at = Vec::new();
+                        let mut before = Vec::new();
+                        let mut footer = None;
+                        for (i, s) in all.iter().enumerate() {
+                            if s.footer {
+                                footer = Some(i);
+                            } else {
+                                segments.push(s);
+                                at.push(i);
+                                before.push(footer);
+                            }
+                        }
+                        let last_footer = footer;
+                        let footer_after = |k: usize| before.get(k + 1).copied().flatten().or(last_footer).map(|i| &all[i]);
                         // A table's frame takes its top and bottom padding on every page.
                         let room = a - y - m.component_box.map_or(0.0, |b| b.vertical_padding());
-                        let fits_whole = Segment::flow_height(&segments) <= room + 1e-3;
+                        let fits_whole = segments.iter().map(|s| s.height).sum::<f32>() <= room + 1e-3;
                         // When the content continues on the next page, its page footer prints on
                         // this page too, so leave room for it.
-                        let footer_h = if fits_whole { 0.0 } else { footers.iter().map(|f| f.height).sum() };
+                        let footer_h = |k: usize| if fits_whole { 0.0 } else { footer_after(k).map_or(0.0, |f| f.height) };
                         let mut used = 0.0;
                         let mut k = 0;
-                        while k < segments.len() && used + segments[k].height + footer_h <= room + 1e-3 {
+                        while k < segments.len() && used + segments[k].height + footer_h(k) <= room + 1e-3 {
                             used += segments[k].height;
                             k += 1;
                         }
@@ -2033,16 +2250,16 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                             rest.push(cont);
                             continue;
                         }
-                        let mut part = segments[..k].to_vec();
+                        let mut part: Vec<Segment> = segments[..k].iter().map(|s| (*s).clone()).collect();
                         if k < segments.len() {
-                            let mut tail: Vec<Segment> = segments.iter().filter(|s| s.header).cloned().collect();
-                            tail.extend(segments[k..].iter().cloned());
-                            tail.extend(footers.iter().cloned());
+                            let mut tail: Vec<Segment> = segments.iter().filter(|s| s.header).map(|s| (*s).clone()).collect();
+                            // The rest, with the page footers given since the last band printed.
+                            tail.extend(all[at[k - 1] + 1..].iter().cloned());
                             let mut cont = freeze(el, None);
                             cont.kind = ElementKind::Content { segments: Arc::new(tail), framed };
                             rest.push(cont);
                             // Jasper prints it right after the last band that fits.
-                            part.extend(footers.iter().map(|f| Segment { footer: false, ..f.clone() }));
+                            part.extend(footer_after(k - 1).map(|f| Segment { footer: false, ..f.clone() }));
                         }
                         m.content = Some(Arc::new(part));
                         h = a - y;
@@ -2186,6 +2403,15 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                         let fields = icon_label_children(*settings, prepared, boxed, label, icon, w, h);
                         m.children = Some(layout_elements(le, &fields, h, None)?);
                     }
+                }
+                // A frame its container stretched taller than its content stretches the children
+                // that follow its height, and moves those fixed to its bottom
+                // (JRFillFrame.stretchElementToHeight): they are laid out again for that height.
+                // Subreports, tables, lists and crosstabs are not filled a second time.
+                if frame_split.is_none() && m.icon_label.is_none() && h > natural[i] + 1e-3 && follows_frame_height(children) {
+                    let (top, bottom) = (boxed.padding.top, boxed.padding.bottom);
+                    le.min_height = (h - top - bottom).max(0.0);
+                    m.children = Some(layout_elements(le, children, (el.height - top - bottom).max(0.0), None)?);
                 }
                 let frame_box = frame_split.as_ref().map(|f| f.1).unwrap_or(*boxed);
                 let mark = open_mark(&mut out.items, el, Shape::Frame, Some(frame_box), x, y, w, h);
@@ -2362,6 +2588,31 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
     }
     if let Some(last) = elements.len().checked_sub(1) {
         rebox(&mut rest[boxed_from.0..], &mut reprint[boxed_from.1..], boxes[last], &measured[last]);
+    }
+    // 4b. Where the band continues, an element group is still measured against all of its
+    // elements as designed, those already printed in full included (JasperReports keeps them,
+    // not to be printed): they go along as placeholders.
+    left.push((rest.len(), reprint.len()));
+    if limit.is_some() && !rest.is_empty() {
+        let followed: Vec<String> = rest
+            .iter()
+            .chain(reprint.iter())
+            .filter_map(|e| {
+                let (path, bottom, _) = crate::model::element_group(e.key.as_deref());
+                let follows = match e.stretch_type {
+                    StretchType::RelativeToTallestObject => true,
+                    StretchType::ContainerBottom => bottom,
+                    _ => false,
+                };
+                follows.then(|| path.to_string())
+            })
+            .collect();
+        for (i, el) in elements.iter().enumerate() {
+            let continues = left[i] != left[i + 1];
+            if !continues && followed.iter().any(|g| in_group(groups[i].0, g)) {
+                rest.push(placeholder(el));
+            }
+        }
     }
     if limit.is_some() {
         if !rest.is_empty() {
@@ -3259,6 +3510,7 @@ fn place_cell(
         report: le.report,
         records: le.records,
         min_height: 0.0,
+        split_tall: le.split_tall,
     };
     let layout = layout_elements(&mut cell_le, std::slice::from_ref(&frame), y + h, None)?;
     out.extend(layout.items);
@@ -3463,6 +3715,8 @@ struct Filler<'a> {
     groups_read_variables: bool,
     /// A band split across columns is being continued: its record has been counted.
     split_carry: bool,
+    /// Lay out with [`LayoutEnv::split_tall`].
+    split_tall: bool,
     /// The values group headers are printed again with on a new page.
     reprint_mode: Values,
     /// With `printOrder="Horizontal"`: the row of columns being filled (its top, its height).
@@ -3494,14 +3748,21 @@ struct Filler<'a> {
     flow: Option<Vec<FlowMark>>,
     /// The bands being printed are page or column headers.
     flow_header: bool,
+    /// Subreport mode with a page footer that depends on the values: before each band, the
+    /// page footer is laid out for a page that would end there (see `flow_footer`).
+    flow_footers: bool,
+    /// Something other than page and column headers has been printed in subreport mode.
+    flow_started: bool,
 }
 
-/// One band printed in subreport mode: its position and its range of page items.
+/// One band printed in subreport mode: its position and its range of page items. `footer`:
+/// the page footer for a page that ends there, not part of the flow.
 struct FlowMark {
     y: f32,
     height: f32,
     items: std::ops::Range<usize>,
     header: bool,
+    footer: bool,
 }
 
 impl<'a> Filler<'a> {
@@ -3777,6 +4038,7 @@ impl<'a> Filler<'a> {
             report: self.report,
             records: self.rows.seen(),
             min_height,
+            split_tall: self.split_tall,
         };
         let mut layout = layout_elements(&mut le, &band.elements, band.height, avail)?;
         self.plan_auto(&mut layout, record, &vars);
@@ -3809,10 +4071,25 @@ impl<'a> Filler<'a> {
             report: self.report,
             records: self.rows.seen(),
             min_height: 0.0,
+            split_tall: self.split_tall,
         };
         let mut layout = layout_elements(&mut le, elements, design_h, avail)?;
         self.plan_auto(&mut layout, record, &vars);
         Ok(layout)
+    }
+
+    /// Lays out what fits of `elements` in `space`. Where nothing fits on a page that has
+    /// nothing on it yet, tables, lists and subreports whose own height does not fit split
+    /// there all the same, rather than wait for a page with more room that never comes.
+    fn cut(&mut self, charged: &mut usize, elements: &[Element], design_h: f32, mode: Values, space: f32) -> Result<BandLayout> {
+        let part = self.once(charged, |f| f.layout_elems(elements, design_h, mode, Some(space)))?;
+        if !part.items.is_empty() || self.page_has_content {
+            return Ok(part);
+        }
+        self.split_tall = true;
+        let part = self.once(charged, |f| f.layout_elems(elements, design_h, mode, Some(space)));
+        self.split_tall = false;
+        part
     }
 
     fn plan_auto(&self, layout: &mut BandLayout, record: Option<&Record>, vars: &[VarState]) {
@@ -3876,7 +4153,9 @@ impl<'a> Filler<'a> {
                 height: layout.height,
                 items: first_item..first_item + layout.items.len(),
                 header: self.flow_header,
+                footer: false,
             });
+            self.flow_started |= !self.flow_header;
         }
         for mut laid in layout.items {
             translate(&mut laid.item, dx, y);
@@ -3889,6 +4168,56 @@ impl<'a> Filler<'a> {
             }
             self.pages[local].items.push(laid.item);
         }
+    }
+
+    /// In subreport mode, before a band that goes on the flow: the page footer JasperReports
+    /// prints when the page ends right before that band (`fillPageBreak`), with the values of
+    /// that moment, the running totals so far rather than the final ones. The page the content
+    /// is cut on takes the one for where it is cut (`Segment::footer`). Its
+    /// `evaluationTime="Page"` values are those of that moment too; the others are filled in
+    /// when their time comes, as everywhere else.
+    fn flow_footer(&mut self, mode: Values) -> Result<()> {
+        if !self.flow_footers || !self.flow_started {
+            return Ok(());
+        }
+        let Some(pf) = self.report.page_footer.as_ref() else { return Ok(()) };
+        // Before a detail band, the page shows the record before it, unless a group starts
+        // with this one (JRVerticalFiller.fillDetail).
+        let mode = match mode {
+            Values::Estimated if self.changed_groups.is_empty() => Values::Old,
+            Values::Estimated => Values::Committed,
+            m => m,
+        };
+        let (height, laid) = self.layout(pf, mode)?.map_or((0.0, Vec::new()), |l| (l.height, l.items));
+        let local = self.pages.len() - 1;
+        let page = self.page_base + local;
+        let first_item = self.pages[local].items.len();
+        let (dx, y) = (self.report.margins.left, self.offset_y);
+        let mut now = Vec::new();
+        for mut laid in laid {
+            translate(&mut laid.item, dx, y);
+            let item = self.pages[local].items.len();
+            if let Some(mut text) = laid.deferred {
+                text.x += dx;
+                text.y += y;
+                let p = Pending { page, item, text };
+                if p.text.time == EvaluationTime::Report {
+                    self.pending_final.push(p);
+                } else {
+                    now.push(p);
+                }
+            }
+            self.pages[local].items.push(laid.item);
+        }
+        if let Some(marks) = &mut self.flow {
+            marks.push(FlowMark { y, height, items: first_item..self.pages[local].items.len(), header: false, footer: true });
+        }
+        // The page ends here: its own values are known.
+        let others = std::mem::replace(&mut self.pending, now);
+        let resolved = self.resolve_pending(|t| matches!(t.time, EvaluationTime::Page | EvaluationTime::Column), mode);
+        let mut waiting = std::mem::replace(&mut self.pending, others);
+        self.pending.append(&mut waiting);
+        resolved
     }
 
     /// Sets a variable from a subreport return value. The variables seen by the record being
@@ -4036,7 +4365,7 @@ impl<'a> Filler<'a> {
         let mut first = Some(full);
         loop {
             let space = limit - self.offset_y;
-            let part = self.once(&mut charged, |f| f.layout_elems(&elements, design_h, Values::Committed, Some(space)))?;
+            let part = self.cut(&mut charged, &elements, design_h, Values::Committed, space)?;
             if part.items.is_empty() {
                 // Nothing fits even on a new page: print it whole rather than loop forever.
                 let whole = match first.take() {
@@ -4273,6 +4602,9 @@ impl<'a> Filler<'a> {
     fn print_body_band_in_column(&mut self, band: &Band, mode: Values) -> Result<()> {
         let mut charged = 0;
         let Some(first) = self.once(&mut charged, |f| f.layout(band, mode))? else { return Ok(()) };
+        if self.flow.is_some() {
+            self.flow_footer(mode)?;
+        }
         let footer_mode = if mode == Values::Estimated { Values::Committed } else { mode };
         let mut elements: Vec<Element> = band.elements.clone();
         let mut design_h = band.height;
@@ -4310,7 +4642,7 @@ impl<'a> Filler<'a> {
                 self.in_column = true;
                 continue;
             }
-            let part = self.once(&mut charged, |f| f.layout_elems(&elements, design_h, mode, Some(space)))?;
+            let part = self.cut(&mut charged, &elements, design_h, mode, space)?;
             let rest = part.rest.clone().unwrap_or_default();
             let keep_top = part.rest_reprints;
             if part.items.is_empty() && !self.page_has_content {
@@ -4646,57 +4978,65 @@ impl<'a> Filler<'a> {
                 let mut charged = 0;
                 let layout = self.once(&mut charged, |f| f.layout(summary, Values::Committed))?;
                 let h = layout.as_ref().map(|l| l.height).unwrap_or(0.0);
-                // A summary with splitType="Immediate" starts on this page when its first
-                // element fits (JasperReports' break height), and goes on over the next pages.
-                let break_height = summary.elements.iter().map(|e| e.y + e.height).fold(summary.height, f32::min);
-                let splits_here = summary.split_type == SplitType::Immediate
-                    && layout.is_some()
-                    && !r.summary_new_page
-                    && self.column == 0
-                    && self.offset_y + h > self.body_limit() + 1e-3
-                    && self.offset_y + break_height <= self.body_limit() + 1e-3;
-                if splits_here {
-                    self.split_summary(summary, &mut charged)?;
-                } else if r.summary_new_page || self.column > 0 || self.offset_y + h > self.body_limit() + 1e-3 {
-                    self.page_footers(false, Values::Committed)?;
-                    self.new_page()?;
-                    if r.summary_with_page_header_and_footer {
-                        self.page_headers()?;
-                    } else {
-                        self.footers_done = true;
-                    }
-                    if let Some(l) = self.once(&mut charged, |f| f.layout(summary, Values::Committed))? {
+                let here = !r.summary_new_page && self.column == 0;
+                // JasperReports' break height: where a summary with splitType="Immediate" may
+                // start (its first element fits), else its own height.
+                let break_height = match summary.split_type {
+                    SplitType::Immediate => summary.elements.iter().map(|e| e.y + e.height).fold(summary.height, f32::min),
+                    _ => summary.height,
+                };
+                match layout {
+                    Some(l) if here && self.offset_y + h <= self.body_limit() + 1e-3 => {
+                        if self.flow.is_some() {
+                            self.flow_footer(Values::Committed)?;
+                        }
                         let y = self.offset_y;
-                        let h = l.height;
                         self.emit(l, y);
                         self.offset_y += h;
-                    }
-                    if r.summary_with_page_header_and_footer {
                         self.page_footers(true, Values::Committed)?;
                     }
-                } else {
-                    if let Some(l) = layout {
-                        let y = self.offset_y;
-                        self.emit(l, y);
-                        self.offset_y += h;
+                    // It starts on this page and goes on over the next ones: what fits stays
+                    // here, as JasperReports does unless the band prevents splitting.
+                    Some(_)
+                        if here
+                            && summary.split_type != SplitType::Prevent
+                            && self.offset_y + break_height <= self.body_limit() + 1e-3 =>
+                    {
+                        self.split_summary(summary, &mut charged, true)?;
                     }
-                    self.page_footers(true, Values::Committed)?;
+                    None if here && self.offset_y <= self.body_limit() + 1e-3 => self.page_footers(true, Values::Committed)?,
+                    layout => {
+                        self.page_footers(false, Values::Committed)?;
+                        self.new_page()?;
+                        if r.summary_with_page_header_and_footer {
+                            self.page_headers()?;
+                        } else {
+                            self.footers_done = true;
+                        }
+                        if layout.is_some() {
+                            self.split_summary(summary, &mut charged, false)?;
+                        } else if r.summary_with_page_header_and_footer {
+                            self.page_footers(true, Values::Committed)?;
+                        }
+                    }
                 }
             }
         }
         self.resolve_pending(|_| true, Values::Committed)
     }
 
-    /// Prints a summary that does not fit the rest of the page and may split there, as
-    /// JasperReports does (`fillSummaryNoLastFooterSamePage`): what fits on this page, which
-    /// keeps its page footer, then the rest on new pages, which have the page header and
-    /// footer only with `isSummaryWithPageHeaderAndFooter`.
-    fn split_summary(&mut self, summary: &Band, charged: &mut usize) -> Result<()> {
+    /// Prints a summary that may not fit the rest of the page, splitting it as JasperReports
+    /// does (`fillSummaryNoLastFooterSamePage`, `fillSummaryNoLastFooterNewPage` and
+    /// `fillSummaryOverflow`): what fits on this page, then the rest on new pages, its tables,
+    /// lists, subreports and texts going on where they stopped. `first` is when it starts on the
+    /// page the report's body ended on, which keeps its page footer; the pages of the summary
+    /// alone have the page header and footer only with `isSummaryWithPageHeaderAndFooter`.
+    fn split_summary(&mut self, summary: &Band, charged: &mut usize, first: bool) -> Result<()> {
         let r = self.report;
         let mode = Values::Committed;
         let mut elements = summary.elements.clone();
         let mut design_h = summary.height;
-        let mut first = true;
+        let mut first = first;
         loop {
             let limit = if first {
                 self.body_limit()
@@ -4714,8 +5054,9 @@ impl<'a> Filler<'a> {
                 self.page_has_content = true;
                 break;
             }
-            let part = self.once(charged, |f| f.layout_elems(&elements, design_h, mode, Some(space)))?;
+            let part = self.cut(charged, &elements, design_h, mode, space)?;
             let rest = part.rest.clone().unwrap_or_default();
+            let keep_top = part.rest_reprints;
             if part.items.is_empty() && !self.page_has_content {
                 // Nothing fits even on an empty page: print it whole rather than loop forever.
                 let (y, h) = (self.offset_y, full.height);
@@ -4740,7 +5081,7 @@ impl<'a> Filler<'a> {
                 break;
             }
             elements = rest;
-            let moved = move_to_top(&mut elements);
+            let moved = if keep_top { 0.0 } else { move_to_top(&mut elements) };
             design_h = (design_h - moved).max(0.0);
         }
         if first || r.summary_with_page_header_and_footer {
@@ -4876,6 +5217,7 @@ fn fill_flow_inner(
     }
     let mut filler = new_filler(report, Rows::from_slice(records, report), params, fonts, images, env)?;
     filler.flow = Some(Vec::new());
+    filler.flow_footers = !report.horizontal && report.page_footer.as_ref().is_some_and(|b| !fixed_band(b));
     filler.row_heights = row_heights;
     filler.run()?;
     let vars = filler.var_index.iter().map(|(name, &i)| (name.clone(), filler.committed[i].value.clone())).collect();
@@ -4905,16 +5247,18 @@ fn fill_flow_inner(
                 row.height = row.height.max(mark.height);
                 row.items.extend(seg);
             }
-            _ => segments.push(Segment { height: mark.height, items: seg, header: mark.header, footer: false }),
+            _ => segments.push(Segment { height: mark.height, items: seg, header: mark.header, footer: mark.footer }),
         }
         last_y = mark.y;
     }
     if !marks.is_empty() && report.margins.bottom > 0.0 {
         segments.push(Segment { height: report.margins.bottom, items: Vec::new(), header: false, footer: false });
     }
-    // The page footer for the pages this content continues past (see `Segment::footer`). A
-    // report that printed nothing (no rows and `whenNoDataType="NoPages"`) has no pages to
-    // continue past: it stays empty, so a subreport of it is blank (isRemoveLineWhenBlank).
+    // The page footer for a page that ends after the last band, which the pages this content
+    // continues past also take when the footer is the same whatever the values (see
+    // `Segment::footer` and `Filler::flow_footer`). A report that printed nothing (no rows and
+    // `whenNoDataType="NoPages"`) has no pages to continue past: it stays empty, so a
+    // subreport of it is blank (isRemoveLineWhenBlank).
     if let Some(pf) = report.page_footer.as_ref().filter(|_| !marks.is_empty()) {
         if let Some(l) = filler.layout(pf, Values::Committed)? {
             let items = l
@@ -4930,6 +5274,24 @@ fn fill_flow_inner(
         }
     }
     Ok((segments, vars))
+}
+
+/// Whether a band prints the same whatever the record and the values: nothing in it is
+/// evaluated.
+fn fixed_band(band: &Band) -> bool {
+    fn fixed(e: &Element) -> bool {
+        e.print_when.is_none()
+            && e.conditional.is_none()
+            && e.link.is_none()
+            && e.print_repeated_values
+            && match &e.kind {
+                ElementKind::Text(t) => matches!(t.content, TextContent::Static(_)) && t.field.is_none(),
+                ElementKind::Line { .. } | ElementKind::Rectangle { .. } | ElementKind::Ellipse { .. } => true,
+                ElementKind::Frame { children, .. } => children.iter().all(fixed),
+                _ => false,
+            }
+    }
+    band.print_when.is_none() && band.elements.iter().all(fixed)
 }
 
 fn new_filler<'a>(
@@ -5044,6 +5406,7 @@ fn new_filler<'a>(
         stepped,
         groups_read_variables,
         split_carry: false,
+        split_tall: false,
         reprint_mode: Values::Committed,
         row: None,
         row_heights: Vec::new(),
@@ -5103,5 +5466,7 @@ fn new_filler<'a>(
         in_column: false,
         flow: None,
         flow_header: false,
+        flow_footers: false,
+        flow_started: false,
     })
 }

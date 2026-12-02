@@ -21,7 +21,7 @@ mitad del tamaño de un JRXML y accesible por defecto. Frente al propio JasperRe
 [Descargas](https://github.com/cristianEncarnacion/ferroreport/releases) ·
 [Docker](https://github.com/cristianEncarnacion/ferroreport/pkgs/container/ferroreport)
 
-> Estado: **estable desde la 1.0; la última versión es la 1.4.0** ([qué trajo cada versión](CHANGELOG.md)).
+> Estado: **estable desde la 1.0; la última versión es la 1.5.0** ([qué trajo cada versión](CHANGELOG.md)).
 > Las 48 plantillas comparables de la batería de pruebas salen píxel por píxel igual que en JasperReports 6.20, incluyendo bandas divididas entre páginas,
 > imágenes (también SVG), subreportes, tablas, listas, crosstabs, códigos QR, PDF417, Barbecue
 > y de barras, enlaces, texto con formato y varias columnas; los gráficos se dibujan como los
@@ -74,7 +74,7 @@ mitad del tamaño de un JRXML y accesible por defecto. Frente al propio JasperRe
   plantilla, y hay límites de anidamiento, tamaño de imagen, subreportes, páginas, filas y tiempo
   para que una plantilla hostil no agote la memoria ni el procesador. En cada cambio, las
   plantillas de prueba se dañan de miles de formas y el motor debe responder con un documento
-  o un error, nunca caerse ([SECURITY.md](SECURITY.md)).
+  o un error, nunca caerse ([modelo de amenazas](SECURITY.md#threat-model), [SECURITY.md](SECURITY.md)).
 - **Úsalo desde cualquier lenguaje.** Paquetes para JavaScript (Node.js, Deno, Bun y
   navegadores), Python y Java (Quarkus, Spring; lee un `ResultSet` fila por fila, ver
   [bindings/java](bindings/java/README.md)), librería de Rust, CLI, y una API HTTP en imagen
@@ -112,7 +112,7 @@ mitad del tamaño de un JRXML y accesible por defecto. Frente al propio JasperRe
   las páginas, filas y bytes, y el error. Nunca lleva el token, el cuerpo, los valores de los
   parámetros ni las filas, salvo que un mensaje de error puede citar el valor que no se pudo leer.
   [Los campos](https://cristianencarnacion.github.io/ferroreport/es/docs.html#http-log).
-- **Java:** la dependencia `io.github.cristianencarnacion:ferroreport:1.4.0` de Maven Central
+- **Java:** la dependencia `io.github.cristianencarnacion:ferroreport:1.5.0` de Maven Central
   (Java 11 o más nuevo, sin dependencias ni JasperReports) y
   `Ferroreport.local().template(Path.of("factura.jrxml")).rows(lineas).param("CLIENTE", "Caribe").render()`;
   con `.rows(resultSet).renderTo(Path.of("ventas.pdf"))` un query va directo al archivo sin
@@ -200,8 +200,11 @@ ferroreport render ventas.jrxml --db "jdbc:sqlserver://db:1433;databaseName=erp;
 
 PostgreSQL, MySQL y MariaDB, SQL Server y SQLite; la URL puede ser la JDBC que ya tiene el
 proyecto. La contraseña va en `FERROREPORT_DB_PASSWORD`, no en la URL, y conviene un usuario
-de solo lectura. En `serve --db`, solo las plantillas de `--templates` usan la base; una
-plantilla enviada en la petición nunca la recibe.
+de solo lectura. En `serve --db`, solo las plantillas de `--templates` usan la base, con los
+archivos del servidor: una plantilla enviada en la petición nunca la recibe, una petición para
+una de ellas no puede enviar `resources`, y no puede fijar un parámetro ni enviar filas cuyo
+valor se pegue en una consulta de la plantilla, sus datasets o sus subreportes (`$P!{}`) o elija
+qué subreporte se carga (esas peticiones se responden con `400`).
 
 En Python, las filas de las librerías con las que lees los datos entran así:
 
@@ -325,7 +328,7 @@ lista), así que el JRXML convertido funciona también en JasperReports:
 
 - Bandas completas, incluida la división de bandas y frames entre páginas (`splitType`), y un
   título que no cabe en una página y sigue en las siguientes, como en JasperReports.
-- Texto estático y dinámico, líneas, rectángulos, elipses, frames, imágenes PNG, JPEG, GIF, TIFF (su primera página) y SVG
+- Texto estático y dinámico, líneas, rectángulos, elipses, frames, imágenes PNG, JPEG, GIF, TIFF (su primera página), WebP y SVG
   (en el PDF, el SVG se dibuja como vectores), subreportes, icon labels, y códigos de los
   componentes barcode4j: QR, DataMatrix, PDF417, Code 128,
   EAN-128, Code 39 (con ASCII completo), EAN-13, EAN-8, UPC-A, UPC-E, Interleaved 2 of 5,

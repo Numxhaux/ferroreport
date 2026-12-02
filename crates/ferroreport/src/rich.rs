@@ -190,7 +190,12 @@ fn escape(s: &str) -> String {
 // ---------------------------------------------------------------------------------------------
 // Parsing
 
-fn parse_color(v: &str) -> Option<Color> {
+/// A color: `#RRGGBB`, `#RGB` or a name. Styled text knows `java.awt.Color`'s names, as
+/// JasperReports' `JRColorUtil` does (green is `#00FF00`, orange `#FFC800`). HTML markup knows the
+/// names of Swing's HTML reader, which JasperReports' default HTML processor
+/// (`HtmlEditorKitMarkupProcessor`) goes through: the sixteen HTML 3.2 colors, with green
+/// `#008000`, and orange as `#FF8000`. Both were printed by JasperReports 6.20.6 and 7.1.1.
+fn parse_color(v: &str, java: bool) -> Option<Color> {
     let v = v.trim();
     let hex = v.strip_prefix('#').unwrap_or(v);
     if hex.len() == 6 && hex.chars().all(|c| c.is_ascii_hexdigit()) {
@@ -201,21 +206,45 @@ fn parse_color(v: &str) -> Option<Color> {
         let d = |i: usize| u8::from_str_radix(&hex[i..i + 1].repeat(2), 16).ok();
         return Some(Color { r: d(0)?, g: d(1)?, b: d(2)? });
     }
-    let named = match v.to_ascii_lowercase().as_str() {
-        "black" => 0x000000,
-        "white" => 0xFFFFFF,
-        "red" => 0xFF0000,
-        "green" => 0x008000,
-        "blue" => 0x0000FF,
-        "yellow" => 0xFFFF00,
-        "gray" | "grey" => 0x808080,
-        "orange" => 0xFFA500,
-        "darkgray" | "darkgrey" => 0x404040,
-        "lightgray" | "lightgrey" => 0xC0C0C0,
-        "cyan" => 0x00FFFF,
-        "magenta" => 0xFF00FF,
-        "pink" => 0xFFAFAF,
-        _ => return None,
+    let name = v.to_ascii_lowercase();
+    let named = if java {
+        match name.as_str() {
+            "black" => 0x000000,
+            "white" => 0xFFFFFF,
+            "red" => 0xFF0000,
+            "green" => 0x00FF00,
+            "blue" => 0x0000FF,
+            "yellow" => 0xFFFF00,
+            "gray" | "grey" => 0x808080,
+            "orange" => 0xFFC800,
+            "darkgray" | "darkgrey" => 0x404040,
+            "lightgray" | "lightgrey" => 0xC0C0C0,
+            "cyan" => 0x00FFFF,
+            "magenta" => 0xFF00FF,
+            "pink" => 0xFFAFAF,
+            _ => return None,
+        }
+    } else {
+        match name.as_str() {
+            "black" => 0x000000,
+            "silver" => 0xC0C0C0,
+            "gray" => 0x808080,
+            "white" => 0xFFFFFF,
+            "maroon" => 0x800000,
+            "red" => 0xFF0000,
+            "purple" => 0x800080,
+            "fuchsia" => 0xFF00FF,
+            "green" => 0x008000,
+            "lime" => 0x00FF00,
+            "olive" => 0x808000,
+            "yellow" => 0xFFFF00,
+            "navy" => 0x000080,
+            "blue" => 0x0000FF,
+            "teal" => 0x008080,
+            "aqua" => 0x00FFFF,
+            "orange" => 0xFF8000,
+            _ => return None,
+        }
     };
     Some(Color { r: (named >> 16) as u8, g: (named >> 8) as u8, b: named as u8 })
 }
@@ -522,8 +551,8 @@ fn parse_markup(src: &str, base: &RunStyle, markup: Markup) -> Option<StyledText
                         ("style", "isItalic") => style.font.italic = truthy(v),
                         ("style", "isUnderline") => style.font.underline = truthy(v),
                         ("style", "isStrikeThrough") => style.font.strike = truthy(v),
-                        ("style", "forecolor") | ("font", "color") => style.color = parse_color(v).unwrap_or(style.color),
-                        ("style", "backcolor") => style.back = parse_color(v),
+                        ("style", "forecolor") | ("font", "color") => style.color = parse_color(v, !html).unwrap_or(style.color),
+                        ("style", "backcolor") => style.back = parse_color(v, !html),
                         _ => {}
                     }
                 }
@@ -1400,6 +1429,47 @@ mod tests {
         assert!(st.runs[0].style.font.bold);
         let x = st.runs.iter().find(|r| &st.text[r.start..r.end] == "x").unwrap();
         assert_eq!(x.style.font.size, 14.0);
+    }
+
+    #[test]
+    fn color_names_are_javas() {
+        let color_of = |src: &str, markup| {
+            parse(src, &base(), markup).runs.iter().find(|r| r.style.color != Color::BLACK).map(|r| r.style.color)
+        };
+        let rgb = |n: u32| Some(Color { r: (n >> 16) as u8, g: (n >> 8) as u8, b: n as u8 });
+        // Printed by JasperReports 6.20.6 and 7.1.1: JRStyledTextParser for styled text,
+        // HtmlEditorKitMarkupProcessor for HTML.
+        for (name, styled, html) in [
+            ("green", 0x00FF00, Some(0x008000)),
+            ("orange", 0xFFC800, Some(0xFF8000)),
+            ("red", 0xFF0000, Some(0xFF0000)),
+            ("blue", 0x0000FF, Some(0x0000FF)),
+            ("yellow", 0xFFFF00, Some(0xFFFF00)),
+            ("gray", 0x808080, Some(0x808080)),
+            ("white", 0xFFFFFF, Some(0xFFFFFF)),
+            ("cyan", 0x00FFFF, None),
+            ("magenta", 0xFF00FF, None),
+            ("pink", 0xFFAFAF, None),
+            ("lightGray", 0xC0C0C0, None),
+            ("darkGray", 0x404040, None),
+        ] {
+            assert_eq!(color_of(&format!(r#"<style forecolor="{name}">x</style>"#), Markup::Styled), rgb(styled), "{name}");
+            assert_eq!(color_of(&format!(r#"<font color="{name}">x</font>"#), Markup::Html), html.and_then(rgb), "{name}");
+        }
+        for (name, html) in [
+            ("lime", 0x00FF00),
+            ("navy", 0x000080),
+            ("purple", 0x800080),
+            ("silver", 0xC0C0C0),
+            ("maroon", 0x800000),
+            ("olive", 0x808000),
+            ("teal", 0x008080),
+            ("aqua", 0x00FFFF),
+            ("fuchsia", 0xFF00FF),
+            ("Green", 0x008000),
+        ] {
+            assert_eq!(color_of(&format!(r#"<font color="{name}">x</font>"#), Markup::Html), rgb(html), "{name}");
+        }
     }
 
     #[test]

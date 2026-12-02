@@ -1,6 +1,8 @@
 //! Band layout rules checked against JasperReports 7.1.1 on small templates: blank elements
 //! that give their space back, elements printed again where a band continues, and how icon
-//! labels lay out their label and icon, and frames place their children inside their padding.
+//! labels lay out their label and icon, and frames place their children inside their padding;
+//! and every stretch type, measured with 6.20.6 and 7.1.1, in bands, frames, element groups
+//! and table rows.
 
 use ferroreport::print::{PrintItem, PrintText};
 use ferroreport::Renderer;
@@ -312,6 +314,413 @@ fn table_and_crosstab_cells_place_their_contents_inside_their_padding() {
             ("X1", 1, 90.0, 172.0),
             ("X2", 1, 150.0, 172.0),
             ("X3", 1, 90.0, 197.0),
+        ],
+    );
+}
+
+// Stretch types (#165, #114). Each template is measured with JasperReports 6.20.6 and 7.1.1
+// (the same heights in both): a rectangle filled with #0000NN is element NN, and the numbers
+// are where its fill starts on the page and how tall it is (pdfplumber). The text fields print
+// "L1", "L2"... one per line, in DejaVu Sans 10 (11.6 points a line).
+
+/// A rectangle without a border, filled with #0000`id`.
+fn rect(id: u8, x: f32, y: f32, w: f32, h: f32, more: &str) -> String {
+    format!(
+        r##"<element kind="rectangle" mode="Opaque" x="{x}" y="{y}" width="{w}" height="{h}" backcolor="#0000{id:02X}" {more}><pen lineWidth="0.0"/></element>"##
+    )
+}
+
+/// A text field that stretches to `lines` lines.
+fn text(x: f32, y: f32, w: f32, h: f32, lines: usize, more: &str) -> String {
+    let body: Vec<String> = (1..=lines).map(|i| format!("L{i}")).collect();
+    format!(
+        r#"<element kind="textField" x="{x}" y="{y}" width="{w}" height="{h}" textAdjust="StretchHeight" fontName="DejaVu Sans" fontSize="10" {more}><expression><![CDATA["{}"]]></expression></element>"#,
+        body.join("\\n")
+    )
+}
+
+fn group(members: &[String]) -> String {
+    format!(r#"<element kind="elementGroup">{}</element>"#, members.concat())
+}
+
+/// A report with one detail band `height` tall holding `body`, on pages `page` tall. A small
+/// rectangle at the band's top right marks where each band starts (it is also the element of
+/// the band designed to end highest, which JasperReports measures a group's span from).
+fn stretch_report(height: f32, page: f32, head: &str, body: &str) -> String {
+    let top = rect(255, 550.0, 0.0, 4.0, 1.0, "");
+    format!(
+        r#"<jasperReport name="stretch" pageWidth="595" pageHeight="{page}" columnWidth="555" leftMargin="20" rightMargin="20" topMargin="20" bottomMargin="20">{head}
+        <field name="n" class="java.lang.Integer"/>
+        <detail><band height="{height}">{top}{body}</band></detail></jasperReport>"#
+    )
+}
+
+/// Every filled rectangle with a colour #0000NN: (NN, page, top, height).
+fn fills(template: &str, rows: usize) -> Vec<(u8, usize, f32, f32)> {
+    let report = ferroreport::parse(template).unwrap();
+    let data = serde_json::Value::Array((1..=rows).map(|n| serde_json::json!({ "n": n })).collect());
+    let records = ferroreport::data::records_from_json(&report, &data).unwrap();
+    let doc = Renderer::new().fill(&report, &records, Default::default()).unwrap();
+    fn walk(item: &PrintItem, page: usize, out: &mut Vec<(u8, usize, f32, f32)>) {
+        match item {
+            PrintItem::Rect { y, h, fill: Some(c), .. } if c.r == 0 && c.g == 0 => out.push((c.b, page, *y, *h)),
+            PrintItem::Cell(_, inner) => walk(inner, page, out),
+            PrintItem::Group(items) | PrintItem::Paragraphs(_, items) => items.iter().for_each(|i| walk(i, page, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    for (page, p) in doc.pages.iter().enumerate() {
+        p.items.iter().for_each(|i| walk(i, page + 1, &mut out));
+    }
+    out
+}
+
+/// Where a rectangle is printed, every time it is: (page, top, height).
+type Placed<'a> = &'a [(usize, f32, f32)];
+
+/// Checks where each rectangle (by id) is printed.
+fn assert_fills(template: &str, rows: usize, jasper: &[(u8, Placed)]) {
+    let all = fills(template, rows);
+    for (id, expected) in jasper {
+        let got: Vec<(usize, f32, f32)> = all.iter().filter(|f| f.0 == *id).map(|f| (f.1, f.2, f.3)).collect();
+        let same = got.len() == expected.len()
+            && got.iter().zip(expected.iter()).all(|(g, e)| g.0 == e.0 && (g.1 - e.1).abs() < 0.01 && (g.2 - e.2).abs() < 0.01);
+        assert!(same, "rectangle {id}: {got:?}, JasperReports: {expected:?}");
+    }
+}
+
+const STRETCH_TYPES: [&str; 7] = [
+    "",
+    r#"stretchType="RelativeToTallestObject""#,
+    r#"stretchType="RelativeToBandHeight""#,
+    r#"stretchType="ContainerHeight""#,
+    r#"stretchType="ContainerBottom""#,
+    r#"stretchType="ElementGroupHeight""#,
+    r#"stretchType="ElementGroupBottom""#,
+];
+
+#[test]
+fn container_bottom_keeps_the_gap_to_the_bottom_of_its_band() {
+    // #165: a rectangle designed 4 points above the band's bottom ends 4 points above it.
+    let body = [text(0.0, 0.0, 100.0, 16.0, 4, ""), rect(1, 110.0, 0.0, 40.0, 36.0, r#"stretchType="ContainerBottom""#)];
+    assert_fills(&stretch_report(40.0, 842.0, "", &body.concat()), 2, &[(1, &[(1, 20.0, 67.0), (1, 91.0, 67.0)])]);
+
+    // Every stretch type beside a text that grows by 31 points, in a band 39 points taller than
+    // the text; and the same ending 11 points above the text's bottom. Alone in their band, the
+    // elements that follow their group grow as much as the band.
+    let mut body = vec![text(0.0, 5.0, 60.0, 16.0, 4, "")];
+    for (i, s) in STRETCH_TYPES.iter().enumerate() {
+        body.push(rect(1 + i as u8, 70.0 + 30.0 * i as f32, 5.0, 20.0, 16.0, s));
+        body.push(rect(11 + i as u8, 300.0 + 30.0 * i as f32, 2.0, 20.0, 8.0, s));
+    }
+    let template = stretch_report(60.0, 842.0, "", &body.concat());
+    let (at, above) = ([(1, 25.0, 16.0), (1, 116.0, 16.0)], [(1, 22.0, 8.0), (1, 113.0, 8.0)]);
+    let (grown, grown_above) = ([(1, 25.0, 47.0), (1, 116.0, 47.0)], [(1, 22.0, 39.0), (1, 113.0, 39.0)]);
+    let mut jasper: Vec<(u8, Placed)> = vec![(1, &at), (11, &above)];
+    for i in 1..7u8 {
+        jasper.push((1 + i, &grown));
+        jasper.push((11 + i, &grown_above));
+    }
+    assert_fills(&template, 2, &jasper);
+}
+
+#[test]
+fn container_bottom_counts_the_space_blank_elements_give_back() {
+    // Blank elements with isRemoveLineWhenBlank above and below: ContainerBottom ends where
+    // the band ends less what it was designed to keep below it.
+    let blank = |y: f32| {
+        format!(
+            r#"<element kind="staticText" x="0" y="{y}" width="60" height="10" removeLineWhenBlank="true"><printWhenExpression><![CDATA[false]]></printWhenExpression><text><![CDATA[x]]></text></element>"#
+        )
+    };
+    let body = [
+        blank(0.0),
+        text(0.0, 10.0, 60.0, 16.0, 4, ""),
+        rect(1, 70.0, 10.0, 16.0, 16.0, STRETCH_TYPES[3]),
+        rect(2, 92.0, 10.0, 16.0, 60.0, STRETCH_TYPES[4]),
+        rect(3, 114.0, 10.0, 16.0, 40.0, STRETCH_TYPES[4]),
+        rect(4, 136.0, 10.0, 16.0, 16.0, STRETCH_TYPES[1]),
+        rect(5, 158.0, 10.0, 16.0, 16.0, STRETCH_TYPES[6]),
+        blank(50.0),
+        rect(6, 180.0, 62.0, 16.0, 4.0, r#"positionType="Float""#),
+    ];
+    assert_fills(
+        &stretch_report(80.0, 842.0, "", &body.concat()),
+        2,
+        &[
+            (1, &[(1, 30.0, 47.0), (1, 141.0, 47.0)]),
+            (2, &[(1, 30.0, 91.0), (1, 141.0, 91.0)]),
+            (3, &[(1, 30.0, 71.0), (1, 141.0, 71.0)]),
+            (4, &[(1, 30.0, 16.0), (1, 141.0, 16.0)]),
+            (5, &[(1, 30.0, 16.0), (1, 141.0, 16.0)]),
+            (6, &[(1, 82.0, 4.0), (1, 193.0, 4.0)]),
+        ],
+    );
+}
+
+#[test]
+fn elements_relative_to_the_tallest_object_grow_with_their_element_group() {
+    // #114. A tall static rectangle (0 to 55) in the band: the band's elements as a group grow
+    // by 20 (the text ends at 75 instead of 21), the band itself by 54.
+    let mut body = vec![text(0.0, 5.0, 60.0, 16.0, 6, ""), rect(20, 64.0, 0.0, 4.0, 55.0, "")];
+    for (i, s) in STRETCH_TYPES.iter().enumerate() {
+        body.push(rect(1 + i as u8, 70.0 + 30.0 * i as f32, 5.0, 20.0, 16.0, s));
+    }
+    let (with_group, with_band) = ([(1, 25.0, 36.0), (1, 139.0, 36.0)], [(1, 25.0, 70.0), (1, 139.0, 70.0)]);
+    assert_fills(
+        &stretch_report(60.0, 842.0, "", &body.concat()),
+        2,
+        &[
+            (2, &with_group),
+            (3, &with_band),
+            (4, &with_band),
+            (5, &with_band),
+            (6, &with_group),
+            (7, &with_group),
+            (20, &[(1, 20.0, 55.0), (1, 134.0, 55.0)]),
+        ],
+    );
+
+    // Two element groups, each with its own text, and elements outside them: each grows with
+    // its own group, those outside with the band's elements as a whole.
+    let mut g1 = vec![text(0.0, 5.0, 60.0, 16.0, 2, "")];
+    let mut g2 = vec![text(230.0, 10.0, 60.0, 16.0, 5, "")];
+    let mut outside = Vec::new();
+    for (i, s) in STRETCH_TYPES.iter().enumerate() {
+        let x = 22.0 * i as f32;
+        g1.push(rect(1 + i as u8, 70.0 + x, 5.0, 16.0, 16.0, s));
+        g2.push(rect(11 + i as u8, 300.0 + x, 10.0, 16.0, 6.0, s));
+        outside.push(rect(21 + i as u8, 70.0 + x, 40.0, 16.0, 10.0, s));
+    }
+    let body = [group(&g1), group(&g2), outside.concat()].concat();
+    let band = |y: f32, h: f32| [(1, y, h), (1, y + 113.0, h)];
+    let (g1_group, g1_band, g2_all, out_group, out_band) =
+        (band(25.0, 24.0), band(25.0, 59.0), band(30.0, 49.0), band(60.0, 29.0), band(60.0, 53.0));
+    assert_fills(
+        &stretch_report(70.0, 842.0, "", &body),
+        2,
+        &[
+            (2, &g1_group),
+            (3, &g1_band),
+            (4, &g1_band),
+            (5, &g1_band),
+            (6, &g1_group),
+            (7, &g1_group),
+            (12, &g2_all),
+            (15, &g2_all),
+            (16, &g2_all),
+            (17, &g2_all),
+            (22, &out_group),
+            (23, &out_band),
+            (25, &out_band),
+            (26, &out_group),
+            (27, &out_group),
+        ],
+    );
+}
+
+#[test]
+fn element_groups_nest_and_push_down_what_floats_below_them() {
+    // A group's elements grow before the band's height is known and push down what floats
+    // below them; ElementGroupBottom ends as far below its designed end as the group grew.
+    let g = [
+        text(0.0, 5.0, 60.0, 16.0, 4, ""),
+        rect(1, 70.0, 5.0, 16.0, 16.0, STRETCH_TYPES[1]),
+        rect(2, 92.0, 20.0, 16.0, 6.0, &format!(r#"{} positionType="Float""#, STRETCH_TYPES[6])),
+        rect(3, 114.0, 22.0, 16.0, 4.0, &format!(r#"{} positionType="Float""#, STRETCH_TYPES[5])),
+    ];
+    let body = [
+        group(&g),
+        rect(4, 70.0, 30.0, 16.0, 6.0, r#"positionType="Float""#),
+        rect(5, 0.0, 30.0, 16.0, 6.0, r#"positionType="Float""#),
+        rect(6, 140.0, 30.0, 16.0, 6.0, &format!(r#"{} positionType="Float""#, STRETCH_TYPES[4])),
+        rect(7, 184.0, 30.0, 16.0, 6.0, STRETCH_TYPES[4]),
+    ]
+    .concat();
+    assert_fills(
+        &stretch_report(70.0, 842.0, "", &body),
+        2,
+        &[
+            (1, &[(1, 25.0, 42.0), (1, 126.0, 42.0)]),
+            (2, &[(1, 40.0, 32.0), (1, 141.0, 32.0)]),
+            (3, &[(1, 42.0, 30.0), (1, 143.0, 30.0)]),
+            (4, &[(1, 76.0, 6.0), (1, 177.0, 6.0)]),
+            (5, &[(1, 81.0, 6.0), (1, 182.0, 6.0)]),
+            (6, &[(1, 50.0, 37.0), (1, 151.0, 37.0)]),
+            (7, &[(1, 50.0, 37.0), (1, 151.0, 37.0)]),
+        ],
+    );
+
+    // A group inside a group: the outer one grows with the inner one's text.
+    let inner = group(&[
+        text(100.0, 5.0, 60.0, 16.0, 5, ""),
+        rect(1, 170.0, 5.0, 16.0, 16.0, STRETCH_TYPES[5]),
+        rect(2, 192.0, 8.0, 16.0, 4.0, STRETCH_TYPES[6]),
+    ]);
+    let outer = group(&[
+        text(0.0, 5.0, 60.0, 16.0, 2, ""),
+        rect(3, 70.0, 5.0, 16.0, 16.0, STRETCH_TYPES[5]),
+        rect(4, 214.0, 5.0, 16.0, 4.0, STRETCH_TYPES[6]),
+        inner,
+    ]);
+    let body = [outer, rect(5, 240.0, 5.0, 16.0, 16.0, STRETCH_TYPES[1])].concat();
+    let tall = [(1, 25.0, 59.0), (1, 128.0, 59.0)];
+    assert_fills(
+        &stretch_report(60.0, 842.0, "", &body),
+        2,
+        &[
+            (1, &tall),
+            (2, &[(1, 28.0, 47.0), (1, 131.0, 47.0)]),
+            (3, &tall),
+            (4, &[(1, 25.0, 47.0), (1, 128.0, 47.0)]),
+            (5, &tall),
+        ],
+    );
+}
+
+#[test]
+fn frames_stretch_their_children_with_them() {
+    // In a frame with a gap to its bottom, inside a band with a gap to its bottom.
+    let mut inner = vec![text(0.0, 2.0, 60.0, 16.0, 5, "")];
+    let mut beside = Vec::new();
+    for (i, s) in STRETCH_TYPES.iter().enumerate() {
+        inner.push(rect(1 + i as u8, 70.0 + 22.0 * i as f32, 2.0, 16.0, 16.0, s));
+        beside.push(rect(11 + i as u8, 300.0 + 22.0 * i as f32, 5.0, 16.0, 30.0, s));
+    }
+    let body =
+        format!(r#"<element kind="frame" x="10" y="5" width="240" height="40">{}</element>{}"#, inner.concat(), beside.concat());
+    let band = |y: f32, h: f32| [(1, y, h), (1, y + 123.0, h)];
+    let (f_ns, f_all, b_ns, b_all) = (band(27.0, 16.0), band(27.0, 59.0), band(25.0, 30.0), band(25.0, 73.0));
+    let mut jasper: Vec<(u8, Placed)> = vec![(1, &f_ns), (11, &b_ns)];
+    for i in 1..7u8 {
+        jasper.push((1 + i, &f_all));
+        jasper.push((11 + i, &b_all));
+    }
+    assert_fills(&stretch_report(80.0, 842.0, "", &body), 2, &jasper);
+
+    // Frames that do not grow themselves but are stretched by their band (RelativeToBandHeight,
+    // ContainerBottom) or their group (RelativeToTallestObject): their children that follow the
+    // frame's height or bottom stretch with it; those that follow their group do not.
+    let mut body = vec![text(0.0, 5.0, 60.0, 16.0, 6, "")];
+    for (f, how) in [STRETCH_TYPES[2], STRETCH_TYPES[4], STRETCH_TYPES[1]].iter().enumerate() {
+        let children: Vec<String> = STRETCH_TYPES
+            .iter()
+            .enumerate()
+            .map(|(i, s)| rect((10 * f + i + 1) as u8, 2.0 + 18.0 * i as f32, 2.0, 14.0, 10.0, s))
+            .collect();
+        body.push(format!(
+            r#"<element kind="frame" x="{}" y="5" width="130" height="30" {how}>{}</element>"#,
+            80 + 140 * f,
+            children.concat()
+        ));
+    }
+    let band = |h: f32| [(1, 27.0, h), (1, 141.0, h)];
+    let (same, by_band, by_group) = (band(10.0), band(64.0), band(50.0));
+    let mut jasper: Vec<(u8, Placed)> = Vec::new();
+    for f in 0..3u8 {
+        let stretched = if f == 2 { &by_group } else { &by_band };
+        for (i, follows) in [false, false, true, true, true, false, false].iter().enumerate() {
+            jasper.push((10 * f + i as u8 + 1, if *follows { stretched } else { &same }));
+        }
+    }
+    assert_fills(&stretch_report(60.0, 842.0, "", &body.concat()), 2, &jasper);
+}
+
+#[test]
+fn a_group_that_continues_on_the_next_page_keeps_its_designed_span() {
+    // StretchReport's outlines: lines that grow with their group's text, printed again where the
+    // band continues. On the next page the group is still measured against all its elements as
+    // designed, those already printed included (third group: its lines end where its text does).
+    // A text that does not fit takes the room left on the page: the band's own
+    // RelativeToTallestObject rectangle grows only to the bottom of that room less its
+    // designed gap. (JasperReports also prints a third page with only the lines printed
+    // again; ferroreport does not.)
+    let line = |id: u8, x: f32, y: f32, h: f32| {
+        rect(id, x, y, 2.0, h, r#"stretchType="ElementGroupHeight" positionType="Float" printWhenDetailOverflows="true""#)
+    };
+    let body = [
+        group(&[line(1, 0.0, 5.0, 16.0), text(10.0, 5.0, 100.0, 16.0, 2, ""), line(2, 112.0, 5.0, 16.0)]),
+        group(&[
+            line(3, 0.0, 22.0, 16.0),
+            text(10.0, 22.0, 100.0, 16.0, 14, r#"positionType="Float""#),
+            line(4, 112.0, 22.0, 16.0),
+        ]),
+        group(&[
+            line(5, 200.0, 5.0, 3.0),
+            text(210.0, 5.0, 100.0, 0.0, 2, ""),
+            text(220.0, 6.0, 100.0, 0.0, 14, r#"positionType="Float""#),
+            line(6, 312.0, 5.0, 3.0),
+        ]),
+        rect(7, 400.0, 5.0, 10.0, 10.0, STRETCH_TYPES[1]),
+    ]
+    .concat();
+    let all = fills(&stretch_report(40.0, 160.0, "", &body), 1);
+    let on = |id: u8, page: usize| all.iter().filter(|f| f.0 == id && f.1 == page).map(|f| (f.2, f.3)).collect::<Vec<_>>();
+    for (id, first, second) in [
+        (1, (25.0, 24.0), (25.0, 16.0)),
+        (3, (50.0, 90.0), (42.0, 82.0)),
+        (5, (25.0, 115.0), (25.0, 83.0)),
+        (6, (25.0, 115.0), (25.0, 83.0)),
+    ] {
+        assert_eq!((on(id, 1), on(id, 2)), (vec![first], vec![second]), "rectangle {id}");
+    }
+    assert_eq!(on(7, 1), vec![(25.0, 92.0)]);
+}
+
+#[test]
+fn table_rows_grow_with_their_own_cells() {
+    // #114: TableReport puts the cells that end in each row of a table band in an element group
+    // of their own, and prints each cell as a floating frame with ElementGroupBottom. Here a
+    // column group (2 lines) over two columns (3 lines and 1), between columns spanning both
+    // header rows; the table footer the other way up (rows counted from the bottom).
+    let styles: String = (1..=10).map(|i| format!(r##"<style name="S{i}" mode="Opaque" backcolor="#0000{i:02X}"/>"##)).collect();
+    let cell = |tag: &str, style: u8, h: f32, w: f32, lines: usize, span: &str| {
+        format!(
+            r#"<{tag} style="S{style}" height="{h}" {span}>{}<box><pen lineWidth="0.0"/></box></{tag}>"#,
+            text(0.0, 0.0, w, h, lines, r#"stretchType="ContainerHeight""#)
+        )
+    };
+    let span2 = r#"rowSpan="2""#;
+    let table = format!(
+        r#"<element kind="component" x="0" y="0" width="500" height="10"><component kind="table">
+            <datasetRun subDataset="ds"><dataSourceExpression><![CDATA[new net.sf.jasperreports.engine.JREmptyDataSource(1)]]></dataSourceExpression></datasetRun>
+            <column kind="single" width="40">{}{}<detailCell height="10"/></column>
+            <column kind="group" width="160">{}{}
+                <column kind="single" width="80">{}{}<detailCell height="10"/></column>
+                <column kind="single" width="80">{}{}<detailCell height="10"/></column>
+            </column>
+            <column kind="single" width="60">{}{}<detailCell height="10"/></column>
+        </component></element>"#,
+        cell("tableFooter", 9, 20.0, 40.0, 1, span2),
+        cell("columnHeader", 1, 20.0, 40.0, 1, span2),
+        cell("tableFooter", 6, 10.0, 160.0, 3, ""),
+        cell("columnHeader", 2, 10.0, 160.0, 2, ""),
+        cell("tableFooter", 7, 10.0, 80.0, 1, ""),
+        cell("columnHeader", 3, 10.0, 80.0, 3, ""),
+        cell("tableFooter", 8, 10.0, 80.0, 2, ""),
+        cell("columnHeader", 4, 10.0, 80.0, 1, ""),
+        cell("tableFooter", 10, 20.0, 60.0, 1, span2),
+        cell("columnHeader", 5, 20.0, 60.0, 1, span2),
+    );
+    let head = format!(r#"{styles}<dataset name="ds"><field name="x" class="java.lang.String"/></dataset>"#);
+    assert_fills(
+        &stretch_report(10.0, 842.0, &head, &table),
+        1,
+        &[
+            // Header: the group's cell grows with its own text; its columns float below it and
+            // end level with the columns that span both rows.
+            (1, &[(1, 20.0, 59.0)]),
+            (2, &[(1, 20.0, 24.0)]),
+            (3, &[(1, 44.0, 35.0)]),
+            (4, &[(1, 44.0, 35.0)]),
+            (5, &[(1, 20.0, 59.0)]),
+            // Footer: the columns' row first, the group's cell below it.
+            (6, &[(1, 113.0, 35.0)]),
+            (7, &[(1, 89.0, 14.0)]),
+            (8, &[(1, 89.0, 24.0)]),
+            (9, &[(1, 89.0, 24.0)]),
+            (10, &[(1, 89.0, 24.0)]),
         ],
     );
 }

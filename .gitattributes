@@ -5,3 +5,4 @@ crates/ferroreport/tests/data/ferro-1.0/* -text
 # Raw reference pixels and test images: never converted as text.
 *.rgba binary
 *.tif binary
+*.webp binary

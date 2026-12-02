@@ -189,7 +189,7 @@ impl ImageStore {
         Ok(report)
     }
 
-    /// Decodes image bytes (PNG, JPEG, GIF, TIFF or SVG).
+    /// Decodes image bytes (PNG, JPEG, GIF, TIFF, WebP or SVG).
     pub fn load_bytes(&mut self, bytes: &[u8]) -> Result<Arc<ImageData>> {
         let key = format!("bytes:{:016x}:{}", fnv(bytes), bytes.len());
         if let Some(img) = self.by_key.get(&key) {
@@ -231,10 +231,12 @@ impl ImageStore {
             decode_gif(bytes, id)?
         } else if is_tiff(bytes) {
             decode_tiff(bytes, id)?
+        } else if is_webp(bytes) {
+            decode_webp(bytes, id)?
         } else if crate::svg::sniff(bytes) {
             decode_svg(bytes, id)?
         } else {
-            return Err(Error::Unsupported("image format (only PNG, JPEG, GIF, TIFF and SVG are supported)".into()));
+            return Err(Error::Unsupported("image format (only PNG, JPEG, GIF, TIFF, WebP and SVG are supported)".into()));
         };
         Ok(Arc::new(img))
     }
@@ -788,6 +790,61 @@ fn with_tag(bytes: &[u8], tag: u16, value: u16) -> Option<Vec<u8>> {
         entry = entry.checked_add(size)?;
     }
     None
+}
+
+/// A WebP file: a RIFF container whose form type is `WEBP`.
+fn is_webp(bytes: &[u8]) -> bool {
+    bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP"
+}
+
+fn webp_error(e: image_webp::DecodingError) -> Error {
+    use image_webp::DecodingError as E;
+    match e {
+        E::UnsupportedFeature(what) => Error::Unsupported(format!("WebP: {what}")),
+        E::ImageTooLarge | E::MemoryLimitExceeded => {
+            Error::Data(format!("WebP: the image is larger than the {MAX_PIXELS} pixels allowed"))
+        }
+        E::IoError(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => Error::Data("WebP: the file is cut short".into()),
+        e => Error::Data(format!("WebP: {e}")),
+    }
+}
+
+/// A WebP picture, lossy or lossless, with its alpha channel; of an animation, its first frame
+/// (drawn on a transparent canvas of the animation's size, at the frame's place), as
+/// JasperReports takes the first image of a file.
+fn decode_webp(bytes: &[u8], id: usize) -> Result<ImageData> {
+    // A hostile file that gets past the decoder's checks must still give an error, not end the
+    // program (where panics unwind).
+    std::panic::catch_unwind(|| read_webp(bytes, id)).unwrap_or_else(|_| Err(Error::Data("WebP: the file is not valid".into())))
+}
+
+fn read_webp(bytes: &[u8], id: usize) -> Result<ImageData> {
+    let mut decoder = image_webp::WebPDecoder::new(std::io::Cursor::new(bytes)).map_err(webp_error)?;
+    // The header gives the size before anything is decoded: refuse sizes larger than any report
+    // image needs, and keep the decoder's own buffers within an RGBA image of the largest size.
+    let (width, height) = decoder.dimensions();
+    if width == 0 || height == 0 || width as u64 * height as u64 > MAX_PIXELS {
+        return Err(Error::Data(format!("WebP: {width}×{height} pixels is not an image size that is allowed")));
+    }
+    decoder.set_memory_limit((MAX_PIXELS * 4) as usize);
+    let size = decoder.output_buffer_size().ok_or_else(|| webp_error(image_webp::DecodingError::ImageTooLarge))?;
+    let mut buf = vec![0; size];
+    decoder.read_image(&mut buf).map_err(webp_error)?;
+    let px = width as usize * height as usize;
+    let (samples, alpha) = if decoder.has_alpha() {
+        let mut samples = Vec::with_capacity(px * 3);
+        let mut alpha = Vec::with_capacity(px);
+        for p in buf.chunks_exact(4) {
+            samples.extend_from_slice(&p[..3]);
+            alpha.push(p[3]);
+        }
+        (samples, Some(alpha))
+    } else {
+        (buf, None)
+    };
+    // A fully opaque alpha channel is dropped.
+    let alpha = alpha.filter(|a| a.iter().any(|&v| v != 255));
+    Ok(ImageData { id, width, height, pixels: Pixels::Raw { samples, gray: false, alpha } })
 }
 
 fn decode_jpeg(bytes: &[u8], id: usize) -> Result<ImageData> {

@@ -57,6 +57,28 @@ fn a_fallback_locale_keeps_its_own_tag_and_bundle() {
     }
 }
 
+/// A tag written with another locale's data keeps its own region's currency sign, or `¤` when
+/// Java has none for it: `#,##0.00 ¤` as JasperReports 6.20.6 fills it on Java 21.0.13.
+#[test]
+fn a_fallback_locale_keeps_its_own_currency() {
+    for (tag, amount) in [
+        ("pt_AO", "-1\u{A0}234\u{A0}567,50 Kz"),
+        ("pt_MZ", "-1\u{A0}234\u{A0}567,50 MTn"),
+        // The Cape Verdean escudo's sign is a zero-width space (U+200B) in Java.
+        ("pt_CV", "-1\u{A0}234\u{A0}567,50 \u{200B}"),
+        ("ja_JP", "-1,234,567.50 \u{FFE5}"),
+        ("en_GB", "-1,234,567.50 \u{A3}"),
+        ("es_JP", "-1.234.567,50 JPY"),
+        ("en", "-1,234,567.50 \u{A4}"),
+        ("es_XX", "-1.234.567,50 \u{A4}"),
+        ("fr_MC", "-1\u{202F}234\u{202F}567,50 \u{20AC}"),
+        ("de_LU", "-1.234.567,50 \u{20AC}"),
+        ("it_SM", "-1.234.567,50 \u{20AC}"),
+    ] {
+        assert_eq!(lines(renderer(tag), serde_json::json!({}))[3], amount, "{tag}");
+    }
+}
+
 /// `REPORT_LOCALE` given as a parameter picks the bundle, as in JasperReports.
 #[test]
 fn the_report_locale_parameter_picks_the_bundle() {

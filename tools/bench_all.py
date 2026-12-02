@@ -69,7 +69,8 @@ def measured(cmd):
 
 
 def java(lib, *args, heap=None):
-    cmd = ["java", "-Djava.awt.headless=true"]
+    # Started as tools/oracle/run.sh starts it: UTC and en_US, whatever the machine's are.
+    cmd = ["java", "-Djava.awt.headless=true", "-Duser.timezone=UTC", "-Duser.language=en", "-Duser.country=US"]
     if heap:
         cmd.append(f"-Xmx{heap}")
     return cmd + ["-cp", f"{CLASSES}:{lib}/*", *map(str, args)]

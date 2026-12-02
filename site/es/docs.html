@@ -396,7 +396,7 @@ ferroreport render invoice.jrxml -d rows.json \
   --resources ./brand</pre>
       <h3>doctor</h3>
       <p>Muestra lo que usa una plantilla y si ferroreport la puede generar, imágenes incluidas: una imagen que la plantilla nombra por su
-        ruta (<code>"logo.webp"</code>), encontrada junto a ella o en las carpetas que se den con <code>-r</code>, se reporta cuando su
+        ruta (<code>"logo.bmp"</code>), encontrada junto a ella o en las carpetas que se den con <code>-r</code>, se reporta cuando su
         formato no se puede dibujar. Córrelo sobre una plantilla antes de depender de ella. Ver
         <a href="#check">Revisar una plantilla</a>.</p>
       <h3>convert</h3>
@@ -479,7 +479,7 @@ compared with JasperReports: 46 the same pages and text, 0 differ, 2 JasperRepor
         <tr><td><code>POST /render/&lt;name&gt;</code></td><td>Genera <code>&lt;name&gt;.jrxml</code> de la carpeta de plantillas (se permiten subcarpetas: <code>/render/sales/invoice</code>)</td><td><code>application/pdf</code>, o el archivo de Excel o CSV con <code>format</code></td></tr>
         <tr><td><code>POST /render</code></td><td>Genera la plantilla enviada en la petición</td><td><code>application/pdf</code>, o el archivo de Excel o CSV con <code>format</code></td></tr>
         <tr><td><code>POST /inspect</code></td><td>Informa los parámetros, campos y funciones no soportadas de una plantilla</td><td>JSON</td></tr>
-        <tr><td><code>GET /health</code></td><td>Para balanceadores de carga. Responde sin el token</td><td><code>{"status": "ok", "version": "1.4.0"}</code></td></tr>
+        <tr><td><code>GET /health</code></td><td>Para balanceadores de carga. Responde sin el token</td><td><code>{"status": "ok", "version": "1.5.0"}</code></td></tr>
         <tr><td><code>GET /metrics</code></td><td>Contadores para Prometheus: generaciones, errores, generaciones detenidas por un límite, generaciones detenidas porque el cliente se fue, documentos enviados mientras se generaban, tiempo usado, páginas, filas, bytes enviados, aciertos y fallos de la caché de plantillas, generaciones en curso, disco en uso para documentos; el tiempo de generación por formato como histograma (<code>ferroreport_render_duration_seconds</code>, con la etiqueta <code>format</code> y buckets de 5 ms a 60 s, para percentiles y alertas) y la versión (<code>ferroreport_build_info</code>)</td><td>Texto de Prometheus</td></tr>
       </table>
       <p>El cuerpo de la petición es JSON:</p>
@@ -494,7 +494,7 @@ compared with JasperReports: 46 the same pages and text, 0 differ, 2 JasperRepor
         <tr><td><code>pdfa</code></td><td><code>"2b"</code>, <code>"2u"</code>, <code>"2a"</code>, <code>"3b"</code>, <code>"3u"</code> o <code>"3a"</code> para PDF/A. Ver <a href="#pdf">PDF/A, adjuntos, cifrado</a></td></tr>
         <tr><td><code>password</code>, <code>ownerPassword</code>, <code>permissions</code></td><td>Cifran el PDF: la contraseña que lo abre, la que levanta los permisos, y lo que se permite sin ella (una lista o un texto con comas)</td></tr>
         <tr><td><code>csvSafe</code>, <code>xlsxNumbers</code></td><td><code>true</code> para proteger el CSV de fórmulas de hoja de cálculo en los datos, o para escribir los números como números en Excel y ODS. Ver <a href="#excel">Excel y CSV</a></td></tr>
-        <tr><td><code>resources</code></td><td>Imágenes y plantillas de subreportes en base64, por la ruta que usa la plantilla: <code>{"logo.png": "iVBOR..."}</code></td></tr>
+        <tr><td><code>resources</code></td><td>Imágenes y plantillas de subreportes en base64, por la ruta que usa la plantilla: <code>{"logo.png": "iVBOR..."}</code>. No con una plantilla que usa <code>--db</code></td></tr>
         <tr><td><code>template</code></td><td>Solo en <code>POST /render</code> y <code>/inspect</code>: el texto fuente del JRXML</td></tr>
         <tr><td><code>templateName</code></td><td>Solo en <code>POST /render</code>: una plantilla de la carpeta de plantillas, en vez de <code>template</code></td></tr>
       </table>
@@ -691,7 +691,7 @@ def invoice_pdf(pk: int):
 &lt;dependency&gt;
   &lt;groupId&gt;io.github.cristianencarnacion&lt;/groupId&gt;
   &lt;artifactId&gt;ferroreport&lt;/artifactId&gt;
-  &lt;version&gt;1.4.0&lt;/version&gt;
+  &lt;version&gt;1.5.0&lt;/version&gt;
 &lt;/dependency&gt;</pre>
 <pre data-lang="java">Ferroreport reports = Ferroreport.local();
 
@@ -765,7 +765,7 @@ std::fs::write("invoice.pdf", pdf)?;</pre>
         expresión de un subreporte. ferroreport los busca en la carpeta de la plantilla, después en las carpetas de recursos que agregas, y después entre los
         recursos que pasas en memoria. Una ruta nunca puede salir de esas carpetas, y las URL remotas no se descargan.</p>
       <p>Las imágenes son PNG, JPEG, GIF (su primera imagen, con su color transparente), TIFF (su primera página: grises, RGB, paleta, CMYK o YCbCr;
-        sin comprimir, PackBits, LZW, Deflate, JPEG o CCITT Grupo 4, como se suelen guardar escaneos y firmas) o SVG. También pueden venir de los datos: un campo <code>byte[]</code> con contenido en base64, o un campo de texto con una
+        sin comprimir, PackBits, LZW, Deflate, JPEG o CCITT Grupo 4, como se suelen guardar escaneos y firmas), WebP (con o sin pérdida, con su transparencia; de una animación, su primer cuadro) o SVG. También pueden venir de los datos: un campo <code>byte[]</code> con contenido en base64, o un campo de texto con una
         expresión en base64.</p>
       <p>Un subreporte recibe sus filas de un arreglo anidado en la fila del reporte principal:</p>
 <pre data-lang="json xml"># Fila del reporte principal
@@ -1052,8 +1052,10 @@ ferroreport render sales.jrxml --db sqlite:app.db -o sales.pdf</pre>
       </table>
       <p>La contraseña va en <code>FERROREPORT_DB_PASSWORD</code> y no en la URL, donde la mostraría la lista de procesos;
         <code>FERROREPORT_DB</code> puede llevar la URL. Usa un usuario de base de datos que solo pueda leer: la consulta se ejecuta tal como la escribió la plantilla.
-        <code>serve --db</code> le da la base de datos solo a las plantillas de <code>--templates</code>; una plantilla enviada en una petición nunca
-        la recibe, y una petición no puede fijar un parámetro que se pega en una consulta (<code>$P!{}</code>). En Rust, implementa
+        <code>serve --db</code> le da la base de datos solo a las plantillas de <code>--templates</code>, con los archivos del servidor; una
+        plantilla enviada en una petición nunca la recibe, una petición para una de ellas no puede enviar <code>resources</code>, y no puede
+        fijar un parámetro ni enviar filas cuyo valor se pegue en una consulta de la plantilla, sus datasets o sus subreportes
+        (<code>$P!{}</code>) o elija qué subreporte se carga (esas peticiones se responden con <code>400</code>). En Rust, implementa
         <code>ferroreport::sql::Connection</code> para tu propio pool y usa <code>Renderer::connection</code> y
         <code>Renderer::render_query_to</code>.</p>
       <p>Las consultas en otros lenguajes (HQL, XPath, MDX, MongoDB...) y otras bases de datos (Oracle) no se ejecutan: pásale al motor las filas
@@ -1133,7 +1135,10 @@ ferroreport.render_to_file("sales.jrxml", "sales.pdf", rows)</pre>
         <code>pt_AO</code> con los de <code>pt_PT</code>, un idioma que no está en la lista con los de <code>en_US</code>) pero sigue siendo
         el locale del reporte, como en JasperReports: <code>$P{REPORT_LOCALE}</code> es <code>fr_MC</code> (su <code>getCountry()</code> es
         <code>MC</code>, su <code>getDisplayName($P{REPORT_LOCALE})</code> <code>français (Monaco)</code>), <code>$R{key}</code> lee <code>messages_fr_MC.properties</code>,
-        luego <code>messages_fr</code> y luego <code>messages</code>, y un PDF etiquetado está en <code>fr-MC</code>.</p>
+        luego <code>messages_fr</code> y luego <code>messages</code>, y un PDF etiquetado está en <code>fr-MC</code>. El signo de
+        moneda <code>¤</code> es el que Java da a la propia etiqueta: <code>Kz</code> para <code>pt_AO</code>, <code>￥</code> para
+        <code>ja_JP</code>, <code>£</code> para <code>en_GB</code>, y el mismo <code>¤</code> para una etiqueta sin país o con un país
+        sin moneda (<code>es</code>, <code>en</code>, <code>es_419</code>).</p>
       <p>Las fechas se conservan tal como están escritas, sin conversión de zona horaria. <code>new Date()</code> en una expresión es la hora actual, salvo que
         la fijes con <code>now</code>, lo que hace que la salida sea igual byte por byte cada vez.</p>
 
@@ -1195,7 +1200,7 @@ invoice.jrxml: report `invoice`
 
       <h2 id="support">Qué está soportado</h2>
       <p>Bandas y saltos de página, grupos y variables, frames, imágenes, subreportes, tablas (<code>jr:table</code>), listas (<code>jr:list</code>), crosstabs, todos los tipos de gráfico de JasperReports, códigos de barras (QR, DataMatrix, PDF417, Code 128, EAN-128, Code 39, EAN-13, EAN-8, UPC-A, UPC-E, Interleaved 2 of 5, Codabar, POSTNET, Royal Mail, USPS Intelligent Mail, y todos los tipos del componente Barbecue menos PostNet), enlaces, anclas y marcadores, campos de formulario PDF, icon labels, texto con estilos, HTML y RTF, sangrías de párrafo y tabulaciones,
-        rotación, varias columnas en cualquiera de los dos órdenes de impresión, estilos condicionales y plantillas de estilos, imágenes PNG, JPEG, GIF, TIFF y SVG (también RealHeight y RealSize), datos de JSON o de bases de datos SQL, expresiones Groovy y la librería de funciones de JasperReports, desde plantillas JRXML 6, JRXML 7 o
+        rotación, varias columnas en cualquiera de los dos órdenes de impresión, estilos condicionales y plantillas de estilos, imágenes PNG, JPEG, GIF, TIFF, WebP y SVG (también RealHeight y RealSize), datos de JSON o de bases de datos SQL, expresiones Groovy y la librería de funciones de JasperReports, desde plantillas JRXML 6, JRXML 7 o
         <code>.ferro</code>, exportado a PDF (etiquetado, PDF/UA-1; PDF/A-2 y PDF/A-3 con adjuntos; cifrado; firmado), Excel, Word, PowerPoint, OpenDocument (ODS, ODT), CSV o HTML. La
         <a href="https://github.com/cristianEncarnacion/ferroreport#compatibility">tabla de compatibilidad</a> del repositorio (en inglés) lista cada
         función y lo que todavía falta, y <code>ferroreport doctor</code> da la respuesta para tu propia plantilla.</p>

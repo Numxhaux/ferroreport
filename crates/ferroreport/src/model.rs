@@ -255,6 +255,46 @@ pub const MASTER_EVALUATION: &str = "\u{0}Master";
 /// and right padding when that is wider), the box drawn over the content.
 pub const COMPONENT_BOX: &str = "\u{0}ComponentBox";
 
+/// How an element's `<elementGroup>` and `stretchType="ElementGroupBottom"` are read, since
+/// [`Element`] and [`StretchType`] have no place for them in 1.x: the parser flattens element
+/// groups into their band or frame and starts the `key` of each element in one with this
+/// marker, then the path of its groups from the outermost (`/2/0`: the first group inside the
+/// third one), then `;bottom` for `ElementGroupBottom` (read as [`StretchType::ContainerBottom`]
+/// plus that flag), then a NUL and the element's own key. An element outside any group gets the
+/// marker only for `ElementGroupBottom`. `ElementGroupHeight` is
+/// [`StretchType::RelativeToTallestObject`], which JasperReports gives the same meaning.
+///
+/// The filler stretches as JasperReports does (`JRFillElementGroup.getStretchHeightDiff`): an
+/// element with `RelativeToTallestObject` grows by what its innermost group (or, outside any
+/// group, its band or frame) grew, `ElementGroupBottom` ends that much below where it was
+/// designed to end.
+pub const ELEMENT_GROUP: &str = "\u{0}ElementGroup";
+
+/// The element group an element is in (its path, empty for the band or frame itself), whether
+/// it stretches to the bottom of that group, and its own key, as [`ELEMENT_GROUP`] encodes them.
+pub(crate) fn element_group(key: Option<&str>) -> (&str, bool, Option<&str>) {
+    let Some(rest) = key.and_then(|k| k.strip_prefix(ELEMENT_GROUP)) else {
+        return ("", false, key);
+    };
+    let (meta, own) = rest.split_once('\u{0}').unwrap_or((rest, ""));
+    let (path, bottom) = match meta.strip_suffix(";bottom") {
+        Some(path) => (path, true),
+        None => (meta, false),
+    };
+    (path, bottom, (!own.is_empty()).then_some(own))
+}
+
+/// `key` with the element group path `path` and the `ElementGroupBottom` flag, as
+/// [`ELEMENT_GROUP`] encodes them; `None` (the key unchanged) for neither.
+pub(crate) fn with_element_group(key: Option<&str>, path: &str, bottom: bool) -> Option<String> {
+    let (_, _, own) = element_group(key);
+    if path.is_empty() && !bottom {
+        return own.map(str::to_string);
+    }
+    let flag = if bottom { ";bottom" } else { "" };
+    Some(format!("{ELEMENT_GROUP}{path}{flag}\u{0}{}", own.unwrap_or("")))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum EvaluationTime {
     Now,

@@ -4,8 +4,128 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 [semantic versioning](https://semver.org); what that covers is in the README under
 [Stability](README.md#stability).
 
-## Unreleased
+## 1.5.0
 
+**Security:** `ferroreport serve` started with `--db` let a client run SQL of its choosing on the
+server's database through the `resources`, parameters or rows of a request for a `--templates`
+template (versions 1.0.0 to 1.4.0;
+[GHSA-9q96-5rcq-q28p](https://github.com/cristianEncarnacion/ferroreport/security/advisories/GHSA-9q96-5rcq-q28p)).
+Upgrade if you run `serve --db`; `render --db` and servers without `--db` were not affected.
+
+WebP and TIFF images; frames that place their children inside their padding; tables and lists
+with their style's box; summaries whose tables, lists and subreports go on over the next pages;
+table column footers with the running total at each page break; all seven `stretchType`s
+measured against element groups as JasperReports measures them; a locale that borrows another's
+data keeps its own name, bundles and currency sign, and tags are read whatever their case;
+standalone month names; `migrate --jasper` starts Java in en_US and UTC and reports every
+template it could not compare; a threat model in SECURITY.md. Every fixture and example of 1.4.0
+renders as before.
+
+- `migrate --jasper`, `tools/oracle/run.sh` and `tools/samples.py` start Java in the en_US
+  locale (with UTC, as before), so `new SimpleDateFormat("MMMM")`, `String.format("%.2f", ...)`
+  and the like no longer differ on a machine set to another language. Thanks to @tony88pisa (#84).
+- Docs: added a [Threat model](SECURITY.md#threat-model) section to `SECURITY.md` (trust
+  boundaries, protections tied to code and tests, out-of-scope items, and default limits by entry
+  point), linked from the README (#107).
+- Styled text: the color names `green` and `orange` are Java's (`#00FF00`, `#FFC800`), as
+  JasperReports draws them, not CSS's (`#008000`, `#FFA500`). HTML markup (`<font color>`) reads
+  the names JasperReports' HTML processor reads, the sixteen HTML colors and `orange`: `green`
+  stays `#008000`, `orange` is `#FF8000` (was `#FFA500`), `lime`, `navy`, `purple`, `silver`,
+  `maroon`, `olive`, `teal`, `aqua` and `fuchsia` now color the text, and `cyan`, `magenta`,
+  `pink`, `lightGray` and `darkGray`, which it does not know, leave the color as it was (#120).
+- `migrate --jasper`: a missing or unreadable JasperReports CSV is reported as not compared,
+  with the read error (#158).
+- `migrate --jasper`: a `.ferro` source that can no longer be read when it is converted for
+  JasperReports (it changed after the check) is reported as not compared instead of stopping the
+  rest of the folder (#159).
+- `migrate --keep`: failures to create output directories or copy PDFs/CSVs warn with their
+  destination and error (and in the JSON report's `keepErrors`); only successfully rendered
+  outputs are copied. These warnings make `--strict` exit with 1 without counting templates as
+  partly supported (#160).
+- Dates: a pattern whose only field is `MMM` or `MMMM` (text around it allowed), and `LLL` or
+  `LLLL` anywhere, use the standalone month names, as Java does: `sept.` for es_CL and es_CO,
+  `Setiembre` and `Set.` for es_PE and es_UY, and `Jan`, `Mär`, `Jun`, `Sep` for German (`Jan.`,
+  `März`, `Juni`, `Sept.` before, which `d MMM` and `MMM yyyy` keep) (#138).
+- Locales: a tag written with another locale's data takes its own currency sign, as Java 21
+  gives it, instead of the other locale's: `¤` is `Kz` for `pt_AO`, `MTn` for `pt_MZ` and a
+  zero-width space (U+200B) for `pt_CV` (they were `€`, from pt_PT), `￥` for `ja_JP` and `£` for
+  `en_GB` (they were `$`, from en_US), `JPY` for `es_JP` (it was `¤`). A tag without a country,
+  or with one that has no currency, takes `¤`: `en` and `ja` wrote `$`, `fr_150` wrote `€`.
+  Separators, digits and the locales that have data of their own are unchanged. The signs come
+  from the JDK, for every language Java 21.0.13 has and an unknown one, with every two-letter
+  and three-digit region: 390,741 tags, each checked against Java (#161).
+- Images: WebP, from files, base64 data or `byte[]` fields, in every output format: lossy and
+  lossless, with its alpha channel, and the first frame of an animation (drawn where it sits on
+  the animation's canvas, the rest left transparent). Pixels are the ones libwebp, the reference
+  decoder, gives, in five test files and in the `tree.webp` of JasperReports' `images` sample,
+  whose row comes out as JasperReports 7.1.1 draws the same picture saved as PNG. PDF embeds the
+  pixels; Excel, Word, PowerPoint, OpenDocument and HTML get a PNG. A broken or hostile file
+  gives an error, never a crash, and images larger than 64 million pixels are refused as PNGs
+  are. WebP is read with the `image-webp` crate (MIT or Apache-2.0), a new dependency, with
+  `byteorder-lite` (Unlicense or MIT) (#173).
+- Stretch types follow JasperReports 6.20.6 and 7.1.1 (#165, #114), measured on small
+  templates with every stretch type beside stretching texts, in bands and frames, with gaps to
+  the bottom, element groups (nested too), floating elements, blank elements that give their
+  space back, a band that goes on to the next page and table headers and footers:
+  - `ContainerBottom` keeps the distance from the element's bottom to its band's or frame's
+    bottom that it was designed with; it went down to the bottom (a rectangle designed 4 points
+    above the end of its band ended 4 points too low, 71 points tall instead of 67).
+  - `RelativeToTallestObject` and `ElementGroupHeight` grow by what their own element group
+    grew (the innermost `<elementGroup>` around them, or else the elements of their band or
+    frame together), no longer by what the band grew; `ElementGroupBottom` ends that much below
+    where it was designed to end (it was read as `ContainerBottom`). They grow before the band's
+    height is known and push down what floats below them. Where a band goes on to the next page,
+    a group is still measured against all of its elements as designed. JasperReports' stretch
+    sample (StretchReport) draws its outlines beside their own text, no longer all down to the
+    bottom of the band: its worst page went from 12.2% to 9.4% off against 7.1.1, every page
+    closer than before.
+  - A frame stretched by its band or group stretches its children that follow its height or
+    bottom (`ContainerHeight`, `RelativeToBandHeight`, `ContainerBottom`) and moves those fixed
+    to its bottom; they kept their own height. Subreports, tables, lists and crosstabs inside
+    such a frame are not filled a second time, and keep their height.
+  - Tables: each row of a table band grows with its own tallest cell, as JasperReports puts the
+    cells that end in each row (`rowSpan` counted) in an element group of their own. The
+    columns under a column group end level with the columns that span both header rows; they
+    ended up to 6 points lower. TaggedPdfA1Report and AccessibleReport, page 2: 4.8% and 4.0%
+    off against 7.1.1 before, 0.3% and 0.2% now.
+
+  All 69 fixtures render byte for byte as before. `Element::key` of an element read inside an
+  `<elementGroup>`, or with `ElementGroupBottom`, now starts with the new marker
+  `model::ELEMENT_GROUP` and the element's group, its own key after it (as table and list
+  components with a box carry `model::COMPONENT_BOX`).
+- Tables and subreports: the column footers of a table, and the page footer of a subreport, on
+  the pages the table or subreport continues past show the values as that page ends, as
+  JasperReports fills them: a `Sum` or `Count` is the running total up to the page break (a
+  table's footers printed its final total on every page before, 389 where JasperReports prints
+  126 and 302). Their `evaluationTime="Page"` values are those of the page break too, and
+  `Report`, `Auto` and `Group` ones, which were left empty on those pages, are filled in
+  (`Group`: when the group running at the page break ends). The last page, the table footer and
+  footers without values print as before. New fixture `70-table-footer-totals`: the same pixels
+  as JasperReports 6.20.6 and 7.1.1 (#170).
+- `serve`: a request for a template of `--templates` on a server started with `--db` cannot
+  send `resources` any more: it is answered `400` (`resources cannot be sent with a template
+  that uses --db`), and the template's subreports, style templates and imported parts are read
+  from the server's folders only. Such a request also cannot set a parameter, or send rows,
+  whose value ends up pasted (`$P!{}`) into any query the template runs, its subreports' and
+  datasets' included, or chooses which subreport is loaded (`$P{SUBREPORT_DIR}`), whether
+  directly or through a subreport or dataset parameter, a parameters map, a default value, a
+  variable or a resource bundle text (`$R{}`); before, only the parameters pasted into the
+  template's own query were refused. A parsed template is reused only for requests that read
+  it with the same folders and request files. Servers without `--db` answer as before.
+- Summary: a table, list or subreport longer than the rest of the page goes on over the next
+  pages, as in the detail and the other bands, with `isSummaryNewPage`,
+  `isSummaryWithPageHeaderAndFooter` and every `splitType` (#169). Before, a summary that did not
+  fit moved whole to a new page and what did not fit there was cut off (the new fixture lost rows
+  21 to 30 of its table, its list and its last line: 2 pages instead of 4). A summary with the
+  default `splitType` now starts under the last band when its own height fits there (Prevent: on a
+  new page) and goes on from there, as JasperReports does. Also in every band: a table, list or
+  subreport whose own height does not fit above the page's end moves whole to the next page, even
+  when its first rows would fit (JasperReports does not start it there); on a page with nothing
+  else on it, it still splits there. Measured in the detail too: such a table no longer prints its
+  header and first row at the bottom of the page. Reports whose summary fits where it is printed
+  render as before. New fixture `71-summary-table-split`: the same pixels as 6.20.6 and 7.1.1;
+  with the summary on a new page, with page header and footer, Prevent, Immediate and a subreport,
+  the same pages as both too (`crates/ferroreport/tests/summary.rs`).
 - Locales: tags are read without regard to case or separator, as Java reads them: `ES`, `es-es`
   and `DE-ch` format as `es`, `es_ES` and `de_CH` (`de-ch` formatted as `de_DE` and `ES` as
   `en_US` before). Thanks to @abhicodes-007 (#162).
@@ -41,7 +161,7 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
   plane whose tiles overhang the image. A broken or hostile file gives an error too, never a
   crash, and images larger than 64 million pixels are refused as PNGs are. TIFF is read with the
   `tiff` crate (MIT), a new dependency.
-- `ferroreport doctor` reports the images a template names by path (`"logo.webp"`) that cannot
+- `ferroreport doctor` reports the images a template names by path (`"logo.bmp"`) that cannot
   be drawn: an unsupported format, or a remote URL. It looks for them next to the template and
   in the folders given with `-r`, as `render` does.
 - Examples: runnable Spring Boot and Quarkus invoice services in `examples/integrations/`, each

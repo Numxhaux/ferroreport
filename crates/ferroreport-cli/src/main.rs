@@ -8,6 +8,7 @@ use std::time::Instant;
 
 #[cfg(feature = "db")]
 mod db;
+mod guard;
 mod pixels;
 mod serve;
 mod signing;
@@ -285,6 +286,7 @@ struct Checked {
     /// The template cannot be loaded: why.
     error: Option<String>,
     warnings: Vec<String>,
+    keep_errors: Vec<String>,
     elements: std::collections::BTreeMap<String, usize>,
     /// Rendering it with no rows failed: why.
     render: Option<String>,
@@ -332,6 +334,14 @@ fn data_beside(file: &Path) -> (Option<PathBuf>, Option<PathBuf>) {
     (first([format!("{stem}.json"), "data.json".into()]), first([format!("{stem}.params.json"), "params.json".into()]))
 }
 
+/// How `--jasper` starts Java: with no display, in UTC and in en_US, as MigrateCheck's
+/// REPORT_TIME_ZONE and REPORT_LOCALE and ferroreport's defaults. Expressions that use the
+/// runtime's own zone or locale (new SimpleDateFormat("MMMM"), String.format("%.2f", ...), HOUR,
+/// DATEFORMAT...) would otherwise come out in the machine's zone and language in JasperReports
+/// only. Given on the command line, they win over JAVA_TOOL_OPTIONS. tools/oracle/run.sh and
+/// tools/samples.py start the reference renderer the same way.
+const JAVA_FLAGS: [&str; 4] = ["-Djava.awt.headless=true", "-Duser.timezone=UTC", "-Duser.language=en", "-Duser.country=US"];
+
 /// Renders every template that loads with JasperReports (the jars in `lib`, run with the
 /// `java` of the machine) and with ferroreport, from the same rows, and compares pages, the
 /// CSV export (every text and number, in place), the pictures of the pages (with `pdftoppm`,
@@ -344,6 +354,10 @@ fn compare_with_jasper(
     base: &Path,
 ) -> CliResult {
     use std::io::{BufRead, Write};
+    const JASPER_NO_CSV: &str = "JasperReports wrote no CSV";
+    const OURS_NO_CSV: &str = "ferroreport wrote no CSV";
+    const KEEP_DIRECTORY_WARNING: &str = "--keep: could not create directory";
+    const KEEP_COPY_WARNING: &str = "--keep: could not copy";
     let work = std::env::temp_dir().join(format!("ferroreport-migrate-{}", std::process::id()));
     let _cleanup = RemoveDirOnDrop(work.clone());
     std::fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
@@ -364,7 +378,13 @@ fn compare_with_jasper(
             // Jasper reads the same report as JRXML 7.
             let stem = r.file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
             template = dir.join(format!("{stem}.jrxml"));
-            let source = std::fs::read_to_string(&r.file).map_err(|e| format!("{}: {e}", r.file.display()))?;
+            let source = match std::fs::read_to_string(&r.file) {
+                Ok(source) => source,
+                Err(e) => {
+                    r.not_compared = Some(format!("{}: {e}", r.file.display()));
+                    continue;
+                }
+            };
             match ferro_to_jrxml(&source, source_dir) {
                 Ok(jrxml) => std::fs::write(&template, jrxml).map_err(|e| format!("{}: {e}", template.display()))?,
                 Err(e) => {
@@ -391,11 +411,9 @@ fn compare_with_jasper(
     }
     let separator = if cfg!(windows) { ";" } else { ":" };
     let classpath = format!("{}{separator}{}", lib.join("*").display(), work.display());
-    // UTC, as MigrateCheck's REPORT_TIME_ZONE and ferroreport's defaults: expressions that use
-    // the runtime's own zone (new SimpleDateFormat(...), HOUR, DATEFORMAT...) would otherwise be
-    // shifted in JasperReports only, on a machine outside UTC.
     let mut child = std::process::Command::new("java")
-        .args(["-Djava.awt.headless=true", "-Duser.timezone=UTC", "-cp", &classpath])
+        .args(JAVA_FLAGS)
+        .args(["-cp", &classpath])
         .arg(&program)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -507,8 +525,20 @@ fn compare_with_jasper(
             Err(e) => compared.ours_error = Some(e.to_string()),
         }
         if compared.jasper_error.is_none() && compared.ours_error.is_none() {
-            let theirs = std::fs::read_to_string(dir.join("jasper.csv")).unwrap_or_default();
-            let mine = std::fs::read_to_string(dir.join("ferroreport.csv")).unwrap_or_default();
+            let theirs = match std::fs::read_to_string(dir.join("jasper.csv")) {
+                Ok(csv) => csv,
+                Err(e) => {
+                    r.not_compared = Some(format!("{JASPER_NO_CSV} ({e})"));
+                    continue;
+                }
+            };
+            let mine = match std::fs::read_to_string(dir.join("ferroreport.csv")) {
+                Ok(csv) => csv,
+                Err(e) => {
+                    r.not_compared = Some(format!("{OURS_NO_CSV} ({e})"));
+                    continue;
+                }
+            };
             let (a, b): (Vec<&str>, Vec<&str>) = (theirs.lines().collect(), mine.lines().collect());
             let n = a.len().max(b.len());
             let differ = (0..n).filter(|&k| a.get(k) != b.get(k)).count();
@@ -521,7 +551,9 @@ fn compare_with_jasper(
             let rel = rel.strip_prefix("/").unwrap_or(&rel).to_path_buf();
             let target = keep.join(rel);
             if let Some(parent) = target.parent() {
-                let _ = std::fs::create_dir_all(parent);
+                if let Err(e) = std::fs::create_dir_all(parent) {
+                    r.keep_errors.push(format!("{KEEP_DIRECTORY_WARNING} {}: {e}", parent.display()));
+                }
             }
             target
         });
@@ -536,15 +568,21 @@ fn compare_with_jasper(
             }
         }
         if let Some(target) = target {
-            for (from, suffix) in [
-                ("jasper.pdf", "jasper.pdf"),
-                ("ferroreport.pdf", "ferroreport.pdf"),
-                ("jasper.csv", "jasper.csv"),
-                ("ferroreport.csv", "ferroreport.csv"),
+            for (from, rendered) in [
+                ("jasper.pdf", compared.jasper_error.is_none()),
+                ("ferroreport.pdf", compared.ours_error.is_none()),
+                ("jasper.csv", compared.jasper_error.is_none()),
+                ("ferroreport.csv", compared.ours_error.is_none()),
             ] {
+                if !rendered {
+                    continue;
+                }
                 let mut name = target.as_os_str().to_os_string();
-                name.push(format!(".{suffix}"));
-                let _ = std::fs::copy(dir.join(from), PathBuf::from(name));
+                name.push(format!(".{from}"));
+                let destination = PathBuf::from(name);
+                if let Err(e) = std::fs::copy(dir.join(from), &destination) {
+                    r.keep_errors.push(format!("{KEEP_COPY_WARNING} {}: {e}", destination.display()));
+                }
             }
         }
         r.jasper = Some(compared);
@@ -632,6 +670,7 @@ fn migrate(args: &[String]) -> CliResult {
                     name: String::new(),
                     error: Some(e.to_string()),
                     warnings: Vec::new(),
+                    keep_errors: Vec::new(),
                     elements: Default::default(),
                     render: None,
                     converted: None,
@@ -669,6 +708,7 @@ fn migrate(args: &[String]) -> CliResult {
             name: String::new(),
             error: None,
             warnings: Vec::new(),
+            keep_errors: Vec::new(),
             elements: Default::default(),
             render: None,
             converted: None,
@@ -766,7 +806,7 @@ fn migrate(args: &[String]) -> CliResult {
         if let Some(e) = &r.error {
             println!("    cannot be loaded: {e}");
         }
-        for w in &r.warnings {
+        for w in r.warnings.iter().chain(&r.keep_errors) {
             println!("    - {w}");
         }
         if let Some(e) = &r.render {
@@ -834,7 +874,7 @@ fn migrate(args: &[String]) -> CliResult {
                     serde_json::json!({
                         "path": r.path, "version": r.version, "name": r.name,
                         "loads": r.error.is_none(), "error": r.error,
-                        "unsupported": r.warnings, "elements": r.elements,
+                        "unsupported": r.warnings, "keepErrors": r.keep_errors, "elements": r.elements,
                         "rendersWithoutRows": r.error.is_none() && r.render.is_none(), "renderError": r.render,
                         "converted": r.converted,
                         "jasperNotCompared": r.not_compared,
@@ -891,6 +931,7 @@ fn migrate(args: &[String]) -> CliResult {
                 let (_, result) = status(r);
                 let mut notes: Vec<String> = r.error.iter().cloned().collect();
                 notes.extend(r.warnings.iter().cloned());
+                notes.extend(r.keep_errors.iter().cloned());
                 if let Some(e) = &r.render {
                     notes.push(format!("with no rows: {e}"));
                 }
@@ -913,7 +954,9 @@ fn migrate(args: &[String]) -> CliResult {
     }
     let different = compared.iter().filter(|c| !c.same() && c.jasper_error.is_none()).count();
     if strict {
-        strict_check(partial, render_fail, different, &not_compared)?;
+        let keep_errors: Vec<(&str, &str)> =
+            results.iter().flat_map(|r| r.keep_errors.iter().map(|e| (r.path.as_str(), e.as_str()))).collect();
+        strict_check(partial, render_fail, different, &not_compared, &keep_errors)?;
     }
     if strict_pixels {
         let checked: Vec<(&str, &Compared)> =
@@ -927,8 +970,15 @@ fn migrate(args: &[String]) -> CliResult {
 /// stop when rendered with no rows or differ from JasperReports, and the templates (with why)
 /// that load but were not compared with JasperReports under `--jasper`: a template left out of
 /// the comparison fails it, since nothing shows it comes out the same.
-fn strict_check(partial: usize, render_fail: usize, different: usize, not_compared: &[(&str, &str)]) -> Result<(), String> {
-    if partial == 0 && render_fail == 0 && different == 0 && not_compared.is_empty() {
+/// Failures to keep outputs are reported separately from unsupported features.
+fn strict_check(
+    partial: usize,
+    render_fail: usize,
+    different: usize,
+    not_compared: &[(&str, &str)],
+    keep_errors: &[(&str, &str)],
+) -> Result<(), String> {
+    if partial == 0 && render_fail == 0 && different == 0 && not_compared.is_empty() && keep_errors.is_empty() {
         return Ok(());
     }
     let mut message = format!(
@@ -937,6 +987,12 @@ fn strict_check(partial: usize, render_fail: usize, different: usize, not_compar
     if !not_compared.is_empty() {
         message.push_str(&format!(", {} were not compared with JasperReports:", not_compared.len()));
         for (path, why) in not_compared {
+            message.push_str(&format!("\n  {path}: {why}"));
+        }
+    }
+    if !keep_errors.is_empty() {
+        message.push_str(&format!(", {} --keep error(s):", keep_errors.len()));
+        for (path, why) in keep_errors {
             message.push_str(&format!("\n  {path}: {why}"));
         }
     }
@@ -1737,14 +1793,23 @@ mod tests {
     }
 
     #[test]
+    fn strict_fails_on_keep_errors_without_partial_templates() {
+        let error = strict_check(0, 0, 0, &[], &[("a.jrxml", "--keep: could not copy a.jasper.pdf: denied")]).unwrap_err();
+        assert!(error.contains("0 template(s) use features not supported yet"), "{error}");
+        assert!(error.contains("1 --keep error(s):"), "{error}");
+        assert!(error.contains("a.jrxml: --keep: could not copy a.jasper.pdf: denied"), "{error}");
+    }
+
+    #[test]
     fn strict_fails_when_a_template_was_not_compared() {
-        assert_eq!(strict_check(0, 0, 0, &[]), Ok(()));
-        let err = strict_check(0, 0, 0, &[("b.ferro", "it could not be written as JRXML for JasperReports: x")]).unwrap_err();
+        assert_eq!(strict_check(0, 0, 0, &[], &[]), Ok(()));
+        let err =
+            strict_check(0, 0, 0, &[("b.ferro", "it could not be written as JRXML for JasperReports: x")], &[]).unwrap_err();
         assert!(err.contains("1 were not compared with JasperReports"), "{err}");
         assert!(err.contains("\n  b.ferro: it could not be written as JRXML"), "{err}");
         // Templates that were compared keep the message they had.
         assert_eq!(
-            strict_check(1, 0, 2, &[]).unwrap_err(),
+            strict_check(1, 0, 2, &[], &[]).unwrap_err(),
             "--strict: 1 template(s) use features not supported yet, 0 stop when rendered with no rows, 2 differ from JasperReports"
         );
     }

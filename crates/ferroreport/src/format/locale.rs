@@ -84,6 +84,14 @@ const ES_SET_SHORT_MONTHS: [&str; 12] =
     ["ene.", "feb.", "mar.", "abr.", "may.", "jun.", "jul.", "ago.", "set.", "oct.", "nov.", "dic."];
 const ES_DOTTED_SHORT_MONTHS: [&str; 12] =
     ["ene.", "feb.", "mar.", "abr.", "may.", "jun.", "jul.", "ago.", "sept.", "oct.", "nov.", "dic."];
+const ES_SETIEMBRE_STANDALONE_MONTHS: [&str; 12] =
+    ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Setiembre", "Octubre", "Noviembre", "Diciembre"];
+const ES_SET_STANDALONE_SHORT_MONTHS: [&str; 12] =
+    ["Ene.", "Feb.", "Mar.", "Abr.", "May.", "Jun.", "Jul.", "Ago.", "Set.", "Oct.", "Nov.", "Dic."];
+const DE_STANDALONE_SHORT_MONTHS: [&str; 12] =
+    ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
+const DE_AT_STANDALONE_SHORT_MONTHS: [&str; 12] =
+    ["Jän", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
 
 /// Spanish (Argentina): Spain's separators (a comma for decimals, a point between groups) with
 /// `$`, a 24-hour clock with two-digit hours (`d/M/yy, HH:mm`, `TIME()` `HH:mm:ss z`) and weeks
@@ -399,10 +407,46 @@ impl Locale {
         }
     }
 
+    /// The month names of `LLLL`, and of `MMMM` when it is the pattern's only field: Java's
+    /// standalone names, which differ from `months` in Peru and Uruguay (`Setiembre`).
+    pub(crate) fn standalone_months(&self) -> [&'static str; 12] {
+        match self.tag {
+            "es_PE" | "es_UY" => ES_SETIEMBRE_STANDALONE_MONTHS,
+            _ => self.months,
+        }
+    }
+
+    /// As [`Locale::standalone_months`], for `LLL` and a lone `MMM`: `sept.` in Chile and
+    /// Colombia, `Set.` in Peru and Uruguay, and German names without a point (`Jan`, `Mär`).
+    pub(crate) fn standalone_short_months(&self) -> [&'static str; 12] {
+        match self.tag {
+            "es_CL" | "es_CO" => ES_DOTTED_SHORT_MONTHS,
+            "es_PE" | "es_UY" => ES_SET_STANDALONE_SHORT_MONTHS,
+            "de" | "de_DE" | "de_CH" => DE_STANDALONE_SHORT_MONTHS,
+            "de_AT" => DE_AT_STANDALONE_SHORT_MONTHS,
+            _ => self.short_months,
+        }
+    }
+
     /// Resolves a Java-style locale tag (`en_US`, `es-DO`, `es`). Unknown tags fall back to `en_US`.
+    ///
+    /// A tag without data of its own is written with the closest locale's (`pt_AO` with
+    /// `pt_PT`'s, `ja_JP` with `en_US`'s), but its currency sign is the one Java 21 gives the
+    /// tag (`Kz`, `￥`), or `¤` when the tag has no region or the region no currency.
     pub fn from_tag(tag: &str) -> &'static Locale {
         let Some((language, country)) = split_tag(tag) else { return &EN_US };
-        let norm = if country.is_empty() { language } else { format!("{language}_{country}") };
+        let symbol = super::currency::symbol(&language, &country);
+        let data = Self::data_for(&language, &country);
+        if data.currency_symbol == symbol {
+            data
+        } else {
+            with_currency_symbol(data, symbol)
+        }
+    }
+
+    /// The locale whose numbers and dates a tag is written with.
+    fn data_for(language: &str, country: &str) -> &'static Locale {
+        let norm = if country.is_empty() { language.to_string() } else { format!("{language}_{country}") };
         match norm.as_str() {
             "es_DO" => &ES_DO,
             "es_MX" => &ES_MX,
@@ -489,6 +533,19 @@ impl Locale {
             _ => &EN_US,
         }
     }
+}
+
+/// `data` with another currency sign. Each one is made once and kept: there are as many as
+/// locales times the symbols of the currency table, at most.
+fn with_currency_symbol(data: &'static Locale, symbol: &'static str) -> &'static Locale {
+    static MADE: std::sync::Mutex<Vec<&'static Locale>> = std::sync::Mutex::new(Vec::new());
+    let mut made = MADE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(locale) = made.iter().find(|l| l.tag == data.tag && l.currency_symbol == symbol) {
+        return locale;
+    }
+    let locale: &'static Locale = Box::leak(Box::new(Locale { currency_symbol: symbol, ..data.clone() }));
+    made.push(locale);
+    locale
 }
 
 /// The language and country of a Java locale tag (`es_DO`, `es-DO`, `en`, `es_419`), or None
@@ -963,6 +1020,42 @@ mod tests {
         }
         // Angola, Mozambique and the others write numbers and dates as Portugal does.
         assert_eq!(Locale::from_tag("pt_AO").tag, "pt_PT");
+    }
+
+    /// A tag written with another locale's data takes the currency sign Java 21.0.13 gives it
+    /// (`DecimalFormatSymbols.getCurrencySymbol()`), and `¤` where Java has none.
+    #[test]
+    fn fallback_tags_take_their_own_currency() {
+        use crate::format::format_value;
+        use crate::value::Value;
+        for (tag, data, symbol, amount) in [
+            ("pt_AO", "pt_PT", "Kz", "-Kz 1\u{A0}234\u{A0}567,50"),
+            ("pt-MZ", "pt_PT", "MTn", "-MTn 1\u{A0}234\u{A0}567,50"),
+            ("pt_CV", "pt_PT", "\u{200B}", "-\u{200B} 1\u{A0}234\u{A0}567,50"),
+            ("ja_JP", "en_US", "\u{FFE5}", "-\u{FFE5} 1,234,567.50"),
+            ("en_GB", "en_US", "\u{A3}", "-\u{A3} 1,234,567.50"),
+            ("es_JP", "es", "JPY", "-JPY 1.234.567,50"),
+            ("es_XX", "es", "\u{A4}", "-\u{A4} 1.234.567,50"),
+            ("en", "en_US", "\u{A4}", "-\u{A4} 1,234,567.50"),
+            ("ja", "en_US", "\u{A4}", "-\u{A4} 1,234,567.50"),
+            ("xx_JP", "en_US", "JP\u{A5}", "-JP\u{A5} 1,234,567.50"),
+            ("fr_MC", "fr_FR", "\u{20AC}", "-\u{20AC} 1\u{202F}234\u{202F}567,50"),
+            ("fr_150", "fr_FR", "\u{A4}", "-\u{A4} 1\u{202F}234\u{202F}567,50"),
+            ("de_LI", "de_CH", "CHF", "-CHF 1\u{2019}234\u{2019}567.50"),
+            ("it_VA", "it_IT", "\u{20AC}", "-\u{20AC} 1.234.567,50"),
+        ] {
+            let locale = Locale::from_tag(tag);
+            assert_eq!((locale.tag, locale.currency_symbol), (data, symbol), "{tag}");
+            assert_eq!(format_value(&Value::Double(-1234567.5), Some("\u{A4} #,##0.00"), locale), amount, "{tag}");
+            // The same one each time.
+            assert!(std::ptr::eq(locale, Locale::from_tag(tag)), "{tag}");
+        }
+        // A locale with data of its own keeps its sign, which is Java's too.
+        for locale in [&EN_US, &ES_DO, &ES, &ES_SV, &FR_SN, &PT_BR, &PT_PT, &IT_CH, &DE_AT, &DE_CH] {
+            let (language, country) = split_tag(locale.tag).unwrap();
+            assert_eq!(super::super::currency::symbol(&language, &country), locale.currency_symbol, "{}", locale.tag);
+            assert_eq!(Locale::from_tag(locale.tag).currency_symbol, locale.currency_symbol, "{}", locale.tag);
+        }
     }
 
     /// What Java 21.0.13 prints for Italian, for -1234567.5 and 5 July 2026 14:07:09 (the
