@@ -658,6 +658,7 @@ not compared with Jasper's.
 | 66-frame-padding | Frames with padding: different on each side, the same on all, nested frames, a border without padding, frames stretched by their texts with what floats below them | identical (6.20.6 and 7.1.1) |
 | 67-frame-padding-split | A padded frame split over three pages by a stretching text, its padding kept on each page | identical (6.20.6 and 7.1.1) |
 | 68-cell-padding | Table and crosstab cells with padding, a table row stretched by its text | identical (6.20.6 and 7.1.1) |
+| 70-table-footer-totals | A table over three pages with groups: column footers with running `Sum` and `Count` at each page break, and with `evaluationTime` Auto, Report, Page and Group; group footers, table header and table footer totals | identical (6.20.6 and 7.1.1) |
 
 ¹ The reference bundle's Groovy 4.0.8 cannot run on Java 21: set `ORACLE_JAVA_GROOVY` to a
 Java 17 runtime and `tools/compare.py` uses it for Groovy templates (the others stay on Java 21,

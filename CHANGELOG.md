@@ -6,6 +6,15 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 
 ## Unreleased
 
+- Tables and subreports: the column footers of a table, and the page footer of a subreport, on
+  the pages the table or subreport continues past show the values as that page ends, as
+  JasperReports fills them: a `Sum` or `Count` is the running total up to the page break (a
+  table's footers printed its final total on every page before, 389 where JasperReports prints
+  126 and 302). Their `evaluationTime="Page"` values are those of the page break too, and
+  `Report`, `Auto` and `Group` ones, which were left empty on those pages, are filled in
+  (`Group`: when the group running at the page break ends). The last page, the table footer and
+  footers without values print as before. New fixture `70-table-footer-totals`: the same pixels
+  as JasperReports 6.20.6 and 7.1.1 (#170).
 - Locales: tags are read without regard to case or separator, as Java reads them: `ES`, `es-es`
   and `DE-ch` format as `es`, `es_ES` and `de_CH` (`de-ch` formatted as `de_DE` and `ES` as
   `en_US` before). Thanks to @abhicodes-007 (#162).
