@@ -21,9 +21,13 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
   JasperReports (it changed after the check) is reported as not compared instead of stopping the
   rest of the folder (#159).
 - `migrate --keep`: failures to create output directories or copy PDFs/CSVs warn with their
-  destination and error; only successfully rendered outputs are copied. These warnings make
-  `--strict` exit with 1 without counting templates as partly supported (#160).
-- Dates: a pattern that is only `MMM` or `MMMM` uses the standalone month names, as Java does: `sept.` for es_CL and es_CO, `Setiembre` and `Set.` for es_PE and es_UY, `Jan`, `Mär` without the point for German (#138).
+  destination and error (and in the JSON report's `keepErrors`); only successfully rendered
+  outputs are copied. These warnings make `--strict` exit with 1 without counting templates as
+  partly supported (#160).
+- Dates: a pattern whose only field is `MMM` or `MMMM` (text around it allowed), and `LLL` or
+  `LLLL` anywhere, use the standalone month names, as Java does: `sept.` for es_CL and es_CO,
+  `Setiembre` and `Set.` for es_PE and es_UY, and `Jan`, `Mär`, `Jun`, `Sep` for German (`Jan.`,
+  `März`, `Juni`, `Sept.` before, which `d MMM` and `MMM yyyy` keep) (#138).
 - Locales: tags are read without regard to case or separator, as Java reads them: `ES`, `es-es`
   and `DE-ch` format as `es`, `es_ES` and `de_CH` (`de-ch` formatted as `de_DE` and `ES` as
   `en_US` before). Thanks to @abhicodes-007 (#162).
