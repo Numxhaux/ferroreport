@@ -178,8 +178,7 @@ fn migrate_jasper_strict_fails_when_a_ferro_template_cannot_be_written_as_jrxml(
 
 // A native stand-in avoids shell and batch-file differences on Windows and Linux.
 fn portable_fake_java(dir: &std::path::Path) -> std::path::PathBuf {
-    const SOURCE: &str = r#"// @author Cristian Encarnacion
-use std::io::{self, BufRead};
+    const SOURCE: &str = r#"use std::io::{self, BufRead};
 fn main() {
     for line in io::stdin().lock().lines() {
         let line = line.unwrap();
