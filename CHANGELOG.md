@@ -4,7 +4,22 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 [semantic versioning](https://semver.org); what that covers is in the README under
 [Stability](README.md#stability).
 
-## Unreleased
+## 1.5.0
+
+**Security:** `ferroreport serve` started with `--db` let a client run SQL of its choosing on the
+server's database through the `resources`, parameters or rows of a request for a `--templates`
+template (versions 1.0.0 to 1.4.0;
+[GHSA-9q96-5rcq-q28p](https://github.com/cristianEncarnacion/ferroreport/security/advisories/GHSA-9q96-5rcq-q28p)).
+Upgrade if you run `serve --db`; `render --db` and servers without `--db` were not affected.
+
+WebP and TIFF images; frames that place their children inside their padding; tables and lists
+with their style's box; summaries whose tables, lists and subreports go on over the next pages;
+table column footers with the running total at each page break; all seven `stretchType`s
+measured against element groups as JasperReports measures them; a locale that borrows another's
+data keeps its own name, bundles and currency sign, and tags are read whatever their case;
+standalone month names; `migrate --jasper` starts Java in en_US and UTC and reports every
+template it could not compare; a threat model in SECURITY.md. Every fixture and example of 1.4.0
+renders as before.
 
 - `migrate --jasper`, `tools/oracle/run.sh` and `tools/samples.py` start Java in the en_US
   locale (with UTC, as before), so `new SimpleDateFormat("MMMM")`, `String.format("%.2f", ...)`
