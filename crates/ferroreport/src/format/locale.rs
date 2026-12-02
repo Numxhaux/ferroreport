@@ -84,6 +84,14 @@ const ES_SET_SHORT_MONTHS: [&str; 12] =
     ["ene.", "feb.", "mar.", "abr.", "may.", "jun.", "jul.", "ago.", "set.", "oct.", "nov.", "dic."];
 const ES_DOTTED_SHORT_MONTHS: [&str; 12] =
     ["ene.", "feb.", "mar.", "abr.", "may.", "jun.", "jul.", "ago.", "sept.", "oct.", "nov.", "dic."];
+const ES_SETIEMBRE_STANDALONE_MONTHS: [&str; 12] =
+    ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Setiembre", "Octubre", "Noviembre", "Diciembre"];
+const ES_SET_STANDALONE_SHORT_MONTHS: [&str; 12] =
+    ["Ene.", "Feb.", "Mar.", "Abr.", "May.", "Jun.", "Jul.", "Ago.", "Set.", "Oct.", "Nov.", "Dic."];
+const DE_STANDALONE_SHORT_MONTHS: [&str; 12] =
+    ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
+const DE_AT_STANDALONE_SHORT_MONTHS: [&str; 12] =
+    ["Jän", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
 
 /// Spanish (Argentina): Spain's separators (a comma for decimals, a point between groups) with
 /// `$`, a 24-hour clock with two-digit hours (`d/M/yy, HH:mm`, `TIME()` `HH:mm:ss z`) and weeks
@@ -396,6 +404,27 @@ impl Locale {
         match self.tag {
             "de_AT" => '.',
             _ => self.grouping_separator,
+        }
+    }
+
+    /// The month names of `LLLL`, and of `MMMM` when it is the pattern's only field: Java's
+    /// standalone names, which differ from `months` in Peru and Uruguay (`Setiembre`).
+    pub(crate) fn standalone_months(&self) -> [&'static str; 12] {
+        match self.tag {
+            "es_PE" | "es_UY" => ES_SETIEMBRE_STANDALONE_MONTHS,
+            _ => self.months,
+        }
+    }
+
+    /// As [`Locale::standalone_months`], for `LLL` and a lone `MMM`: `sept.` in Chile and
+    /// Colombia, `Set.` in Peru and Uruguay, and German names without a point (`Jan`, `Mär`).
+    pub(crate) fn standalone_short_months(&self) -> [&'static str; 12] {
+        match self.tag {
+            "es_CL" | "es_CO" => ES_DOTTED_SHORT_MONTHS,
+            "es_PE" | "es_UY" => ES_SET_STANDALONE_SHORT_MONTHS,
+            "de" | "de_DE" | "de_CH" => DE_STANDALONE_SHORT_MONTHS,
+            "de_AT" => DE_AT_STANDALONE_SHORT_MONTHS,
+            _ => self.short_months,
         }
     }
 

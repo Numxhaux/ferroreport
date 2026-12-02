@@ -7,6 +7,8 @@ use chrono::{Datelike, NaiveDateTime, Timelike};
 pub fn format_date(pattern: &str, dt: &NaiveDateTime, locale: &Locale) -> Option<String> {
     let chars: Vec<char> = pattern.chars().collect();
     let mut out = String::new();
+    // Java uses the standalone month names for `L`, and for `M` when the pattern has one field only.
+    let lone_field = has_single_field(&chars);
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
@@ -50,9 +52,12 @@ pub fn format_date(pattern: &str, dt: &NaiveDateTime, locale: &Locale) -> Option
             }
             'M' | 'L' => {
                 let m = dt.month0() as usize;
+                let standalone = c == 'L' || lone_field;
                 out.push_str(&match n {
                     1 | 2 => pad(m as i64 + 1, n),
+                    3 if standalone => locale.standalone_short_months()[m].to_string(),
                     3 => locale.short_months[m].to_string(),
+                    _ if standalone => locale.standalone_months()[m].to_string(),
                     _ => locale.months[m].to_string(),
                 });
             }
@@ -81,6 +86,37 @@ pub fn format_date(pattern: &str, dt: &NaiveDateTime, locale: &Locale) -> Option
     Some(out)
 }
 
+/// True when the pattern has a single field (one run of one letter outside quotes), whatever
+/// text surrounds it, as in `MMM`, `MMM.` or `'Mes:' MMMM`.
+fn has_single_field(chars: &[char]) -> bool {
+    let (mut fields, mut i) = (0, 0);
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '\'' {
+            i += 1;
+            while i < chars.len() {
+                if chars[i] == '\'' {
+                    if chars.get(i + 1) == Some(&'\'') {
+                        i += 2;
+                        continue;
+                    }
+                    break;
+                }
+                i += 1;
+            }
+            i += 1;
+        } else if c.is_ascii_alphabetic() {
+            fields += 1;
+            while chars.get(i) == Some(&c) {
+                i += 1;
+            }
+        } else {
+            i += 1;
+        }
+    }
+    fields == 1
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -97,5 +133,144 @@ mod tests {
         assert_eq!(format_date("'Q''s' yyyy", &dt, &EN_US).unwrap(), "Q's 2026");
         // Values printed by Java 21.0.13 for es-DO.
         assert_eq!(format_date("EEE MMM hh:mm a", &dt, &ES_DO).unwrap(), "jue mar 02:07 p.\u{A0}m.");
+    }
+
+    fn at(month: u32) -> NaiveDateTime {
+        NaiveDate::from_ymd_opt(2026, month, 5).unwrap().and_hms_opt(0, 0, 0).unwrap()
+    }
+
+    fn fmt(pattern: &str, month: u32, tag: &str) -> String {
+        format_date(pattern, &at(month), Locale::from_tag(tag)).unwrap()
+    }
+
+    // Values printed by Java 21.0.8 (SimpleDateFormat, CLDR) for 5 of each month of 2026.
+    #[test]
+    fn lone_month_pattern_uses_standalone_names() {
+        let rows: &[(&str, &str, [&str; 12])] = &[
+            ("de_AT", "MMM", ["Jän", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"]),
+            (
+                "de_AT",
+                "MMMM",
+                [
+                    "Jänner",
+                    "Februar",
+                    "März",
+                    "April",
+                    "Mai",
+                    "Juni",
+                    "Juli",
+                    "August",
+                    "September",
+                    "Oktober",
+                    "November",
+                    "Dezember",
+                ],
+            ),
+            ("de_DE", "MMM", ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"]),
+            (
+                "de_DE",
+                "MMMM",
+                [
+                    "Januar",
+                    "Februar",
+                    "März",
+                    "April",
+                    "Mai",
+                    "Juni",
+                    "Juli",
+                    "August",
+                    "September",
+                    "Oktober",
+                    "November",
+                    "Dezember",
+                ],
+            ),
+            ("es_CL", "MMM", ["ene.", "feb.", "mar.", "abr.", "may.", "jun.", "jul.", "ago.", "sept.", "oct.", "nov.", "dic."]),
+            (
+                "es_CL",
+                "MMMM",
+                [
+                    "enero",
+                    "febrero",
+                    "marzo",
+                    "abril",
+                    "mayo",
+                    "junio",
+                    "julio",
+                    "agosto",
+                    "septiembre",
+                    "octubre",
+                    "noviembre",
+                    "diciembre",
+                ],
+            ),
+            ("es_PE", "MMM", ["Ene.", "Feb.", "Mar.", "Abr.", "May.", "Jun.", "Jul.", "Ago.", "Set.", "Oct.", "Nov.", "Dic."]),
+            (
+                "es_PE",
+                "MMMM",
+                [
+                    "Enero",
+                    "Febrero",
+                    "Marzo",
+                    "Abril",
+                    "Mayo",
+                    "Junio",
+                    "Julio",
+                    "Agosto",
+                    "Setiembre",
+                    "Octubre",
+                    "Noviembre",
+                    "Diciembre",
+                ],
+            ),
+        ];
+        for (tag, pattern, names) in rows {
+            let letter = pattern.replace('M', "L");
+            for (m, name) in names.iter().enumerate() {
+                assert_eq!(fmt(pattern, m as u32 + 1, tag), *name, "{tag} {pattern} {m}");
+                assert_eq!(fmt(&letter, m as u32 + 1, tag), *name, "{tag} {letter} {m}");
+            }
+        }
+    }
+
+    #[test]
+    fn standalone_applies_to_a_single_field_with_any_text_around_it() {
+        // Java: one field and nothing else of letters outside quotes.
+        assert_eq!(fmt(" MMM ", 9, "de_DE"), " Sep ");
+        assert_eq!(fmt("MMM.", 9, "de_DE"), "Sep.");
+        assert_eq!(fmt("'Mes:' MMMM", 9, "es_PE"), "Mes: Setiembre");
+        assert_eq!(fmt("''MMM", 3, "es_PE"), "'Mar.");
+        assert_eq!(fmt("MMM''", 3, "de_DE"), "Mär'");
+        assert_eq!(fmt("'x'MMM", 3, "de_DE"), "xMär");
+        assert_eq!(fmt("MMMMM", 9, "es_PE"), "Setiembre");
+        // Two fields: format names. `L` stays standalone.
+        assert_eq!(fmt("MMM LLL", 9, "de_DE"), "Sept. Sep");
+        assert_eq!(fmt("MMM LLL", 9, "es_PE"), "set. Set.");
+        assert_eq!(fmt("d LLL", 9, "de_DE"), "5 Sep");
+        assert_eq!(fmt("d LLL", 3, "es_PE"), "5 Mar.");
+        assert_eq!(fmt("LLLL yyyy", 9, "es_PE"), "Setiembre 2026");
+        assert_eq!(fmt("LLLL yyyy", 3, "de_DE"), "März 2026");
+    }
+
+    #[test]
+    fn month_with_other_fields_uses_format_names() {
+        assert_eq!(fmt("d MMM", 9, "de_DE"), "5 Sept.");
+        assert_eq!(fmt("d MMM", 1, "de_AT"), "5 Jän.");
+        assert_eq!(fmt("d MMM", 9, "es_CO"), "5 sept");
+        assert_eq!(fmt("d MMM", 9, "es_CL"), "5 sept");
+        assert_eq!(fmt("MMMM yyyy", 9, "es_PE"), "setiembre 2026");
+        assert_eq!(fmt("MMM yyyy", 9, "es_UY"), "set. 2026");
+        assert_eq!(fmt("MMM yyyy", 9, "de_DE"), "Sept. 2026");
+    }
+
+    #[test]
+    fn numeric_months_and_unchanged_locales_stay() {
+        for tag in ["de_DE", "es_PE", "es_CL"] {
+            assert_eq!(fmt("M", 9, tag), "9");
+            assert_eq!(fmt("MM", 9, tag), "09");
+            assert_eq!(fmt("LL", 9, tag), "09");
+        }
+        assert_eq!(fmt("MMM", 9, "es_ES"), "sept");
+        assert_eq!(fmt("MMMM", 9, "es_CL"), "septiembre");
     }
 }
