@@ -35,8 +35,10 @@ and what stays the operator's job.
   in `crates/ferroreport-cli/src/serve.rs`).
 - **Rows and parameters.** On database-backed templates, `$P{}` values are sent as bound query
   parameters (`prepare()` in `crates/ferroreport/src/sql.rs`), and `serve` rejects request
-  parameters that target pasted `$P!{}` SQL fragments (`pasted_params()` in
+  parameters that the main query pastes in as `$P!{}` SQL text (`pasted_params()` in
   `crates/ferroreport-cli/src/serve.rs`, tested by `finds_the_parameters_pasted_into_a_query`).
+  The queries of subreports and datasets are not checked this way: a template that passes a
+  request parameter on to one of them as `$P!{}` pastes it in.
 - **Images and other resources sent in a request** (`resources`, `data:` URIs, `byte[]` fields).
 - **HTTP clients** talking to `ferroreport serve`, including request headers such as
   `X-Request-Id` (`request_id()` in `crates/ferroreport-cli/src/serve.rs` keeps only printable
@@ -113,8 +115,8 @@ and what stays the operator's job.
   `crates/ferroreport/src/crypt.rs`; `Report.java` passes them via environment variables), signing
   passwords (`FERROREPORT_SIGN_PASSWORD` in `crates/ferroreport-cli/src/signing.rs`), database
   passwords (`FERROREPORT_DB_PASSWORD` in `crates/ferroreport-cli/src/db.rs`), and the bearer token
-  (compared in constant time by `same_secret()` in `crates/ferroreport-cli/src/serve.rs`, tested by
-  `secrets_compare_exactly`) are never written to rendered output or access logs
+  (compared in constant time by `same_secret()` in `crates/ferroreport-cli/src/serve.rs`, whose
+  answers `secrets_compare_exactly` tests) are never written to rendered output or access logs
   (`AccessLog::line()` in `crates/ferroreport-cli/src/serve.rs`, tested by
   `an_access_log_line_is_one_json_object`). Pass secrets through environment variables rather than
   CLI arguments or `--db` URLs so they stay out of process lists and URL parse errors. Note that
@@ -151,7 +153,7 @@ differ by entry point:
 |---|---|---|---|---|
 | `ferroreport serve` (`crates/ferroreport-cli/src/main.rs` `serve()`) | `60 s` (`--timeout`, `0` for none) | none (`--max-pages`) | none (`--max-rows`) | `50 MB` body (`--max-body`; first line only for NDJSON); `256 MB` per streamed row (`MAX_ROW_BYTES`); `32 MB` spool memory / `4 GB` spool disk |
 | `ferroreport watch` (`crates/ferroreport-cli/src/main.rs`, the preview check) | `10 s` (fixed) | `50` (fixed) | none | none beyond `MAX_ROW_BYTES` |
-| `ferroreport render` (`crates/ferroreport-cli/src/main.rs` `render()`) | none (`Limits::default()`) | none (`Limits::default()`) | none (`--max-rows`) | `256 MB` per JSON row (`--max-row`, `MAX_ROW_BYTES`) |
+| `ferroreport render` (`crates/ferroreport-cli/src/main.rs` `render()`) | none (`--timeout`) | none (`--max-pages`) | none (`--max-rows`) | `256 MB` per JSON row (`--max-row`, `MAX_ROW_BYTES`) |
 | Rust library (`Renderer::new()`, `crates/ferroreport/src/lib.rs`) | none (`Limits::default()`) | none (`Limits::default()`) | none (`Renderer::max_rows`) | `256 MB` per JSON row in `JsonRows` (`MAX_ROW_BYTES`) |
 | Python (`bindings/python/src/lib.rs` `render()`) | none (`timeout=`) | none (`max_pages=`) | none (`max_rows=`) | `256 MB` per JSON row via `JsonRows` |
 | JavaScript / Wasm (`bindings/wasm/src/lib.rs` `render()`) | none (no clock in Wasm) | none (`maxPages`) | none (`maxRows`) | bounded by Wasm / JS memory |
