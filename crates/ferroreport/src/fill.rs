@@ -542,9 +542,43 @@ fn carry_paragraph(fonts: &mut FontSet, from: &Element, to: &Element) {
     }
 }
 
+/// What a placeholder for an element already printed in full is (see [`placeholder`]).
+const PLACEHOLDER: &str = "\u{0}Placeholder";
+
+/// An element already printed in full where its band continues, kept only for its designed
+/// place in its element group: never printed, and not where the continuation starts.
+fn placeholder(el: &Element) -> Element {
+    Element {
+        key: el.key.clone(),
+        x: el.x,
+        y: el.y,
+        width: el.width,
+        height: el.height,
+        position_type: PositionType::Fix,
+        stretch_type: StretchType::NoStretch,
+        mode: Mode::Transparent,
+        forecolor: el.forecolor,
+        backcolor: el.backcolor,
+        print_when: Some(Expr::Lit(Value::Bool(false))),
+        remove_line_when_blank: false,
+        print_when_detail_overflows: false,
+        print_repeated_values: true,
+        print_in_first_whole_band: false,
+        print_when_group_changes: None,
+        conditional: None,
+        tag: None,
+        link: None,
+        kind: ElementKind::Unsupported(PLACEHOLDER.to_string()),
+    }
+}
+
+fn is_placeholder(el: &Element) -> bool {
+    matches!(&el.kind, ElementKind::Unsupported(what) if what == PLACEHOLDER)
+}
+
 /// Moves elements up so the first one starts at the top; returns the offset removed.
 fn move_to_top(elements: &mut [Element]) -> f32 {
-    let first = elements.iter().map(|e| e.y).fold(f32::INFINITY, f32::min);
+    let first = elements.iter().filter(|e| !is_placeholder(e)).map(|e| e.y).fold(f32::INFINITY, f32::min);
     if !first.is_finite() {
         return 0.0;
     }
@@ -1550,6 +1584,109 @@ struct Measured {
     component_box: Option<crate::table::ComponentBox>,
 }
 
+/// Whether a frame's children change when the frame is stretched taller than they need: some
+/// follow its height or bottom, and none is filled from data of its own.
+fn follows_frame_height(children: &[Element]) -> bool {
+    fn fills(els: &[Element]) -> bool {
+        els.iter().any(|e| match &e.kind {
+            ElementKind::Subreport(_)
+            | ElementKind::Table(_)
+            | ElementKind::List(_)
+            | ElementKind::Crosstab(_)
+            | ElementKind::CrosstabRest(_)
+            | ElementKind::Content { .. } => true,
+            ElementKind::Frame { children, .. } => fills(children),
+            _ => false,
+        })
+    }
+    let follows = children.iter().any(|e| {
+        let group_bottom = crate::model::element_group(e.key.as_deref()).1;
+        matches!(e.stretch_type, StretchType::ContainerHeight | StretchType::RelativeToBandHeight)
+            || (e.stretch_type == StretchType::ContainerBottom && !group_bottom)
+            || e.position_type == PositionType::FixRelativeToBottom
+    });
+    follows && !fills(children)
+}
+
+/// Whether an element whose element group path is `member` is in the group `group` (the band or
+/// frame itself when empty), directly or in a group inside it.
+fn in_group(member: &str, group: &str) -> bool {
+    member == group || (member.starts_with(group) && member.as_bytes().get(group.len()) == Some(&b'/'))
+}
+
+/// How much the element group `group` grew, as JasperReports measures it
+/// (JRFillElementGroup.getStretchHeightDiff): from the element that now ends highest to the
+/// lowest end, against the same span in the design (from the element designed to end highest);
+/// what is not printed only counts in the design. For the band or frame itself the designed
+/// span is taken in the elements' vertical order, as JRFillElementContainer.initElements does.
+/// Where the container is cut at `avail`, what goes on past it ends there, as JasperReports
+/// prepares an element that does not fit (it takes the room left and overflows).
+#[allow(clippy::too_many_arguments)]
+fn group_growth(
+    group: &str,
+    groups: &[(&str, bool)],
+    elements: &[&Element],
+    order: &[usize],
+    ey: &[f32],
+    new_y: &[f32],
+    measured: &[Measured],
+    avail: Option<f32>,
+) -> f32 {
+    let design_order: Vec<usize> = (0..elements.len()).collect();
+    let members = |seq: &[usize]| -> Vec<usize> { seq.iter().copied().filter(|&j| in_group(groups[j].0, group)).collect() };
+    let designed = members(if group.is_empty() { order } else { &design_order });
+    let (mut top, mut bottom) = (None::<usize>, f32::MIN);
+    for &j in &designed {
+        let end = ey[j] + elements[j].height;
+        if top.is_none_or(|t| end < ey[t] + elements[t].height) {
+            top = Some(j);
+        }
+        bottom = bottom.max(end);
+    }
+    let (mut now_top, mut now_bottom) = (None::<usize>, f32::MIN);
+    for j in members(&design_order) {
+        if !measured[j].visible {
+            continue;
+        }
+        let ends = |k: usize| {
+            let end = new_y[k] + measured[k].new_h;
+            avail.map_or(end, |a| end.min(a.max(new_y[k])))
+        };
+        let end = ends(j);
+        if now_top.is_none_or(|t| end < ends(t)) {
+            now_top = Some(j);
+        }
+        now_bottom = now_bottom.max(end);
+    }
+    match (top, now_top) {
+        (Some(t), Some(n)) => ((now_bottom - new_y[n]) - (bottom - ey[t])).max(0.0),
+        _ => 0.0,
+    }
+}
+
+/// Moves down what floats below element `i` after it stretched, and what floats below those
+/// (JRFillElement.moveDependantElements): each keeps its designed distance to the bottom of the
+/// element above it, less what blank elements between them gave back.
+fn push_down(i: usize, elements: &[&Element], ey: &[f32], new_y: &mut [f32], measured: &[Measured], collapsed_above: &[f32]) {
+    let mut pending = vec![i];
+    while let Some(i) = pending.pop() {
+        let above = elements[i];
+        for (j, el) in elements.iter().enumerate() {
+            let overlaps = above.x < el.x + el.width && el.x < above.x + above.width;
+            if j == i || el.position_type != PositionType::Float || !overlaps || ey[i] + above.height > ey[j] + 1e-3 {
+                continue;
+            }
+            let y = new_y[i] + measured[i].new_h + (ey[j] - (ey[i] + above.height)) - (collapsed_above[j] - collapsed_above[i]);
+            if y > new_y[j] + 1e-3 {
+                new_y[j] = y;
+                if measured[j].visible {
+                    pending.push(j);
+                }
+            }
+        }
+    }
+}
+
 /// Lays out `elements` in a container of design height `design_h`. With `avail`, content
 /// below that height is not printed but returned as [`BandLayout::rest`], the way
 /// JasperReports splits a stretching band or frame across pages.
@@ -1782,6 +1919,7 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
     // JasperReports' JRFillElementContainer.removeBlankElements, run in the elements' order;
     // without stretching it comes to the ranges of the design.
     let mut collapsed_below = vec![0.0f32; elements.len()];
+    let mut collapsed_above = vec![0.0f32; elements.len()];
     let mut removed = 0.0f32;
     for &i in &removable {
         let gap = elements[i].height;
@@ -1812,9 +1950,50 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
             }
             if new_y[j] >= bottom - 1e-3 {
                 new_y[j] -= gap;
+                collapsed_above[j] += gap;
             }
         }
         removed += gap;
+    }
+
+    // 2c. What stretches with its element group (RelativeToTallestObject, ElementGroupHeight,
+    // ElementGroupBottom) grows by what that group grew, before the container's height is
+    // known, and pushes down what floats below it (JRFillElementContainer
+    // .stretchElementsToElementGroup). The group is the innermost <elementGroup> around the
+    // element, or its band or frame.
+    let natural: Vec<f32> = measured.iter().map(|m| m.new_h).collect();
+    let groups: Vec<(&str, bool)> = elements
+        .iter()
+        .map(|e| {
+            let (path, bottom, _) = crate::model::element_group(e.key.as_deref());
+            (path, bottom)
+        })
+        .collect();
+    let mut grown: Vec<(&str, f32)> = Vec::new();
+    for &i in &order {
+        let el = elements[i];
+        let (path, bottom) = groups[i];
+        let with_group = match el.stretch_type {
+            StretchType::RelativeToTallestObject => true,
+            StretchType::ContainerBottom => bottom,
+            _ => false,
+        };
+        if !with_group || !measured[i].visible {
+            continue;
+        }
+        let growth = match grown.iter().find(|g| g.0 == path) {
+            Some(g) => g.1,
+            None => {
+                let g = group_growth(path, &groups, elements.as_slice(), &order, &ey, &new_y, &measured, avail);
+                grown.push((path, g));
+                g
+            }
+        };
+        let target = if bottom { ey[i] + el.height + growth - new_y[i] } else { el.height + growth };
+        if target > measured[i].new_h + 1e-3 {
+            measured[i].new_h = target;
+            push_down(i, elements.as_slice(), &ey, &mut new_y, &measured, &collapsed_above);
+        }
     }
 
     // 3. Container height.
@@ -1829,6 +2008,9 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
     design_h = (design_h - removed).max(0.0);
     let height = design_h.max(kept).max(min_height);
     let growth = height - design_h;
+    // What JasperReports stretches ContainerBottom elements by: the container's height less
+    // its designed height, blank elements' space included.
+    let container_stretch = growth - removed;
 
     // 4. Emit primitives, cutting at `avail` when the content does not fit.
     let limit = match avail {
@@ -1840,7 +2022,10 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
     let mut reprint: Vec<Element> = Vec::new();
     // What an element leaves for the next page keeps its frame (a table or list with a box).
     let mut boxed_from = (0, 0);
+    // How much of the rest and of what is printed again each element left (see 4b).
+    let mut left: Vec<(usize, usize)> = Vec::with_capacity(elements.len() + 1);
     for (i, el) in elements.iter().enumerate() {
+        left.push((rest.len(), reprint.len()));
         if i > 0 {
             rebox(&mut rest[boxed_from.0..], &mut reprint[boxed_from.1..], boxes[i - 1], &measured[i - 1]);
         }
@@ -1858,11 +2043,15 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
         let mut h = m.new_h;
         let mut y = new_y[i];
         match el.stretch_type {
-            StretchType::RelativeToBandHeight | StretchType::ContainerHeight | StretchType::RelativeToTallestObject => {
-                h = h.max(el.height + growth)
+            StretchType::RelativeToBandHeight | StretchType::ContainerHeight => h = h.max(el.height + growth),
+            // Keeps the distance from its bottom to the container's bottom it was designed with
+            // (JRFillElement.stretchElementToContainer); ElementGroupBottom did so in 2c.
+            StretchType::ContainerBottom if !groups[i].1 => {
+                let top = if el.position_type == PositionType::FixRelativeToBottom { y + growth } else { y };
+                h = h.max(el.y + el.height + container_stretch - top);
             }
-            StretchType::ContainerBottom => h = height - y,
-            StretchType::NoStretch => {}
+            // Stretched with its element group in 2c.
+            StretchType::RelativeToTallestObject | StretchType::ContainerBottom | StretchType::NoStretch => {}
         }
         // An icon label that does not stretch with its container is printed as tall as it
         // asked to be, even when that is less than its designed height: JasperReports gives
@@ -2187,6 +2376,15 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                         m.children = Some(layout_elements(le, &fields, h, None)?);
                     }
                 }
+                // A frame its container stretched taller than its content stretches the children
+                // that follow its height, and moves those fixed to its bottom
+                // (JRFillFrame.stretchElementToHeight): they are laid out again for that height.
+                // Subreports, tables, lists and crosstabs are not filled a second time.
+                if frame_split.is_none() && m.icon_label.is_none() && h > natural[i] + 1e-3 && follows_frame_height(children) {
+                    let (top, bottom) = (boxed.padding.top, boxed.padding.bottom);
+                    le.min_height = (h - top - bottom).max(0.0);
+                    m.children = Some(layout_elements(le, children, (el.height - top - bottom).max(0.0), None)?);
+                }
                 let frame_box = frame_split.as_ref().map(|f| f.1).unwrap_or(*boxed);
                 let mark = open_mark(&mut out.items, el, Shape::Frame, Some(frame_box), x, y, w, h);
                 if el.mode == Mode::Opaque {
@@ -2362,6 +2560,31 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
     }
     if let Some(last) = elements.len().checked_sub(1) {
         rebox(&mut rest[boxed_from.0..], &mut reprint[boxed_from.1..], boxes[last], &measured[last]);
+    }
+    // 4b. Where the band continues, an element group is still measured against all of its
+    // elements as designed, those already printed in full included (JasperReports keeps them,
+    // not to be printed): they go along as placeholders.
+    left.push((rest.len(), reprint.len()));
+    if limit.is_some() && !rest.is_empty() {
+        let followed: Vec<String> = rest
+            .iter()
+            .chain(reprint.iter())
+            .filter_map(|e| {
+                let (path, bottom, _) = crate::model::element_group(e.key.as_deref());
+                let follows = match e.stretch_type {
+                    StretchType::RelativeToTallestObject => true,
+                    StretchType::ContainerBottom => bottom,
+                    _ => false,
+                };
+                follows.then(|| path.to_string())
+            })
+            .collect();
+        for (i, el) in elements.iter().enumerate() {
+            let continues = left[i] != left[i + 1];
+            if !continues && followed.iter().any(|g| in_group(groups[i].0, g)) {
+                rest.push(placeholder(el));
+            }
+        }
     }
     if limit.is_some() {
         if !rest.is_empty() {

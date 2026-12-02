@@ -51,13 +51,25 @@ pub fn fill_columns<'a>(
     Ok(out)
 }
 
-/// The cell element placed at (x, y), `width` wide. When a column group prints narrower than
-/// designed, its cell's children are scaled like Jasper's `scaleCellElement`.
-fn place(cell: &TableCell, designed_width: f32, width: f32, x: f32, y: f32) -> Element {
+/// How many rows a cell spans (`rowSpan`, which the parser keeps as the group `/spanN` of the
+/// cell's element).
+fn row_span(cell: &TableCell) -> usize {
+    let (path, _, _) = element_group(cell.element.key.as_deref());
+    path.strip_prefix("/span").and_then(|n| n.parse().ok()).unwrap_or(1)
+}
+
+/// The cell element placed at (x, y), `width` wide, in the element group of the band row it
+/// ends in (`row`: JasperReports' TableReport puts the cells of each row in a group of their
+/// own, ReportBandInfo.getRowElementGroup, so each row grows with its own tallest cell). When a
+/// column group prints narrower than designed, its cell's children are scaled like Jasper's
+/// `scaleCellElement`.
+fn place(cell: &TableCell, designed_width: f32, width: f32, x: f32, y: f32, row: usize) -> Element {
     let mut el = cell.element.clone();
     el.x = x;
     el.y = y;
     el.width = width;
+    let bottom = element_group(el.key.as_deref()).1;
+    el.key = with_element_group(el.key.as_deref(), &format!("/{row}"), bottom);
     if width != designed_width && designed_width > 0.0 {
         let scale = |e: &mut Element| {
             e.x = (e.x * width / designed_width).floor();
@@ -77,43 +89,48 @@ fn place(cell: &TableCell, designed_width: f32, width: f32, x: f32, y: f32) -> E
 
 type CellOf<'c> = dyn Fn(&TableColumn) -> Option<&TableCell> + 'c;
 
-/// Headers and detail: a group's cell, then its columns below it.
-fn forward(col: &FillColumn, cell_of: &CellOf, x: &mut f32, y: f32, out: &mut Vec<Element>) {
+/// Headers and detail: a group's cell, then its columns below it. `level` is the band row the
+/// column starts in; a cell belongs to the row it ends in.
+fn forward(col: &FillColumn, cell_of: &CellOf, x: &mut f32, y: f32, level: usize, out: &mut Vec<Element>) {
     if col.column.is_group {
-        let mut sub_y = y;
+        let (mut sub_y, mut sub_level) = (y, level);
         if let Some(cell) = cell_of(col.column) {
-            out.push(place(cell, col.column.width, col.width, *x, y));
+            out.push(place(cell, col.column.width, col.width, *x, y, level + row_span(cell) - 1));
             sub_y += cell.height;
+            sub_level += row_span(cell);
         }
         for sub in &col.children {
-            forward(sub, cell_of, x, sub_y, out);
+            forward(sub, cell_of, x, sub_y, sub_level, out);
         }
     } else {
         if let Some(cell) = cell_of(col.column) {
-            out.push(place(cell, col.column.width, col.width, *x, y));
+            out.push(place(cell, col.column.width, col.width, *x, y, level + row_span(cell) - 1));
         }
         *x += col.column.width;
     }
 }
 
-/// Footers: a group's columns first, then the group's cell below the tallest of them.
+/// Footers: a group's columns first, then the group's cell below the tallest of them. Rows
+/// count from the bottom here (TableReport.ReverseReportBandCreator).
 /// Returns the y below what was placed.
-fn reverse(col: &FillColumn, cell_of: &CellOf, x: &mut f32, y: f32, out: &mut Vec<Element>) -> f32 {
+fn reverse(col: &FillColumn, cell_of: &CellOf, x: &mut f32, y: f32, level: usize, out: &mut Vec<Element>) -> f32 {
     if col.column.is_group {
         let start_x = *x;
         let mut bottom = y;
+        let cell = cell_of(col.column);
+        let span = cell.map_or(0, row_span);
         for sub in &col.children {
-            bottom = bottom.max(reverse(sub, cell_of, x, y, out));
+            bottom = bottom.max(reverse(sub, cell_of, x, y, level + span, out));
         }
-        if let Some(cell) = cell_of(col.column) {
-            out.push(place(cell, col.column.width, col.width, start_x, bottom));
+        if let Some(cell) = cell {
+            out.push(place(cell, col.column.width, col.width, start_x, bottom, level + span - 1));
             bottom += cell.height;
         }
         bottom
     } else {
         let mut bottom = y;
         if let Some(cell) = cell_of(col.column) {
-            out.push(place(cell, col.column.width, col.width, *x, y));
+            out.push(place(cell, col.column.width, col.width, *x, y, level + row_span(cell) - 1));
             bottom += cell.height;
         }
         *x += col.column.width;
@@ -130,9 +147,9 @@ fn band(columns: &[FillColumn], cell_of: &CellOf, bottom_up: bool, tag: Tag) -> 
     let mut x = 0.0;
     for col in columns {
         if bottom_up {
-            reverse(col, cell_of, &mut x, 0.0, &mut elements);
+            reverse(col, cell_of, &mut x, 0.0, 0, &mut elements);
         } else {
-            forward(col, cell_of, &mut x, 0.0, &mut elements);
+            forward(col, cell_of, &mut x, 0.0, 0, &mut elements);
         }
     }
     let height = elements.iter().map(|e| e.y + e.height).fold(0.0, f32::max);
@@ -199,7 +216,7 @@ pub fn report(table: &TableElement, columns: &[FillColumn], width: f32) -> Repor
         height: cell.height,
         split_type: SplitType::Prevent,
         print_when: None,
-        elements: vec![place(cell, width, width, 0.0, 0.0)],
+        elements: vec![place(cell, width, width, 0.0, 0.0, 0)],
     });
 
     Report {

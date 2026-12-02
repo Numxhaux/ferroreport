@@ -6,6 +6,36 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 
 ## Unreleased
 
+- Stretch types follow JasperReports 6.20.6 and 7.1.1 (#165, #114), measured on small
+  templates with every stretch type beside stretching texts, in bands and frames, with gaps to
+  the bottom, element groups (nested too), floating elements, blank elements that give their
+  space back, a band that goes on to the next page and table headers and footers:
+  - `ContainerBottom` keeps the distance from the element's bottom to its band's or frame's
+    bottom that it was designed with; it went down to the bottom (a rectangle designed 4 points
+    above the end of its band ended 4 points too low, 71 points tall instead of 67).
+  - `RelativeToTallestObject` and `ElementGroupHeight` grow by what their own element group
+    grew (the innermost `<elementGroup>` around them, or else the elements of their band or
+    frame together), no longer by what the band grew; `ElementGroupBottom` ends that much below
+    where it was designed to end (it was read as `ContainerBottom`). They grow before the band's
+    height is known and push down what floats below them. Where a band goes on to the next page,
+    a group is still measured against all of its elements as designed. JasperReports' stretch
+    sample (StretchReport) draws its outlines beside their own text, no longer all down to the
+    bottom of the band: its worst page went from 12.2% to 9.4% off against 7.1.1, every page
+    closer than before.
+  - A frame stretched by its band or group stretches its children that follow its height or
+    bottom (`ContainerHeight`, `RelativeToBandHeight`, `ContainerBottom`) and moves those fixed
+    to its bottom; they kept their own height. Subreports, tables, lists and crosstabs inside
+    such a frame are not filled a second time, and keep their height.
+  - Tables: each row of a table band grows with its own tallest cell, as JasperReports puts the
+    cells that end in each row (`rowSpan` counted) in an element group of their own. The
+    columns under a column group end level with the columns that span both header rows; they
+    ended up to 6 points lower. TaggedPdfA1Report and AccessibleReport, page 2: 4.8% and 4.0%
+    off against 7.1.1 before, 0.3% and 0.2% now.
+
+  All 69 fixtures render byte for byte as before. `Element::key` of an element read inside an
+  `<elementGroup>`, or with `ElementGroupBottom`, now starts with the new marker
+  `model::ELEMENT_GROUP` and the element's group, its own key after it (as table and list
+  components with a box carry `model::COMPONENT_BOX`).
 - Locales: tags are read without regard to case or separator, as Java reads them: `ES`, `es-es`
   and `DE-ch` format as `es`, `es_ES` and `de_CH` (`de-ch` formatted as `de_DE` and `ES` as
   `en_US` before). Thanks to @abhicodes-007 (#162).
