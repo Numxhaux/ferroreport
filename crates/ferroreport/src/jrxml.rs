@@ -1201,17 +1201,29 @@ impl Parser {
     }
 
     /// A cell becomes a frame with the cell's style and box, holding the cell's elements, as in
-    /// Jasper's `TableReport.createCell`. A cell holding only a text element that fills it,
-    /// with no box and no background of its own, is that text element (`createCellElement`).
+    /// Jasper's `TableReport.createCell`: it floats, and ends as far below where it was designed
+    /// to end as its row grew (ElementGroupBottom). A cell holding only a text element that
+    /// fills it, with no box and no background of its own, is that text element, which grows
+    /// with its row (ElementGroupHeight, `createCellElement`). The cell's `rowSpan` goes along
+    /// as the element's group (`/span2`, see model::ELEMENT_GROUP) until the table's bands put
+    /// each cell in the group of the row it ends in (crate::table).
     fn table_cell(&mut self, c: &Node, width: f32) -> Result<TableCell> {
         let height = c.attr("height").map(|h| parse_f32(h, "cell height")).transpose()?.unwrap_or(0.0);
+        let span = c.attr("rowSpan").and_then(|s| s.trim().parse::<u32>().ok()).filter(|s| *s > 1);
+        let spanning = |mut el: Element| {
+            if let Some(span) = span {
+                let bottom = element_group(el.key.as_deref()).1;
+                el.key = with_element_group(el.key.as_deref(), &format!("/span{span}"), bottom);
+            }
+            el
+        };
         let mut re_attrs = vec![
             ("x".to_string(), "0".to_string()),
             ("y".to_string(), "0".to_string()),
             ("width".to_string(), width.to_string()),
             ("height".to_string(), height.to_string()),
             ("positionType".to_string(), "Float".to_string()),
-            ("stretchType".to_string(), "RelativeToTallestObject".to_string()),
+            ("stretchType".to_string(), "ElementGroupBottom".to_string()),
         ];
         if let Some(style) = c.attr("style") {
             re_attrs.push(("style".to_string(), style.to_string()));
@@ -1230,11 +1242,13 @@ impl Parser {
                 if fills && no_box && cell_transparent && matches!(only.kind, ElementKind::Text(_)) {
                     let mut el = only.clone();
                     el.stretch_type = StretchType::RelativeToTallestObject;
-                    return Ok(TableCell { height, element: el });
+                    // Its own ElementGroupBottom, if it had one, is now ElementGroupHeight.
+                    el.key = with_element_group(el.key.as_deref(), "", false);
+                    return Ok(TableCell { height, element: spanning(el) });
                 }
             }
         }
-        Ok(TableCell { height, element: frame })
+        Ok(TableCell { height, element: spanning(frame) })
     }
 
     fn variable(&self, v: &Node) -> Result<Variable> {
@@ -1906,21 +1920,32 @@ impl Parser {
             "genericElement",
         ];
         let mut out = Vec::new();
-        for c in &container.children {
+        // Element groups are flattened into their container; each element in one keeps the
+        // path of its groups in its key (model::ELEMENT_GROUP), for the stretch types that
+        // follow a group. A group is named by its place among its container's children.
+        let group = |out: &mut Vec<Element>, index: usize, members: Vec<Element>| {
+            for mut el in members {
+                let (path, bottom, _) = element_group(el.key.as_deref());
+                el.key = with_element_group(el.key.as_deref(), &format!("/{index}{path}"), bottom);
+                out.push(el);
+            }
+        };
+        for (index, c) in container.children.iter().enumerate() {
             let kind = if c.name == "element" {
                 c.attr("kind").unwrap_or("unknown")
             } else if ELEMENT_TAGS.contains(&c.name.as_str()) || c.name.ends_with("Chart") || c.name.ends_with("Chart3D") {
                 c.name.as_str()
             } else if c.name == "elementGroup" {
-                // Element groups only affect stretch dependencies; flatten them.
-                out.extend(self.elements(c)?);
+                let members = self.elements(c)?;
+                group(&mut out, index, members);
                 continue;
             } else {
                 continue;
             };
             if kind == "elementGroup" {
-                // JRXML 7 element groups, flattened like JRXML 6 ones.
-                out.extend(self.elements(c)?);
+                // JRXML 7 element groups, read like JRXML 6 ones.
+                let members = self.elements(c)?;
+                group(&mut out, index, members);
                 continue;
             }
             if kind == "chart" {
@@ -2017,7 +2042,8 @@ impl Parser {
                 .find(|p| p.attr("name") == Some("net.sf.jasperreports.export.accessibility.tag"))
                 .and_then(|p| p.attr("value").map(str::to_string).or_else(|| Some(p.text.clone())))
                 .and_then(|v| Tag::parse(&v)),
-            key: re.attr("key").map(str::to_string),
+            // ElementGroupBottom is ContainerBottom with the group's growth (model::ELEMENT_GROUP).
+            key: with_element_group(re.attr("key"), "", re.attr("stretchType") == Some("ElementGroupBottom")),
             x: num("x")?,
             y: num("y")?,
             width: num("width")?,
@@ -2030,7 +2056,9 @@ impl Parser {
             },
             stretch_type: match re.attr("stretchType") {
                 // JasperReports 6.10 renamed RelativeToBandHeight and RelativeToTallestObject
-                // (ContainerHeight, ElementGroupHeight); both names mean the same.
+                // (ContainerHeight, ElementGroupHeight); both names mean the same. It added
+                // ContainerBottom and ElementGroupBottom: the element keeps the distance from
+                // its bottom to the container's or group's bottom.
                 Some("RelativeToBandHeight" | "ContainerHeight") => StretchType::ContainerHeight,
                 Some("RelativeToTallestObject" | "ElementGroupHeight") => StretchType::RelativeToTallestObject,
                 Some("ContainerBottom" | "ElementGroupBottom") => StretchType::ContainerBottom,
