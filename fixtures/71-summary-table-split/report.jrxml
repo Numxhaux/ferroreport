@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<jasperReport xmlns="http://jasperreports.sourceforge.net/jasperreports" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:jr="http://jasperreports.sourceforge.net/jasperreports/components" name="summary_table_split" pageWidth="420" pageHeight="360" columnWidth="380" leftMargin="20" rightMargin="20" topMargin="20" bottomMargin="20">
+	<!-- A summary whose table and list are longer than the page: they go on over the next
+	     pages, as in a detail band. The summary starts on the first page under the detail;
+	     the pages it continues on have no page header or footer (no
+	     isSummaryWithPageHeaderAndFooter). -->
+	<style name="Base" isDefault="true" fontName="DejaVu Sans" fontSize="9"/>
+	<style name="Head" mode="Opaque" backcolor="#DDDDDD" fontSize="9" isBold="true"/>
+	<subDataset name="items">
+		<field name="name" class="java.lang.String"/>
+		<field name="qty" class="java.lang.Integer"/>
+	</subDataset>
+	<field name="title" class="java.lang.String"/>
+	<field name="items" class="java.util.List"/>
+	<field name="notes" class="java.util.List"/>
+	<title>
+		<band height="24">
+			<textField><reportElement x="0" y="0" width="380" height="20"/><textElement><font size="13" isBold="true"/></textElement><textFieldExpression><![CDATA[$F{title}]]></textFieldExpression></textField>
+		</band>
+	</title>
+	<pageHeader>
+		<band height="16">
+			<staticText><reportElement x="0" y="0" width="380" height="14"/><textElement textAlignment="Right"><font size="8" isItalic="true"/></textElement><text><![CDATA[Page header]]></text></staticText>
+		</band>
+	</pageHeader>
+	<detail>
+		<band height="40">
+			<staticText><reportElement x="0" y="0" width="380" height="36"/><box><pen lineWidth="0.5"/></box><text><![CDATA[The detail band: one record. The summary below holds a table of 30 rows and a list of 24.]]></text></staticText>
+		</band>
+	</detail>
+	<pageFooter>
+		<band height="18">
+			<textField><reportElement x="0" y="4" width="380" height="14"/><textElement textAlignment="Right"><font size="8"/></textElement><textFieldExpression><![CDATA["Page " + $V{PAGE_NUMBER}]]></textFieldExpression></textField>
+		</band>
+	</pageFooter>
+	<summary>
+		<band height="160">
+			<staticText><reportElement x="0" y="0" width="380" height="14"/><textElement><font isBold="true"/></textElement><text><![CDATA[Summary: a table of every item]]></text></staticText>
+			<componentElement>
+				<reportElement x="10" y="16" width="260" height="50"/>
+				<jr:table>
+					<datasetRun subDataset="items"><dataSourceExpression><![CDATA[new net.sf.jasperreports.engine.data.JRMapCollectionDataSource($F{items})]]></dataSourceExpression></datasetRun>
+					<jr:column width="170">
+						<jr:columnHeader height="18"><staticText><reportElement x="0" y="0" width="170" height="18" style="Head"/><box leftPadding="4"/><textElement verticalAlignment="Middle"/><text><![CDATA[Item]]></text></staticText></jr:columnHeader>
+						<jr:detailCell height="15"><textField><reportElement x="0" y="0" width="170" height="15"/><box leftPadding="4"><bottomPen lineWidth="0.25"/></box><textFieldExpression><![CDATA[$F{name}]]></textFieldExpression></textField></jr:detailCell>
+					</jr:column>
+					<jr:column width="90">
+						<jr:columnHeader height="18"><staticText><reportElement x="0" y="0" width="90" height="18" style="Head"/><box rightPadding="4"/><textElement textAlignment="Right" verticalAlignment="Middle"/><text><![CDATA[Qty]]></text></staticText></jr:columnHeader>
+						<jr:detailCell height="15"><textField><reportElement x="0" y="0" width="90" height="15"/><box rightPadding="4"><bottomPen lineWidth="0.25"/></box><textElement textAlignment="Right"/><textFieldExpression><![CDATA[$F{qty}]]></textFieldExpression></textField></jr:detailCell>
+					</jr:column>
+				</jr:table>
+			</componentElement>
+			<staticText><reportElement positionType="Float" x="0" y="74" width="380" height="14"/><textElement><font isBold="true"/></textElement><text><![CDATA[A list of notes, under the table:]]></text></staticText>
+			<componentElement>
+				<reportElement positionType="Float" x="10" y="90" width="300" height="40"/>
+				<jr:list printOrder="Vertical">
+					<datasetRun subDataset="items"><dataSourceExpression><![CDATA[new net.sf.jasperreports.engine.data.JRMapCollectionDataSource($F{notes})]]></dataSourceExpression></datasetRun>
+					<jr:listContents height="16" width="300">
+						<textField><reportElement x="6" y="1" width="200" height="14"/><textFieldExpression><![CDATA[$F{name}]]></textFieldExpression></textField>
+						<textField><reportElement x="210" y="1" width="80" height="14"/><textElement textAlignment="Right"/><textFieldExpression><![CDATA[$F{qty}]]></textFieldExpression></textField>
+					</jr:listContents>
+				</jr:list>
+			</componentElement>
+			<staticText><reportElement positionType="Float" x="0" y="140" width="380" height="14"/><textElement textAlignment="Center"/><text><![CDATA[The end of the summary]]></text></staticText>
+		</band>
+	</summary>
+</jasperReport>
