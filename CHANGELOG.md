@@ -31,6 +31,14 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
   `LLLL` anywhere, use the standalone month names, as Java does: `sept.` for es_CL and es_CO,
   `Setiembre` and `Set.` for es_PE and es_UY, and `Jan`, `Mär`, `Jun`, `Sep` for German (`Jan.`,
   `März`, `Juni`, `Sept.` before, which `d MMM` and `MMM yyyy` keep) (#138).
+- Locales: a tag written with another locale's data takes its own currency sign, as Java 21
+  gives it, instead of the other locale's: `¤` is `Kz` for `pt_AO`, `MTn` for `pt_MZ` and a
+  zero-width space (U+200B) for `pt_CV` (they were `€`, from pt_PT), `￥` for `ja_JP` and `£` for
+  `en_GB` (they were `$`, from en_US), `JPY` for `es_JP` (it was `¤`). A tag without a country,
+  or with one that has no currency, takes `¤`: `en` and `ja` wrote `$`, `fr_150` wrote `€`.
+  Separators, digits and the locales that have data of their own are unchanged. The signs come
+  from the JDK, for every language Java 21.0.13 has and an unknown one, with every two-letter
+  and three-digit region: 390,741 tags, each checked against Java (#161).
 - Locales: tags are read without regard to case or separator, as Java reads them: `ES`, `es-es`
   and `DE-ch` format as `es`, `es_ES` and `de_CH` (`de-ch` formatted as `de_DE` and `ES` as
   `en_US` before). Thanks to @abhicodes-007 (#162).
