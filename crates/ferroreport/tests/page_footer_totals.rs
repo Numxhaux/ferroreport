@@ -242,7 +242,8 @@ fn subreport_page_and_column_variables_start_again_in_each_column() {
 #[test]
 fn table_page_totals_start_again_on_every_page() {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/73-page-reset-totals");
-    let fixture = std::fs::read_to_string(dir.join("report.jrxml")).unwrap();
+    // Git may check the fixture out with CRLF line ends (Windows).
+    let fixture = std::fs::read_to_string(dir.join("report.jrxml")).unwrap().replace("\r\n", "\n");
     // The table alone, with a page header on one page only.
     let (from, to) = (fixture.find("<band height=\"40\">\n\t\t\t<subreport>").unwrap(), fixture.find("</detail>").unwrap());
     let table_only = format!("{}{}", &fixture[..from], &fixture[to..]);
