@@ -21,6 +21,34 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
   `pdftoppm` cannot read, say) is listed under "Failed templates" instead of losing the whole
   report, and a release that lacks `SHA256SUMS`, the archive for this platform or the binary in
   it is named in the error.
+- Locales: Japanese, `ja` and `ja_JP` (the new `locale::JA` and `locale::JA_JP`), with Java 21's
+  data instead of en_US's: month names `1月` to `12月`, day names `土曜日` and `土`, `午前`/`午後`,
+  `2026/09/05 14:07` for a date without a pattern and `10:30:15 UTC` for `TIME()`. Other `ja_`
+  tags (`ja_US`) are written as `ja`, as in Java. British English (`Sept`, `05/09/2026, 14:07`)
+  comes with the English regions below. All 1,677 `ja` tags were compared with Java 21.0.13
+  (numbers, dates, `TIME()`, `DATERANGE("WEEK")`); ja and ja_JP match on every value, the other
+  tags on everything but the first day of the week of some regions (#190).
+- Locales: the English regions are written with Java's data for each instead of en_US's:
+  separators and grouping (`-1.234.567,50 €` for en_DE, en_AT, en_NL, en_BE, en_DK and en_SI,
+  `-1’234’567.50 CHF` for en_CH, a no-break space between groups for en_FI, en_SE and en_ZA),
+  `Sept` for September's short name (`June` and `July` too in en_AU), `am`/`pm` (`a.m.`/`p.m.` in
+  en_CA and en_IE), the short date and time of a date without a pattern (`05/09/2026, 14:07` for
+  en_GB, `2026-09-05, 14:07` for en_SE), `TIME()` without a pattern and the first day of
+  `DATERANGE("WEEK")` (Monday in en_GB, Saturday in en_AE). The new `locale::EN_GB` formats en_GB
+  and the regions Java writes as it (en_150, en_IM, en_NG...). Generated with Java 21.0.13 for its
+  107 `en` locales; every one of them now prints what Java prints (6 number patterns on 4 values,
+  11 date formats on 12 dates, `TIME()` and `DATERANGE("WEEK")`), and so do the 1,570 other `en`
+  tags checked (every two-letter and three-digit region), except the first day of the week of the
+  regions Java has no English data for (en_FR starts on Sunday, as en_US, Java on Monday) (#183).
+- Locales: Portuguese tags Java has no data for (`pt_US`, `pt_ES`, `pt_JP`...) are written with
+  `pt`'s data, Brazil's, as Java writes them: `-1.234.567,50`, `sáb. 5 set. 2026`, `2:07 PM`
+  (they took pt_PT's: `-1 234 567,50`, `sábado`, `2:07 da tarde`). pt_AO, pt_CH, pt_CV, pt_GQ,
+  pt_GW, pt_LU, pt_MZ, pt_ST, pt_TL and pt_FR, whose data in Java is Portugal's, keep pt_PT's.
+  `pt_MO` has its own data: pt_PT's with a 12-hour clock in the short date and time
+  (`05/09/26, 2:07 da tarde`) and in `TIME()`. All 1,677 `pt` tags (every two-letter and
+  three-digit region) were compared with Java 21.0.13: numbers, dates, `TIME()` and
+  `DATERANGE("WEEK")`; the one difference left is the first day of the week of a tag formatted
+  with another's data (pt_AO starts on Sunday, as pt_PT, where Java starts on Monday) (#182).
 
 ## 1.5.0
 

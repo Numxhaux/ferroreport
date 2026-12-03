@@ -2,6 +2,7 @@
 
 mod currency;
 pub mod date;
+pub(crate) mod english;
 pub mod locale;
 mod locale_names;
 pub mod message;
@@ -15,6 +16,9 @@ use crate::value::Value;
 /// Formats a value for display in a text field, applying `pattern` when given.
 /// `DateFormat.getDateTimeInstance(SHORT, SHORT)` on Java 21.
 pub fn short_date_time(locale: &Locale) -> &'static str {
+    if let Some(formats) = english::formats(locale.tag) {
+        return formats.short_date_time;
+    }
     match locale.tag {
         "fr_BE" => "d/MM/yy HH:mm",
         "fr_CA" => "y-MM-dd HH 'h' mm",
@@ -24,9 +28,11 @@ pub fn short_date_time(locale: &Locale) -> &'static str {
         t if t == "fr" || t.starts_with("fr_") => "dd/MM/y HH:mm",
         "pt" | "pt_BR" => "dd/MM/y HH:mm",
         "pt_PT" => "dd/MM/yy, HH:mm",
+        "pt_MO" => "dd/MM/yy, h:mm\u{202F}a",
         "it" | "it_IT" => "dd/MM/yy, HH:mm",
         "it_CH" => "dd.MM.yy, HH:mm",
         t if t.starts_with("de") => "dd.MM.yy, HH:mm",
+        "ja" | "ja_JP" => "y/MM/dd H:mm",
         "es_DO" | "es_VE" | "es_PH" => "d/M/yy, h:mm\u{202F}a",
         "es_CO" => "d/MM/yy, h:mm\u{202F}a",
         "es_PA" | "es_PR" => "MM/dd/yy, h:mm\u{202F}a",
