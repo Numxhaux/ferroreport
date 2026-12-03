@@ -766,7 +766,7 @@ std::fs::write("invoice.pdf", pdf)?;</pre>
         subreport expression. ferroreport looks for them in the template's folder, then in the resource folders you add, then among the
         resources you pass in memory. A path can never leave those folders, and remote URLs are not fetched.</p>
       <p>Images are PNG, JPEG, GIF (its first picture, with its transparent color), TIFF (its first page: gray, RGB, palette, CMYK or YCbCr;
-        uncompressed, PackBits, LZW, Deflate, JPEG or CCITT Group 4, as scans and signatures are often kept), WebP (lossy or lossless, with its transparency; the first frame of an animation) or SVG. They can also come from the data: a <code>byte[]</code> field with base64 content, or a string field with a
+        uncompressed, PackBits, LZW, Deflate, JPEG (old-style too) or CCITT Group 3 or 4 fax, as scans and signatures are often kept), WebP (lossy or lossless, with its transparency; the first frame of an animation) or SVG. They can also come from the data: a <code>byte[]</code> field with base64 content, or a string field with a
         base64 expression.</p>
       <p>A subreport gets its rows from a nested array in the parent row:</p>
 <pre data-lang="json xml"># Parent row

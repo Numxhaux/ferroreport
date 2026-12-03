@@ -538,13 +538,19 @@ fn tiff_error(e: tiff::TiffError) -> Error {
     }
 }
 
-fn tiff_decoder(bytes: &[u8]) -> Result<tiff::decoder::Decoder<std::io::Cursor<&[u8]>>> {
-    // No buffer bigger than an image of the largest size allowed, in 8-bit RGBA, and the
-    // decoder's own small limits on the directory's values.
+/// No buffer bigger than an image of the largest size allowed, in 8-bit RGBA, and the
+/// decoder's own small limits on the directory's values.
+fn tiff_limits() -> tiff::decoder::Limits {
     let mut limits = tiff::decoder::Limits::default();
     limits.decoding_buffer_size = (MAX_PIXELS * 4) as usize;
     limits.intermediate_buffer_size = limits.intermediate_buffer_size.min(limits.decoding_buffer_size);
-    Ok(tiff::decoder::Decoder::new(std::io::Cursor::new(bytes)).map_err(tiff_error)?.with_limits(limits))
+    limits
+}
+
+type TiffDecoder<'a> = tiff::decoder::Decoder<std::io::Cursor<&'a [u8]>>;
+
+fn tiff_decoder(bytes: &[u8]) -> Result<TiffDecoder<'_>> {
+    Ok(tiff::decoder::Decoder::new(std::io::Cursor::new(bytes)).map_err(tiff_error)?.with_limits(tiff_limits()))
 }
 
 /// The first image of a TIFF file, as JasperReports (Java's image I/O) shows it: gray, RGB,
@@ -562,6 +568,11 @@ fn read_tiff(bytes: &[u8], id: usize) -> Result<ImageData> {
     use tiff::tags::Tag;
     use tiff::ColorType;
     let mut decoder = tiff_decoder(bytes)?;
+    match decoder.find_tag_unsigned::<u16>(Tag::Compression).map_err(tiff_error)? {
+        Some(compression @ (2 | 3)) => return read_fax_tiff(&mut decoder, bytes, id, compression),
+        Some(6) => return read_old_jpeg_tiff(&mut decoder, bytes, id),
+        _ => {}
+    }
     let photometric = decoder.find_tag_unsigned::<u16>(Tag::PhotometricInterpretation).map_err(tiff_error)?;
     // What the samples after the color ones are: 1 premultiplied alpha, 2 alpha, 0 unknown.
     let extra = decoder.find_tag_unsigned_vec::<u16>(Tag::ExtraSamples).map_err(tiff_error)?.unwrap_or_default();
@@ -601,17 +612,13 @@ fn read_tiff(bytes: &[u8], id: usize) -> Result<ImageData> {
     if !matches!(bits, 1 | 2 | 4 | 8 | 16 | 32 | 64) {
         return Err(Error::Unsupported(format!("TIFF: {bits}-bit samples")));
     }
-    // The decoder (0.11) gets the size of the tiles of the second and later planes wrong when
-    // the tiles do not fill the image's last row, and stops on an assertion: refused before.
     let planar = decoder.find_tag_unsigned::<u16>(Tag::PlanarConfiguration).map_err(tiff_error)? == Some(2);
-    if planar && decoder.get_chunk_type() == tiff::decoder::ChunkType::Tile {
-        let tile_length = decoder.find_tag_unsigned::<u32>(Tag::TileLength).map_err(tiff_error)?.unwrap_or(0);
-        if tile_length == 0 || height % tile_length != 0 {
-            return Err(Error::Unsupported("TIFF: tiles in separate color planes that overhang the image".into()));
-        }
-    }
     let mut buf = DecodingResult::U8(Vec::new());
-    let layout = decoder.read_image_to_buffer(&mut buf).map_err(tiff_error)?;
+    let layout = if planar && decoder.get_chunk_type() == tiff::decoder::ChunkType::Tile {
+        read_planar_tiles(&mut decoder, &mut buf, (width, height), n, bits)?
+    } else {
+        decoder.read_image_to_buffer(&mut buf).map_err(tiff_error)?
+    };
     let (w, h) = (width as usize, height as usize);
     let px = w * h;
     // Every sample in 8 bits; samples of fewer bits keep their level (0 to 2^bits - 1).
@@ -721,6 +728,439 @@ fn read_tiff(bytes: &[u8], id: usize) -> Result<ImageData> {
         }
     }
     Ok(ImageData { id, width, height, pixels: Pixels::Raw { samples, gray, alpha } })
+}
+
+/// The samples of a tiled image whose colors are each in their own plane, read tile by tile
+/// into `buf`, plane after plane. The decoder (0.11) reads the whole image wrong when the tiles
+/// overhang the image's bottom edge: it takes the bottom tiles of the second and later planes
+/// for whole tiles and stops on an assertion. The tiles hold whole rows in the file, so each is
+/// read as the decoder sizes it and only the rows and columns inside the image are kept.
+fn read_planar_tiles(
+    decoder: &mut TiffDecoder<'_>,
+    buf: &mut tiff::decoder::DecodingResult,
+    (width, height): (u32, u32),
+    n: usize,
+    bits: u8,
+) -> Result<tiff::decoder::BufferLayoutPreference> {
+    if bits < 8 {
+        return Err(Error::Unsupported(format!("TIFF: {bits}-bit samples in separate planes")));
+    }
+    let short = || Error::Data("TIFF: the image data is cut short".into());
+    let limits = tiff_limits();
+    let layout = decoder.image_buffer_layout().map_err(tiff_error)?;
+    let size = bits as usize / 8;
+    let (w, h) = (width as usize, height as usize);
+    let plane = w * h * size;
+    if layout.planes != n || layout.complete_len < plane * n {
+        return Err(Error::Data("TIFF: the color planes do not match the samples per pixel".into()));
+    }
+    buf.resize_to(&layout, &limits).map_err(tiff_error)?;
+    let (tw, th) = decoder.chunk_dimensions();
+    let (tw, th) = (tw as usize, th as usize);
+    if tw == 0 || th == 0 {
+        return Err(Error::Data("TIFF: tiles of no size".into()));
+    }
+    let across = w.div_ceil(tw);
+    let per_plane = across * h.div_ceil(th);
+    if (decoder.tile_count().map_err(tiff_error)? as usize) < per_plane * n {
+        return Err(short());
+    }
+    let mut whole = buf.as_buffer(0);
+    let out = whole.as_bytes_mut();
+    let mut tile = Vec::new();
+    for p in 0..n {
+        for t in 0..per_plane {
+            let chunk = u32::try_from(p * per_plane + t).map_err(|_| short())?;
+            let tile_layout = decoder.image_chunk_buffer_layout(chunk).map_err(tiff_error)?;
+            if tile_layout.len > limits.decoding_buffer_size {
+                return Err(tiff_error(tiff::TiffError::LimitsExceeded));
+            }
+            tile.clear();
+            tile.resize(tile_layout.len, 0);
+            decoder.read_chunk_bytes(chunk, &mut tile).map_err(tiff_error)?;
+            let stride = tile_layout.row_stride.map_or(0, |s| s.get());
+            let (x, y) = (t % across * tw, t / across * th);
+            let cols = tw.min(w - x) * size;
+            for r in 0..th.min(h - y) {
+                let from = tile.get(r * stride..r * stride + cols).ok_or_else(short)?;
+                let at = p * plane + ((y + r) * w + x) * size;
+                out.get_mut(at..at + cols).ok_or_else(short)?.copy_from_slice(from);
+            }
+        }
+    }
+    Ok(layout)
+}
+
+/// A TIFF compressed as CCITT fax by modified Huffman runs (compression 2) or Group 3 (T.4,
+/// compression 3, one or two-dimensional coding), which the `tiff` crate does not read: its
+/// strips decoded here with the code tables of the `fax` crate. 1-bit gray, as Java's image I/O
+/// reads it: the white runs of the code are 0 bits, white or black by the photometric
+/// interpretation.
+fn read_fax_tiff(decoder: &mut TiffDecoder<'_>, bytes: &[u8], id: usize, compression: u16) -> Result<ImageData> {
+    use tiff::tags::Tag;
+    let bad = || Error::Data("TIFF: the fax data is not valid".into());
+    let (width, height) = decoder.dimensions().map_err(tiff_error)?;
+    if width == 0 || height == 0 || width as u64 * height as u64 > MAX_PIXELS {
+        return Err(Error::Data(format!("TIFF: {width}×{height} pixels is not an image size that is allowed")));
+    }
+    let width = u16::try_from(width).map_err(|_| Error::Unsupported(format!("TIFF: fax pages {width} pixels wide")))?;
+    let tag = |decoder: &mut TiffDecoder<'_>, tag: Tag| decoder.find_tag_unsigned::<u32>(tag).map_err(tiff_error);
+    if tag(decoder, Tag::BitsPerSample)?.unwrap_or(1) != 1 || tag(decoder, Tag::SamplesPerPixel)?.unwrap_or(1) != 1 {
+        return Err(Error::Data("TIFF: fax pages have one 1-bit sample per pixel".into()));
+    }
+    if decoder.get_chunk_type() != tiff::decoder::ChunkType::Strip {
+        return Err(Error::Unsupported("TIFF: fax-compressed tiles".into()));
+    }
+    // 0 bits are white for WhiteIsZero (the fax default), black for BlackIsZero.
+    let zero = match tag(decoder, Tag::PhotometricInterpretation)?.unwrap_or(0) {
+        0 => 255,
+        1 => 0,
+        other => return Err(Error::Unsupported(format!("TIFF: fax pages of photometric interpretation {other}"))),
+    };
+    // T4Options: bit 0 two-dimensional coding, bit 1 uncompressed mode, bit 2 EOLs byte-aligned
+    // (read whether it is set or not).
+    let options = if compression == 3 { tag(decoder, Tag::from_u16_exhaustive(292))?.unwrap_or(0) } else { 0 };
+    if options & 2 != 0 {
+        return Err(Error::Unsupported("TIFF: fax pages with uncompressed mode".into()));
+    }
+    let coding = match compression {
+        2 => FaxCoding::Rle,
+        _ => FaxCoding::T4 { two_d: options & 1 != 0 },
+    };
+    let lsb_first = tag(decoder, Tag::FillOrder)? == Some(2);
+    let rows_per_strip = tag(decoder, Tag::RowsPerStrip)?.unwrap_or(u32::MAX).clamp(1, height) as usize;
+    let offsets = decoder.find_tag_unsigned_vec::<u64>(Tag::StripOffsets).map_err(tiff_error)?.unwrap_or_default();
+    let counts = decoder.find_tag_unsigned_vec::<u64>(Tag::StripByteCounts).map_err(tiff_error)?.unwrap_or_default();
+    let (w, h) = (width as usize, height as usize);
+    let strips = h.div_ceil(rows_per_strip);
+    if offsets.len() < strips || counts.len() < strips {
+        return Err(Error::Data("TIFF: the image data is cut short".into()));
+    }
+    // Grown row by row: a few bytes of a hostile file can claim a large image.
+    let mut samples = Vec::new();
+    let mut data = Vec::new();
+    for s in 0..strips {
+        let start = usize::try_from(offsets[s]).map_err(|_| bad())?;
+        let len = usize::try_from(counts[s]).map_err(|_| bad())?;
+        let strip = bytes
+            .get(start..start.checked_add(len).ok_or_else(bad)?)
+            .ok_or_else(|| Error::Data("TIFF: the image data is cut short".into()))?;
+        data.clear();
+        data.extend(strip.iter().map(|&b| if lsb_first { b.reverse_bits() } else { b }));
+        // The code tables look a few bits ahead: zeros after the end let the last code be read.
+        data.extend_from_slice(&[0; 4]);
+        let rows = rows_per_strip.min(h - s * rows_per_strip);
+        decode_fax(&data, width, rows, coding, |line| {
+            let mut color = zero;
+            let mut x = 0;
+            for &p in line {
+                samples.extend(std::iter::repeat_n(color, p as usize - x));
+                x = p as usize;
+                color = 255 - color;
+            }
+            samples.extend(std::iter::repeat_n(color, w - x));
+        })
+        .ok_or_else(bad)?;
+    }
+    Ok(ImageData { id, width: width as u32, height, pixels: Pixels::Raw { samples, gray: true, alpha: None } })
+}
+
+#[derive(Clone, Copy)]
+enum FaxCoding {
+    /// Modified Huffman runs, each row starting on a byte (TIFF compression 2).
+    Rle,
+    /// T.4: rows after an end-of-line code, each one coded alone (one-dimensional) or, when
+    /// `two_d`, after a bit that says whether it is coded against the row above.
+    T4 { two_d: bool },
+}
+
+/// `rows` rows of fax-coded `data`, each given to `row` as the positions where the color
+/// changes (white first), increasing and inside the row. None when the data is not valid.
+fn decode_fax(data: &[u8], width: u16, rows: usize, coding: FaxCoding, mut row: impl FnMut(&[u16])) -> Option<()> {
+    use fax::BitReader;
+    let mut reader = fax::slice_reader(data);
+    let (mut above, mut line) = (Vec::new(), Vec::new());
+    for _ in 0..rows {
+        match coding {
+            FaxCoding::Rle => {
+                fax_row(&mut reader, width, &mut line)?;
+                let rest = reader.bits_to_byte_boundary();
+                reader.consume(rest).ok()?;
+            }
+            FaxCoding::T4 { two_d } => {
+                // An end-of-line code (eleven 0 bits and a 1) and the fill bits before it, which
+                // no run code begins with.
+                if reader.peek(11)? == 0 {
+                    while reader.peek(1)? == 0 {
+                        reader.consume(1).ok()?;
+                    }
+                    reader.consume(1).ok()?;
+                }
+                let one_d = !two_d || {
+                    let bit = reader.peek(1)?;
+                    reader.consume(1).ok()?;
+                    bit == 1
+                };
+                if one_d {
+                    fax_row(&mut reader, width, &mut line)?;
+                } else {
+                    fax_row_2d(&mut reader, width, &above, &mut line)?;
+                }
+            }
+        }
+        row(&line);
+        std::mem::swap(&mut above, &mut line);
+    }
+    Some(())
+}
+
+/// A color change at `p` (none at the row's end); a change where the last one was cancels it
+/// (a run of no pixels).
+fn fax_change(line: &mut Vec<u16>, p: u32, width: u16) {
+    if p >= width as u32 {
+        return;
+    }
+    if line.last() == Some(&(p as u16)) {
+        line.pop();
+    } else {
+        line.push(p as u16);
+    }
+}
+
+/// A run of white or black: make-up codes (multiples of 64) and a terminating code.
+fn fax_run(reader: &mut impl fax::BitReader, white: bool) -> Option<u32> {
+    let mut sum = 0u32;
+    loop {
+        let n = if white { fax::maps::white::decode(reader)? } else { fax::maps::black::decode(reader)? } as u32;
+        sum += n;
+        if n < 64 {
+            return Some(sum);
+        }
+        if sum > u16::MAX as u32 {
+            return None;
+        }
+    }
+}
+
+/// A row coded alone: runs of white and black in turn, from white.
+fn fax_row(reader: &mut impl fax::BitReader, width: u16, line: &mut Vec<u16>) -> Option<()> {
+    line.clear();
+    let (mut a0, mut white) = (0u32, true);
+    while a0 < width as u32 {
+        a0 += fax_run(reader, white)?;
+        if a0 > width as u32 {
+            return None;
+        }
+        fax_change(line, a0, width);
+        white = !white;
+    }
+    Some(())
+}
+
+/// A row coded against the row above (`above`, its color changes): T.4's two-dimensional
+/// coding, as Group 4 codes every row.
+fn fax_row_2d(reader: &mut impl fax::BitReader, width: u16, above: &[u16], line: &mut Vec<u16>) -> Option<()> {
+    use fax::maps::Mode;
+    line.clear();
+    let w = width as i64;
+    // a0 starts on an imaginary white pixel before the row.
+    let (mut a0, mut white) = (-1i64, true);
+    while a0 < w {
+        // b1: the first change of the row above after a0 to the color opposite a0's (changes at
+        // even places turn black), b2 the next one.
+        let mut i = above.partition_point(|&p| p as i64 <= a0);
+        if (i % 2 == 0) != white {
+            i += 1;
+        }
+        let b1 = above.get(i).map_or(w, |&p| p as i64);
+        let b2 = above.get(i + 1).map_or(w, |&p| p as i64);
+        match fax::maps::mode::decode(reader)? {
+            Mode::Pass => a0 = b2,
+            Mode::Horizontal => {
+                let a1 = a0.max(0) + fax_run(reader, white)? as i64;
+                let a2 = a1 + fax_run(reader, !white)? as i64;
+                if a2 > w {
+                    return None;
+                }
+                fax_change(line, a1 as u32, width);
+                fax_change(line, a2 as u32, width);
+                a0 = a2;
+            }
+            Mode::Vertical(d) => {
+                let a1 = b1 + d as i64;
+                if a1 < a0.max(0) || a1 > w {
+                    return None;
+                }
+                fax_change(line, a1 as u32, width);
+                white = !white;
+                a0 = a1;
+            }
+            Mode::Extension | Mode::EOF => return None,
+        }
+    }
+    Some(())
+}
+
+/// A TIFF compressed with old-style JPEG (compression 6), which the `tiff` crate does not read:
+/// as one JPEG stream for the whole image (named by JPEGInterchangeFormat), or as strips of
+/// scan data whose tables are in the directory (JPEGQTables, JPEGDCTables, JPEGACTables), each
+/// strip given the headers of a baseline JPEG here. Gray or YCbCr.
+fn read_old_jpeg_tiff(decoder: &mut TiffDecoder<'_>, bytes: &[u8], id: usize) -> Result<ImageData> {
+    use tiff::tags::Tag;
+    let short = || Error::Data("TIFF: the image data is cut short".into());
+    let (width, height) = decoder.dimensions().map_err(tiff_error)?;
+    if width == 0
+        || height == 0
+        || width as u64 * height as u64 > MAX_PIXELS
+        || width > u16::MAX as u32
+        || height > u16::MAX as u32
+    {
+        return Err(Error::Data(format!("TIFF: {width}×{height} pixels is not an image size that is allowed")));
+    }
+    if decoder.get_chunk_type() != tiff::decoder::ChunkType::Strip {
+        return Err(Error::Unsupported("TIFF: old-style JPEG tiles".into()));
+    }
+    let tag = |decoder: &mut TiffDecoder<'_>, tag: u16| {
+        decoder.find_tag_unsigned::<u32>(Tag::from_u16_exhaustive(tag)).map_err(tiff_error)
+    };
+    let list = |decoder: &mut TiffDecoder<'_>, tag: u16| {
+        decoder.find_tag_unsigned_vec::<u64>(Tag::from_u16_exhaustive(tag)).map_err(tiff_error).map(Option::unwrap_or_default)
+    };
+    let components: usize = match (tag(decoder, 262)?, tag(decoder, 277)?.unwrap_or(1)) {
+        (Some(1), 1) => 1,
+        (Some(6) | None, 3) => 3,
+        (p, n) => {
+            return Err(Error::Unsupported(format!(
+                "TIFF: old-style JPEG with {n} samples of photometric interpretation {}",
+                p.unwrap_or(0)
+            )))
+        }
+    };
+    let (w, h) = (width as usize, height as usize);
+    let mut samples = Vec::new();
+    if let Some(at) = tag(decoder, 513)? {
+        // One JPEG stream for the whole image.
+        let at = at as usize;
+        let len = tag(decoder, 514)?.map_or(bytes.len().saturating_sub(at), |n| n as usize);
+        let stream = bytes.get(at..at.checked_add(len).ok_or_else(short)?).ok_or_else(short)?;
+        let (jw, jh, pixels) = decode_jpeg_samples(stream, components)?;
+        if jw != w || jh < h {
+            return Err(Error::Unsupported("TIFF: old-style JPEG whose stream is not the whole image".into()));
+        }
+        samples.extend_from_slice(&pixels[..w * h * components]);
+    } else {
+        if tag(decoder, 512)?.unwrap_or(1) != 1 {
+            return Err(Error::Unsupported("TIFF: old-style lossless JPEG".into()));
+        }
+        let (q, dc, ac) = (list(decoder, 519)?, list(decoder, 520)?, list(decoder, 521)?);
+        if q.len() < components || dc.len() < components || ac.len() < components {
+            return Err(Error::Data("TIFF: the old-style JPEG tables are missing".into()));
+        }
+        let (sh, sv) = if components == 3 {
+            match list(decoder, 530)?.as_slice() {
+                [] => (2, 2),
+                [h, v, ..] if matches!(h, 1 | 2 | 4) && matches!(v, 1 | 2 | 4) => (*h as u8, *v as u8),
+                _ => return Err(Error::Data("TIFF: the YCbCr subsampling is not valid".into())),
+            }
+        } else {
+            (1, 1)
+        };
+        let restart = tag(decoder, 515)?.unwrap_or(0);
+        // The headers every strip shares: quantization and Huffman tables, the restart interval.
+        let mut tables = Vec::new();
+        for i in 0..components {
+            let at = q[i] as usize;
+            let table = bytes.get(at..at.checked_add(64).ok_or_else(short)?).ok_or_else(short)?;
+            tables.extend_from_slice(&[0xFF, 0xDB, 0, 67, i as u8]);
+            tables.extend_from_slice(table);
+            for (class, offsets) in [(0u8, &dc), (1, &ac)] {
+                let at = offsets[i] as usize;
+                let counts = bytes.get(at..at.checked_add(16).ok_or_else(short)?).ok_or_else(short)?;
+                let n = counts.iter().map(|&c| c as usize).sum::<usize>();
+                if n > 256 {
+                    return Err(Error::Data("TIFF: an old-style JPEG Huffman table is not valid".into()));
+                }
+                let table = bytes.get(at..at + 16 + n).ok_or_else(short)?;
+                tables.extend_from_slice(&[0xFF, 0xC4]);
+                tables.extend_from_slice(&(19 + n as u16).to_be_bytes());
+                tables.push(class << 4 | i as u8);
+                tables.extend_from_slice(table);
+            }
+        }
+        if restart > 0 {
+            tables.extend_from_slice(&[0xFF, 0xDD, 0, 4]);
+            tables.extend_from_slice(&(restart.min(u16::MAX as u32) as u16).to_be_bytes());
+        }
+        let rows_per_strip = tag(decoder, 278)?.unwrap_or(u32::MAX).clamp(1, height) as usize;
+        let (offsets, counts) = (list(decoder, 273)?, list(decoder, 279)?);
+        let strips = h.div_ceil(rows_per_strip);
+        if offsets.len() < strips || counts.len() < strips {
+            return Err(short());
+        }
+        let mut stream = Vec::new();
+        for s in 0..strips {
+            let rows = rows_per_strip.min(h - s * rows_per_strip);
+            let at = usize::try_from(offsets[s]).map_err(|_| short())?;
+            let len = usize::try_from(counts[s]).map_err(|_| short())?;
+            let data = bytes.get(at..at.checked_add(len).ok_or_else(short)?).ok_or_else(short)?;
+            stream.clear();
+            stream.extend_from_slice(&[0xFF, 0xD8]);
+            stream.extend_from_slice(&tables);
+            // A baseline frame of the strip's rows, and a scan of every component.
+            stream.extend_from_slice(&[0xFF, 0xC0]);
+            stream.extend_from_slice(&(8 + 3 * components as u16).to_be_bytes());
+            stream.push(8);
+            stream.extend_from_slice(&(rows as u16).to_be_bytes());
+            stream.extend_from_slice(&(w as u16).to_be_bytes());
+            stream.push(components as u8);
+            for i in 0..components {
+                let sampling = if i == 0 { sh << 4 | sv } else { 0x11 };
+                stream.extend_from_slice(&[i as u8 + 1, sampling, i as u8]);
+            }
+            stream.extend_from_slice(&[0xFF, 0xDA]);
+            stream.extend_from_slice(&(6 + 2 * components as u16).to_be_bytes());
+            stream.push(components as u8);
+            for i in 0..components {
+                stream.extend_from_slice(&[i as u8 + 1, (i as u8) << 4 | i as u8]);
+            }
+            stream.extend_from_slice(&[0, 63, 0]);
+            stream.extend_from_slice(data);
+            stream.extend_from_slice(&[0xFF, 0xD9]);
+            let (jw, jh, pixels) = decode_jpeg_samples(&stream, components)?;
+            if jw != w || jh != rows {
+                return Err(Error::Data("TIFF: an old-style JPEG strip is not valid".into()));
+            }
+            samples.extend_from_slice(&pixels);
+        }
+    }
+    let samples = if components == 1 {
+        // As other gray TIFFs of 8 bits: linear light, drawn in sRGB.
+        let lut = linear_to_srgb_lut();
+        samples.iter().map(|&v| lut[v as usize]).collect()
+    } else {
+        samples
+    };
+    Ok(ImageData { id, width, height, pixels: Pixels::Raw { samples, gray: components == 1, alpha: None } })
+}
+
+/// The width, height and samples (gray or RGB, as `components` says) of a JPEG stream.
+fn decode_jpeg_samples(stream: &[u8], components: usize) -> Result<(usize, usize, Vec<u8>)> {
+    use zune_jpeg::zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
+    let bad = |e: zune_jpeg::errors::DecodeErrors| Error::Data(format!("TIFF: the JPEG data is not valid ({e})"));
+    let out = if components == 1 { ColorSpace::Luma } else { ColorSpace::RGB };
+    let side = MAX_PIXELS.min(u16::MAX as u64) as usize;
+    let options = DecoderOptions::default().set_max_width(side).set_max_height(side).jpeg_set_out_colorspace(out);
+    let mut jpeg = zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(stream), options);
+    jpeg.decode_headers().map_err(bad)?;
+    let (w, h) = jpeg.dimensions().ok_or_else(|| Error::Data("TIFF: the JPEG data is not valid".into()))?;
+    if w as u64 * h as u64 > MAX_PIXELS {
+        return Err(Error::Data(format!("TIFF: the image is larger than the {MAX_PIXELS} pixels allowed")));
+    }
+    let pixels = jpeg.decode().map_err(bad)?;
+    if pixels.len() < w * h * components {
+        return Err(Error::Data("TIFF: the JPEG data is cut short".into()));
+    }
+    Ok((w, h, pixels))
 }
 
 /// Samples of 1, 2 or 4 bits, each row starting on a new byte, one to a byte.
