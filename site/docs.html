@@ -405,8 +405,9 @@ ferroreport render invoice.jrxml -d rows.json \
         JRXML. Without <code>-o</code> the result goes to standard output. Style templates (<code>.jrtx</code>) convert too.</p>
       <h3 id="migrate">migrate</h3>
       <p>Checks every template of a folder and its subfolders (<code>.jrxml</code> and <code>.ferro</code>) before you move to ferroreport:
-        whether it loads, what it uses, what is not supported yet, and whether it renders with no rows (pictures are looked for next to
-        each template, in its parent folder and in every <code>--resources</code> folder). It prints a line per template and a summary;
+        whether it loads, what it uses, what is not supported yet, and whether it renders with no rows. Pictures, imports, styles and subreports
+        are looked for next to each template, in its parent folder and in every <code>--resources</code> folder, in that order, by every
+        step: the check, <code>--to</code> and both engines of <code>--jasper</code>. It prints a line per template and a summary;
         <code>--report migration.md</code> (or <code>.json</code>) writes every template's result. With <code>--to ferro --out converted/</code>
         (or <code>--to jrxml</code>, for JRXML 7) it also writes each template converted, in the same folders. It exits with 1 when a
         template cannot be loaded, so it can stop a build; with <code>--strict</code> also when one uses something not supported yet,
@@ -427,7 +428,8 @@ ferroreport render invoice.jrxml -d rows.json \
         differs when more than 0.15% of its ink does; the worst page's share is given (and in the report, as <code>worstPage</code> and
         <code>worstPageDiff</code>). Without <code>pdftoppm</code> they are not compared, and the report says so. <code>--keep compared/</code>
         keeps both PDFs and both CSVs of every template, and the diff picture of every page that differs (red: only JasperReports, blue:
-        only ferroreport), to look at side by side. Images, styles and subreports are read from the template's folder; nothing is written there.</p>
+        only ferroreport), to look at side by side. Images, styles and subreports are read from the same folders as the check (the template's, its parent and every
+        <code>--resources</code> folder); nothing is written there.</p>
       <p>Over this project's own test templates, with JasperReports 6.20.6:</p>
 <pre data-lang="console">$ ferroreport migrate fixtures/ --jasper jasperreports-6.20.6/lib --keep compared/
 ✓ fixtures/02-invoice/report.jrxml (JRXML 6)

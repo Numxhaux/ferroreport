@@ -92,8 +92,8 @@
         <li>whether it loads, and if not, why;</li>
         <li>each thing it uses that is not supported yet, in a sentence (for example
           <code>scriptletClass (a Java scriptlet) is not run: expressions that call it fail</code>);</li>
-        <li>whether it renders with no rows (pictures are looked for next to the template, in its parent folder and in every
-          <code>--resources</code> folder);</li>
+        <li>whether it renders with no rows (pictures, imports, styles and subreports are looked for next to the template, in its
+          parent folder and in every <code>--resources</code> folder, the same folders <code>--to</code> and <code>--jasper</code> read);</li>
         <li>a verdict: <em>supported</em>; <em>supported; its rows come from you</em> (its query is HQL, XPath, MDX or another language that is
           not SQL, which ferroreport does not run); <em>partly supported</em>; or <em>cannot be loaded</em>.</li>
       </ul>

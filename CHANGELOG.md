@@ -4,6 +4,16 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 [semantic versioning](https://semver.org); what that covers is in the README under
 [Stability](README.md#stability).
 
+## Unreleased
+
+- `migrate` looks for a template's pictures, imports, styles, subreports and font extensions in
+  the same folders, in the same order, in every step: the template's folder, its parent and every
+  `--resources` folder. Before, the ferroreport render of `--jasper` skipped the parent folder,
+  JasperReports read only the template's folder, and writing a `.ferro` template as JRXML (for
+  `--jasper` and `--to jrxml`) read imports only from below the template's folder, so a template
+  whose resources were in its parent folder or in `--resources` passed the check but was not
+  compared (#157).
+
 ## 1.5.0
 
 **Security:** `ferroreport serve` started with `--db` let a client run SQL of its choosing on the

@@ -406,8 +406,9 @@ ferroreport render invoice.jrxml -d rows.json \
         JRXML. Sin <code>-o</code> el resultado va a la salida estándar. Las plantillas de estilos (<code>.jrtx</code>) también se convierten.</p>
       <h3 id="migrate">migrate</h3>
       <p>Revisa cada plantilla de una carpeta y sus subcarpetas (<code>.jrxml</code> y <code>.ferro</code>) antes de que pases a ferroreport:
-        si carga, qué usa, qué no está soportado todavía, y si se genera sin filas (las imágenes se buscan junto a
-        cada plantilla, en su carpeta superior y en cada carpeta de <code>--resources</code>). Imprime una línea por plantilla y un resumen;
+        si carga, qué usa, qué no está soportado todavía, y si se genera sin filas. Las imágenes, importaciones, estilos y subreportes
+        se buscan junto a cada plantilla, en su carpeta superior y en cada carpeta de <code>--resources</code>, en ese orden, en cada
+        paso: la revisión, <code>--to</code> y los dos motores de <code>--jasper</code>. Imprime una línea por plantilla y un resumen;
         <code>--report migration.md</code> (o <code>.json</code>) escribe el resultado de cada plantilla. Con <code>--to ferro --out converted/</code>
         (o <code>--to jrxml</code>, para JRXML 7) también escribe cada plantilla convertida, en las mismas carpetas. Termina con 1 cuando una
         plantilla no se puede cargar, así que puede detener un build; con <code>--strict</code> también cuando una usa algo que todavía no está soportado,
@@ -428,7 +429,8 @@ ferroreport render invoice.jrxml -d rows.json \
         cuando difiere más del 0,15% de su tinta; se da la proporción de la peor página (y en el informe, como <code>worstPage</code> y
         <code>worstPageDiff</code>). Sin <code>pdftoppm</code> no se comparan, y el informe lo dice. <code>--keep compared/</code> guarda los
         dos PDF y los dos CSV de cada plantilla, y la imagen de diferencias de cada página que difiere (rojo: solo JasperReports, azul: solo
-        ferroreport), para verlos lado a lado. Las imágenes, estilos y subreportes se leen de la carpeta de la plantilla; ahí no se escribe nada.</p>
+        ferroreport), para verlos lado a lado. Las imágenes, estilos y subreportes se leen de las mismas carpetas que en la revisión (la de la plantilla, su carpeta
+        superior y cada carpeta de <code>--resources</code>); ahí no se escribe nada.</p>
       <p>Sobre las plantillas de prueba de este proyecto, con JasperReports 6.20.6:</p>
 <pre data-lang="console">$ ferroreport migrate fixtures/ --jasper jasperreports-6.20.6/lib --keep compared/
 ✓ fixtures/02-invoice/report.jrxml (JRXML 6)
