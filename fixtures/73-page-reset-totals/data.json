@@ -1,0 +1,127 @@
+[
+ {
+  "title": "Page totals in a table and a subreport",
+  "items": [
+   {
+    "name": "Item 01",
+    "amount": 12
+   },
+   {
+    "name": "Item 02",
+    "amount": 7
+   },
+   {
+    "name": "Item 03",
+    "amount": 25
+   },
+   {
+    "name": "Item 04",
+    "amount": 3
+   },
+   {
+    "name": "Item 05",
+    "amount": 18
+   },
+   {
+    "name": "Item 06",
+    "amount": 9
+   },
+   {
+    "name": "Item 07",
+    "amount": 14
+   },
+   {
+    "name": "Item 08",
+    "amount": 6
+   },
+   {
+    "name": "Item 09",
+    "amount": 21
+   },
+   {
+    "name": "Item 10",
+    "amount": 11
+   },
+   {
+    "name": "Item 11",
+    "amount": 5
+   },
+   {
+    "name": "Item 12",
+    "amount": 16
+   },
+   {
+    "name": "Item 13",
+    "amount": 8
+   },
+   {
+    "name": "Item 14",
+    "amount": 19
+   },
+   {
+    "name": "Item 15",
+    "amount": 4
+   },
+   {
+    "name": "Item 16",
+    "amount": 13
+   },
+   {
+    "name": "Item 17",
+    "amount": 22
+   },
+   {
+    "name": "Item 18",
+    "amount": 10
+   },
+   {
+    "name": "Item 19",
+    "amount": 2
+   },
+   {
+    "name": "Item 20",
+    "amount": 17
+   },
+   {
+    "name": "Item 21",
+    "amount": 15
+   },
+   {
+    "name": "Item 22",
+    "amount": 24
+   },
+   {
+    "name": "Item 23",
+    "amount": 1
+   },
+   {
+    "name": "Item 24",
+    "amount": 20
+   },
+   {
+    "name": "Item 25",
+    "amount": 9
+   },
+   {
+    "name": "Item 26",
+    "amount": 6
+   },
+   {
+    "name": "Item 27",
+    "amount": 23
+   },
+   {
+    "name": "Item 28",
+    "amount": 12
+   },
+   {
+    "name": "Item 29",
+    "amount": 7
+   },
+   {
+    "name": "Item 30",
+    "amount": 30
+   }
+  ]
+ }
+]

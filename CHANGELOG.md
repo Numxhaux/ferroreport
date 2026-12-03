@@ -4,6 +4,19 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 [semantic versioning](https://semver.org); what that covers is in the README under
 [Stability](README.md#stability).
 
+## Unreleased
+
+- Tables and subreports: variables with `resetType="Page"` or `resetType="Column"` start again
+  where the report they are in breaks the page or the column, in their detail rows, column
+  footers, page footers and summaries alike, as JasperReports 6.20.6 and 7.1.1 print them. A
+  page total in a table over three pages read 126 / 302 / 389, the running total, and now reads
+  126 / 176 / 87. Such a table or subreport is filled again where it is cut; the cuts after its
+  second page are foreseen, so a long one is filled a few times in all, not once per page. A
+  list's variables run on over the breaks, as in JasperReports. Still to do: printed with
+  `evaluationTime="Report"`, such a variable shows on the first pages the value it would have
+  without the breaks after them. New fixture 73-page-reset-totals; every other fixture and
+  example renders as before (#195).
+
 ## 1.5.0
 
 **Security:** `ferroreport serve` started with `--db` let a client run SQL of its choosing on the

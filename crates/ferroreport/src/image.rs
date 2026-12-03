@@ -61,6 +61,9 @@ pub struct ImageStore {
     pub(crate) rows_read: usize,
     /// The database subreports and datasets with a connection get their rows from.
     pub(crate) connection: Option<crate::sql::Shared>,
+    /// Filled subreport and table content that is filled again where it is cut (its
+    /// page and column variables start over), while it is in use.
+    pub(crate) refills: Vec<(std::sync::Weak<Vec<crate::print::Segment>>, crate::fill::Refillable)>,
 }
 
 impl ImageStore {
