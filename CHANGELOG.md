@@ -4,6 +4,22 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 [semantic versioning](https://semver.org); what that covers is in the README under
 [Stability](README.md#stability).
 
+## Unreleased
+
+- Page footers keep their designed height, as in JasperReports 6.20.6 and 7.1.1 (#191). A text
+  with `StretchHeight` in a page footer or last page footer made the band grow into the page's
+  bottom margin, and what stretches with the band grew with it (a 16 pt `ContainerHeight`
+  rectangle in a 20 pt footer came out 38 pt tall, down to the page's edge, under a four-line
+  text). Now, as JasperReports fills it, the band stays as designed: a stretching text keeps the
+  lines that fit above the band's bottom, elements that stretch with the band keep their size,
+  and an element pushed below the bottom (a floating one) is not printed. The same goes for the
+  page footer of a subreport and for a table's column footers on the pages the table continues
+  past (they are its page footer): a long text there is cut, and a column group's footer cell
+  floating below it is left out. In a table with a table footer, the column footers after its
+  last row print in a group footer, which grows, as before. Footers whose content fits render as
+  before; no other fixture or example changed. New fixture `72-page-footer-no-stretch`: the same
+  pixels as 6.20.6 and 7.1.1.
+
 ## 1.5.0
 
 **Security:** `ferroreport serve` started with `--db` let a client run SQL of its choosing on the

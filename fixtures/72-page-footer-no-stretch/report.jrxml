@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<jasperReport xmlns="http://jasperreports.sourceforge.net/jasperreports" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:jr="http://jasperreports.sourceforge.net/jasperreports/components" name="page_footer_no_stretch" pageWidth="420" pageHeight="320" columnWidth="380" leftMargin="20" rightMargin="20" topMargin="20" bottomMargin="20">
+	<style name="Base" isDefault="true" fontName="DejaVu Sans" fontSize="8"/>
+	<style name="Head" mode="Opaque" backcolor="#DDDDDD" isBold="true"/>
+	<style name="Foot" mode="Opaque" backcolor="#EEF3FA"/>
+	<subDataset name="items">
+		<field name="name" class="java.lang.String"/>
+		<field name="net" class="java.lang.Integer"/>
+		<field name="tax" class="java.lang.Integer"/>
+		<variable name="net" class="java.lang.Integer" calculation="Sum">
+			<variableExpression><![CDATA[$F{net}]]></variableExpression>
+		</variable>
+		<variable name="tax" class="java.lang.Integer" calculation="Sum">
+			<variableExpression><![CDATA[$F{tax}]]></variableExpression>
+		</variable>
+	</subDataset>
+	<field name="title" class="java.lang.String"/>
+	<field name="items" class="java.util.List"/>
+	<title>
+		<band height="24">
+			<textField><reportElement x="0" y="0" width="380" height="20"/><textElement><font size="12" isBold="true"/></textElement><textFieldExpression><![CDATA[$F{title}]]></textFieldExpression></textField>
+		</band>
+	</title>
+	<detail>
+		<band height="70">
+			<componentElement>
+				<reportElement x="0" y="0" width="380" height="70"/>
+				<jr:table>
+					<datasetRun subDataset="items"><dataSourceExpression><![CDATA[new net.sf.jasperreports.engine.data.JRMapCollectionDataSource($F{items})]]></dataSourceExpression></datasetRun>
+					<jr:column width="120">
+						<jr:tableFooter height="16"><staticText><reportElement x="0" y="0" width="120" height="16" style="Foot"/><box leftPadding="3"/><text><![CDATA[Table footer]]></text></staticText></jr:tableFooter>
+						<jr:columnHeader height="16"><staticText><reportElement x="0" y="0" width="120" height="16" style="Head"/><box leftPadding="3"/><text><![CDATA[Item]]></text></staticText></jr:columnHeader>
+						<jr:columnFooter height="16"><staticText><reportElement x="0" y="0" width="120" height="16" style="Foot"/><box leftPadding="3"/><text><![CDATA[Column footer]]></text></staticText></jr:columnFooter>
+						<jr:detailCell height="14"><textField><reportElement x="0" y="0" width="120" height="14"/><box leftPadding="3"/><textFieldExpression><![CDATA[$F{name}]]></textFieldExpression></textField></jr:detailCell>
+					</jr:column>
+					<jr:columnGroup width="180">
+						<jr:columnHeader height="16"><staticText><reportElement x="0" y="0" width="180" height="16" style="Head"/><box leftPadding="3"/><textElement textAlignment="Center"/><text><![CDATA[Amounts]]></text></staticText></jr:columnHeader>
+						<jr:columnFooter height="16"><staticText><reportElement positionType="Float" x="0" y="0" width="180" height="16" style="Foot"/><box leftPadding="3"/><textElement textAlignment="Center"/><text><![CDATA[Amounts carried over]]></text></staticText></jr:columnFooter>
+						<jr:column width="90">
+							<jr:tableFooter height="16"><textField><reportElement x="0" y="0" width="90" height="16" style="Foot"/><box rightPadding="3"/><textElement textAlignment="Right"/><textFieldExpression><![CDATA["Net " + $V{net}]]></textFieldExpression></textField></jr:tableFooter>
+							<jr:columnHeader height="16"><staticText><reportElement x="0" y="0" width="90" height="16" style="Head"/><box rightPadding="3"/><textElement textAlignment="Right"/><text><![CDATA[Net]]></text></staticText></jr:columnHeader>
+							<jr:columnFooter height="16"><textField textAdjust="StretchHeight"><reportElement x="0" y="0" width="90" height="16" style="Foot"/><box leftPadding="3" rightPadding="3"/><textElement textAlignment="Right"/><textFieldExpression><![CDATA["Net so far " + $V{net} + ", carried over to the next page of the table"]]></textFieldExpression></textField></jr:columnFooter>
+							<jr:detailCell height="14"><textField><reportElement x="0" y="0" width="90" height="14"/><box rightPadding="3"/><textElement textAlignment="Right"/><textFieldExpression><![CDATA[$F{net}]]></textFieldExpression></textField></jr:detailCell>
+						</jr:column>
+						<jr:column width="90">
+							<jr:tableFooter height="16"><textField><reportElement x="0" y="0" width="90" height="16" style="Foot"/><box rightPadding="3"/><textElement textAlignment="Right"/><textFieldExpression><![CDATA["Tax " + $V{tax}]]></textFieldExpression></textField></jr:tableFooter>
+							<jr:columnHeader height="16"><staticText><reportElement x="0" y="0" width="90" height="16" style="Head"/><box rightPadding="3"/><textElement textAlignment="Right"/><text><![CDATA[Tax]]></text></staticText></jr:columnHeader>
+							<jr:columnFooter height="16"><textField><reportElement stretchType="RelativeToTallestObject" x="0" y="0" width="90" height="16" style="Foot"/><box rightPadding="3"/><textElement textAlignment="Right"/><textFieldExpression><![CDATA["Tax " + $V{tax}]]></textFieldExpression></textField></jr:columnFooter>
+							<jr:detailCell height="14"><textField><reportElement x="0" y="0" width="90" height="14"/><box rightPadding="3"/><textElement textAlignment="Right"/><textFieldExpression><![CDATA[$F{tax}]]></textFieldExpression></textField></jr:detailCell>
+						</jr:column>
+					</jr:columnGroup>
+				</jr:table>
+			</componentElement>
+		</band>
+	</detail>
+	<pageFooter>
+		<band height="20">
+			<rectangle><reportElement stretchType="ContainerHeight" x="0" y="2" width="380" height="16" forecolor="#3366AA" backcolor="#EEF3FA"/></rectangle>
+			<textField textAdjust="StretchHeight"><reportElement x="4" y="2" width="200" height="16"/><textFieldExpression><![CDATA["Page " + $V{PAGE_NUMBER} + ": a footer text long enough to wrap over three lines, cut at the band's bottom"]]></textFieldExpression></textField>
+			<textField textAdjust="StretchHeight"><reportElement x="300" y="2" width="76" height="9"/><textElement textAlignment="Right"/><textFieldExpression><![CDATA["Page " + $V{PAGE_NUMBER}]]></textFieldExpression></textField>
+			<staticText><reportElement positionType="Float" x="300" y="11" width="76" height="9" forecolor="#AA3333"/><textElement textAlignment="Right"><font size="6"/></textElement><text><![CDATA[floats]]></text></staticText>
+		</band>
+	</pageFooter>
+	<lastPageFooter>
+		<band height="30">
+			<rectangle><reportElement stretchType="ContainerHeight" x="0" y="2" width="380" height="26" forecolor="#33AA66" backcolor="#EEFAF3"/></rectangle>
+			<rectangle><reportElement stretchType="ContainerBottom" x="360" y="6" width="12" height="10" backcolor="#33AA66"/></rectangle>
+			<frame><reportElement x="200" y="4" width="150" height="12"/><box><pen lineWidth="0.5"/></box>
+				<textField textAdjust="StretchHeight"><reportElement x="2" y="0" width="146" height="12"/><textFieldExpression><![CDATA["A frame in the last page footer, with a text that wraps"]]></textFieldExpression></textField>
+			</frame>
+			<textField textAdjust="StretchHeight"><reportElement x="4" y="4" width="180" height="12"/><textFieldExpression><![CDATA["Last page " + $V{PAGE_NUMBER} + ": the last page footer does not grow either: this text, three lines long, is cut after its second line"]]></textFieldExpression></textField>
+		</band>
+	</lastPageFooter>
+</jasperReport>
