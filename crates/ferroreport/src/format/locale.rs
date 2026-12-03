@@ -17,7 +17,8 @@ pub struct Locale {
 
 const EN_MONTHS: [&str; 12] =
     ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-const EN_SHORT_MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+pub(super) const EN_SHORT_MONTHS: [&str; 12] =
+    ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const EN_WEEKDAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const EN_SHORT_WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
@@ -38,6 +39,10 @@ pub const EN_US: Locale = Locale {
     short_weekdays: EN_SHORT_WEEKDAYS,
     am_pm: ["AM", "PM"],
 };
+
+/// English (United Kingdom), and the other English regions Java writes as it (en_150, en_IM,
+/// en_NG...); the other English regions' data is in `english.rs`.
+pub use super::english::EN_GB;
 
 /// Spanish with the Latin-American number symbols used in DO, MX and US: a point for decimals
 /// and a comma between groups.
@@ -423,6 +428,9 @@ impl Locale {
     /// As [`Locale::standalone_months`], for `LLL` and a lone `MMM`: `sept.` in Chile and
     /// Colombia, `Set.` in Peru and Uruguay, and German names without a point (`Jan`, `Mär`).
     pub(crate) fn standalone_short_months(&self) -> [&'static str; 12] {
+        if let Some(formats) = super::english::formats(self.tag) {
+            return formats.standalone_short_months;
+        }
         match self.tag {
             "es_CL" | "es_CO" => ES_DOTTED_SHORT_MONTHS,
             "es_PE" | "es_UY" => ES_SET_STANDALONE_SHORT_MONTHS,
@@ -537,6 +545,8 @@ impl Locale {
             // Liechtenstein writes numbers as Switzerland does.
             "de_CH" | "de_LI" => &DE_CH,
             _ if norm == "de_DE" || norm.starts_with("de_") => &DE_DE,
+            // The English regions whose numbers or dates Java writes otherwise than en_US's.
+            _ if language == "en" => super::english::locale(country).unwrap_or(&EN_US),
             _ => &EN_US,
         }
     }
@@ -1047,7 +1057,10 @@ mod tests {
             ("pt-MZ", "pt_PT", "MTn", "-MTn 1\u{A0}234\u{A0}567,50"),
             ("pt_CV", "pt_PT", "\u{200B}", "-\u{200B} 1\u{A0}234\u{A0}567,50"),
             ("ja_JP", "en_US", "\u{FFE5}", "-\u{FFE5} 1,234,567.50"),
-            ("en_GB", "en_US", "\u{A3}", "-\u{A3} 1,234,567.50"),
+            ("en_GB", "en_GB", "\u{A3}", "-\u{A3} 1,234,567.50"),
+            ("en_IM", "en_GB", "\u{A3}", "-\u{A3} 1,234,567.50"),
+            ("en_AT", "en_DE", "\u{20AC}", "-\u{20AC} 1.234.567,50"),
+            ("en_FR", "en_US", "\u{20AC}", "-\u{20AC} 1,234,567.50"),
             ("es_JP", "es", "JPY", "-JPY 1.234.567,50"),
             ("es_XX", "es", "\u{A4}", "-\u{A4} 1.234.567,50"),
             ("en", "en_US", "\u{A4}", "-\u{A4} 1,234,567.50"),
@@ -1065,7 +1078,7 @@ mod tests {
             assert!(std::ptr::eq(locale, Locale::from_tag(tag)), "{tag}");
         }
         // A locale with data of its own keeps its sign, which is Java's too.
-        for locale in [&EN_US, &ES_DO, &ES, &ES_SV, &FR_SN, &PT_BR, &PT_PT, &PT_MO, &IT_CH, &DE_AT, &DE_CH] {
+        for locale in [&EN_US, &EN_GB, &ES_DO, &ES, &ES_SV, &FR_SN, &PT_BR, &PT_PT, &PT_MO, &IT_CH, &DE_AT, &DE_CH] {
             let (language, country) = split_tag(locale.tag).unwrap();
             assert_eq!(super::super::currency::symbol(&language, &country), locale.currency_symbol, "{}", locale.tag);
             assert_eq!(Locale::from_tag(locale.tag).currency_symbol, locale.currency_symbol, "{}", locale.tag);

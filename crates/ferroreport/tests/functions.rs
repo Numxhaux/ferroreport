@@ -334,6 +334,13 @@ fn time_week_start_and_week_numbers_by_locale() {
         ("fr_CA", "10 h 30 min 15 s UTC", "2026-11-22"),
         ("es_ES", "10:30:15 UTC", "2026-11-23"),
         ("en_US", "10:30:15\u{202F}AM UTC", "2026-11-22"),
+        // English regions (#183): a 24-hour clock and weeks from Monday in Britain, a.m. in
+        // Canada, points in Denmark, weeks from Saturday in the Emirates, Friday in the Maldives.
+        ("en_GB", "10:30:15 UTC", "2026-11-23"),
+        ("en_CA", "10:30:15\u{202F}a.m. UTC", "2026-11-22"),
+        ("en_DK", "10.30.15 UTC", "2026-11-23"),
+        ("en_AE", "10:30:15\u{202F}AM UTC", "2026-11-21"),
+        ("en_MV", "10:30:15 UTC", "2026-11-20"),
     ] {
         assert_eq!(run("TIME(10, 30, 15)", tag), time, "{tag}");
         assert_eq!(run(week_start, tag), start, "{tag}");

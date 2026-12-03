@@ -6,6 +6,18 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 
 ## Unreleased
 
+- Locales: the English regions are written with Java's data for each instead of en_US's:
+  separators and grouping (`-1.234.567,50 €` for en_DE, en_AT, en_NL, en_BE, en_DK and en_SI,
+  `-1’234’567.50 CHF` for en_CH, a no-break space between groups for en_FI, en_SE and en_ZA),
+  `Sept` for September's short name (`June` and `July` too in en_AU), `am`/`pm` (`a.m.`/`p.m.` in
+  en_CA and en_IE), the short date and time of a date without a pattern (`05/09/2026, 14:07` for
+  en_GB, `2026-09-05, 14:07` for en_SE), `TIME()` without a pattern and the first day of
+  `DATERANGE("WEEK")` (Monday in en_GB, Saturday in en_AE). The new `locale::EN_GB` formats en_GB
+  and the regions Java writes as it (en_150, en_IM, en_NG...). Generated with Java 21.0.13 for its
+  107 `en` locales; every one of them now prints what Java prints (6 number patterns on 4 values,
+  11 date formats on 12 dates, `TIME()` and `DATERANGE("WEEK")`), and so do the 1,570 other `en`
+  tags checked (every two-letter and three-digit region), except the first day of the week of the
+  regions Java has no English data for (en_FR starts on Sunday, as en_US, Java on Monday) (#183).
 - Locales: Portuguese tags Java has no data for (`pt_US`, `pt_ES`, `pt_JP`...) are written with
   `pt`'s data, Brazil's, as Java writes them: `-1.234.567,50`, `sáb. 5 set. 2026`, `2:07 PM`
   (they took pt_PT's: `-1 234 567,50`, `sábado`, `2:07 da tarde`). pt_AO, pt_CH, pt_CV, pt_GQ,
