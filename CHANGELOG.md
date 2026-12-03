@@ -4,6 +4,18 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 [semantic versioning](https://semver.org); what that covers is in the README under
 [Stability](README.md#stability).
 
+## Unreleased
+
+- Locales: Portuguese tags Java has no data for (`pt_US`, `pt_ES`, `pt_JP`...) are written with
+  `pt`'s data, Brazil's, as Java writes them: `-1.234.567,50`, `sáb. 5 set. 2026`, `2:07 PM`
+  (they took pt_PT's: `-1 234 567,50`, `sábado`, `2:07 da tarde`). pt_AO, pt_CH, pt_CV, pt_GQ,
+  pt_GW, pt_LU, pt_MZ, pt_ST, pt_TL and pt_FR, whose data in Java is Portugal's, keep pt_PT's.
+  `pt_MO` has its own data: pt_PT's with a 12-hour clock in the short date and time
+  (`05/09/26, 2:07 da tarde`) and in `TIME()`. All 1,677 `pt` tags (every two-letter and
+  three-digit region) were compared with Java 21.0.13: numbers, dates, `TIME()` and
+  `DATERANGE("WEEK")`; the one difference left is the first day of the week of a tag formatted
+  with another's data (pt_AO starts on Sunday, as pt_PT, where Java starts on Monday) (#182).
+
 ## 1.5.0
 
 **Security:** `ferroreport serve` started with `--db` let a client run SQL of its choosing on the

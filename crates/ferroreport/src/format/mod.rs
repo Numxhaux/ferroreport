@@ -24,6 +24,7 @@ pub fn short_date_time(locale: &Locale) -> &'static str {
         t if t == "fr" || t.starts_with("fr_") => "dd/MM/y HH:mm",
         "pt" | "pt_BR" => "dd/MM/y HH:mm",
         "pt_PT" => "dd/MM/yy, HH:mm",
+        "pt_MO" => "dd/MM/yy, h:mm\u{202F}a",
         "it" | "it_IT" => "dd/MM/yy, HH:mm",
         "it_CH" => "dd.MM.yy, HH:mm",
         t if t.starts_with("de") => "dd.MM.yy, HH:mm",

@@ -306,6 +306,10 @@ pub const PT_PT: Locale = Locale {
     ..PT
 };
 
+/// Portuguese (Macao): pt_PT's symbols and names with the pataca `MOP$` and a 12-hour clock in
+/// the short date and time (`dd/MM/yy, h:mm a`) and in `TIME()`.
+pub const PT_MO: Locale = Locale { tag: "pt_MO", currency_symbol: "MOP$", ..PT_PT };
+
 /// Italian without a country, as Java 21 has it: Italy's symbols with the generic currency sign
 /// `¤`.
 pub const IT: Locale = Locale {
@@ -520,8 +524,11 @@ impl Locale {
             _ if norm == "fr_FR" || norm.starts_with("fr_") => &FR_FR,
             "pt" => &PT,
             "pt_BR" => &PT_BR,
-            // Portugal's conventions are those of the other Portuguese-speaking countries.
-            _ if norm == "pt_PT" || norm.starts_with("pt_") => &PT_PT,
+            "pt_MO" => &PT_MO,
+            // The regions whose CLDR data is Portugal's (and France, which Java gives Portugal's
+            // too); Java writes the other `pt_` tags with `pt`'s data, Brazil's.
+            "pt_PT" | "pt_AO" | "pt_CH" | "pt_CV" | "pt_GQ" | "pt_GW" | "pt_LU" | "pt_MZ" | "pt_ST" | "pt_TL" | "pt_FR" => &PT_PT,
+            _ if norm.starts_with("pt_") => &PT,
             "it" => &IT,
             "it_CH" => &IT_CH,
             _ if norm == "it_IT" || norm.starts_with("it_") => &IT_IT,
@@ -1018,8 +1025,15 @@ mod tests {
                 assert_eq!(format_value(&Value::Date(when), None, locale), expected[6], "{tag} short");
             }
         }
-        // Angola, Mozambique and the others write numbers and dates as Portugal does.
-        assert_eq!(Locale::from_tag("pt_AO").tag, "pt_PT");
+        // Angola, Mozambique and the others write numbers and dates as Portugal does, Macao with
+        // a 12-hour clock; the tags Java has no data for as `pt` (#182).
+        for (tag, data) in
+            [("pt_AO", "pt_PT"), ("pt_TL", "pt_PT"), ("pt_FR", "pt_PT"), ("pt_MO", "pt_MO"), ("pt_US", "pt"), ("pt-es", "pt")]
+        {
+            assert_eq!(Locale::from_tag(tag).tag, data, "{tag}");
+        }
+        assert_eq!(format_value(&Value::Double(-1234567.5), Some("#,##0.00"), Locale::from_tag("pt_US")), "-1.234.567,50");
+        assert_eq!(format_value(&Value::Date(when), None, Locale::from_tag("pt_MO")), "05/07/26, 2:07\u{202F}da tarde");
     }
 
     /// A tag written with another locale's data takes the currency sign Java 21.0.13 gives it
@@ -1051,7 +1065,7 @@ mod tests {
             assert!(std::ptr::eq(locale, Locale::from_tag(tag)), "{tag}");
         }
         // A locale with data of its own keeps its sign, which is Java's too.
-        for locale in [&EN_US, &ES_DO, &ES, &ES_SV, &FR_SN, &PT_BR, &PT_PT, &IT_CH, &DE_AT, &DE_CH] {
+        for locale in [&EN_US, &ES_DO, &ES, &ES_SV, &FR_SN, &PT_BR, &PT_PT, &PT_MO, &IT_CH, &DE_AT, &DE_CH] {
             let (language, country) = split_tag(locale.tag).unwrap();
             assert_eq!(super::super::currency::symbol(&language, &country), locale.currency_symbol, "{}", locale.tag);
             assert_eq!(Locale::from_tag(locale.tag).currency_symbol, locale.currency_symbol, "{}", locale.tag);

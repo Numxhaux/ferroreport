@@ -448,6 +448,7 @@ pub fn call(name: &str, args: Vec<Value>, env: &EvalEnv) -> Result<Value> {
                     "h:mm:ss\u{202F}a z".to_string()
                 }
                 None if env.locale.tag == "fr" || env.locale.tag.starts_with("fr_") => "HH:mm:ss z".to_string(),
+                None if env.locale.tag == "pt_MO" => "h:mm:ss\u{202F}a z".to_string(),
                 None if ["pt", "it", "de"].iter().any(|p| env.locale.tag.starts_with(p)) => "HH:mm:ss z".to_string(),
                 None => "h:mm:ss\u{202F}a z".to_string(),
             };

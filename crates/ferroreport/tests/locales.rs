@@ -27,9 +27,120 @@ fn renderer(tag: &str) -> Renderer {
         .resource("messages_de.properties", b"greeting=Hallo\nlang=de\n".to_vec())
 }
 
-fn lines(mut renderer: Renderer, params: serde_json::Value) -> Vec<String> {
-    let csv = renderer.render_json_as(TEMPLATE, &serde_json::json!([]), &params, Format::Csv).unwrap();
+fn lines(renderer: Renderer, params: serde_json::Value) -> Vec<String> {
+    template_lines(TEMPLATE, renderer, params)
+}
+
+fn template_lines(template: &str, mut renderer: Renderer, params: serde_json::Value) -> Vec<String> {
+    let csv = renderer.render_json_as(template, &serde_json::json!([]), &params, Format::Csv).unwrap();
     String::from_utf8(csv).unwrap().lines().map(|l| l.trim_matches('"').to_string()).collect()
+}
+
+/// An amount with `¤`, a number, 5 September 2026 14:07:09 with a pattern, without one (the
+/// short date and time) and with `h:mm a`, and `TIME(10, 30, 15)` without a pattern.
+const FORMATS: &str = r##"<?xml version="1.0" encoding="UTF-8"?>
+<jasperReport xmlns="http://jasperreports.sourceforge.net/jasperreports" name="formats" pageWidth="595" pageHeight="842" columnWidth="555" leftMargin="20" rightMargin="20" topMargin="20" bottomMargin="20" whenNoDataType="AllSectionsNoDetail">
+  <title><band height="120">
+    <textField pattern="#,##0.00 ¤"><reportElement x="0" y="0" width="555" height="20"/><textFieldExpression><![CDATA[new java.math.BigDecimal("-1234567.5")]]></textFieldExpression></textField>
+    <textField pattern="#,##0.00"><reportElement x="0" y="20" width="555" height="20"/><textFieldExpression><![CDATA[new java.math.BigDecimal("-1234567.5")]]></textFieldExpression></textField>
+    <textField pattern="EEE d MMM yyyy"><reportElement x="0" y="40" width="555" height="20"/><textFieldExpression><![CDATA[new java.util.Date(1788617229000L)]]></textFieldExpression></textField>
+    <textField><reportElement x="0" y="60" width="555" height="20"/><textFieldExpression><![CDATA[new java.util.Date(1788617229000L)]]></textFieldExpression></textField>
+    <textField pattern="h:mm a"><reportElement x="0" y="80" width="555" height="20"/><textFieldExpression><![CDATA[new java.util.Date(1788617229000L)]]></textFieldExpression></textField>
+    <textField><reportElement x="0" y="100" width="555" height="20"/><textFieldExpression><![CDATA[TIME(10, 30, 15)]]></textFieldExpression></textField>
+  </band></title>
+</jasperReport>"##;
+
+/// Checks `FORMATS` filled for each tag against what JasperReports 6.20.6 fills on Java 21.0.13.
+fn assert_formats(cases: &[(&str, [&str; 6])]) {
+    let mut wrong = Vec::new();
+    for (tag, expected) in cases {
+        let got = template_lines(FORMATS, Renderer::new().locale(tag), serde_json::json!({}));
+        if got != expected {
+            wrong.push(format!("{tag}: JasperReports {expected:?}, ferroreport {got:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Portuguese tags Java has no data for (`pt_US`, `pt_ES`, `pt_XX`) are written with `pt`'s
+/// data, Brazil's; only the regions whose CLDR data is Portugal's take pt_PT's, and Macao its
+/// 12-hour clock (#182).
+#[test]
+fn portuguese_regions_are_javas() {
+    assert_formats(&[
+        ("pt", ["-1.234.567,50 \u{A4}", "-1.234.567,50", "sáb. 5 set. 2026", "05/09/2026 14:07", "2:07 PM", "10:30:15 UTC"]),
+        ("pt_BR", ["-1.234.567,50 R$", "-1.234.567,50", "sáb. 5 set. 2026", "05/09/2026 14:07", "2:07 PM", "10:30:15 UTC"]),
+        ("pt_US", ["-1.234.567,50 US$", "-1.234.567,50", "sáb. 5 set. 2026", "05/09/2026 14:07", "2:07 PM", "10:30:15 UTC"]),
+        ("pt_ES", ["-1.234.567,50 \u{20AC}", "-1.234.567,50", "sáb. 5 set. 2026", "05/09/2026 14:07", "2:07 PM", "10:30:15 UTC"]),
+        ("pt_JP", ["-1.234.567,50 JP\u{A5}", "-1.234.567,50", "sáb. 5 set. 2026", "05/09/2026 14:07", "2:07 PM", "10:30:15 UTC"]),
+        ("pt_XX", ["-1.234.567,50 \u{A4}", "-1.234.567,50", "sáb. 5 set. 2026", "05/09/2026 14:07", "2:07 PM", "10:30:15 UTC"]),
+        (
+            "pt_PT",
+            [
+                "-1\u{A0}234\u{A0}567,50 \u{20AC}",
+                "-1\u{A0}234\u{A0}567,50",
+                "sábado 5 set. 2026",
+                "05/09/26, 14:07",
+                "2:07 da tarde",
+                "10:30:15 UTC",
+            ],
+        ),
+        (
+            "pt_AO",
+            [
+                "-1\u{A0}234\u{A0}567,50 Kz",
+                "-1\u{A0}234\u{A0}567,50",
+                "sábado 5 set. 2026",
+                "05/09/26, 14:07",
+                "2:07 da tarde",
+                "10:30:15 UTC",
+            ],
+        ),
+        (
+            "pt_CH",
+            [
+                "-1\u{A0}234\u{A0}567,50 CHF",
+                "-1\u{A0}234\u{A0}567,50",
+                "sábado 5 set. 2026",
+                "05/09/26, 14:07",
+                "2:07 da tarde",
+                "10:30:15 UTC",
+            ],
+        ),
+        (
+            "pt_FR",
+            [
+                "-1\u{A0}234\u{A0}567,50 \u{20AC}",
+                "-1\u{A0}234\u{A0}567,50",
+                "sábado 5 set. 2026",
+                "05/09/26, 14:07",
+                "2:07 da tarde",
+                "10:30:15 UTC",
+            ],
+        ),
+        (
+            "pt_MZ",
+            [
+                "-1\u{A0}234\u{A0}567,50 MTn",
+                "-1\u{A0}234\u{A0}567,50",
+                "sábado 5 set. 2026",
+                "05/09/26, 14:07",
+                "2:07 da tarde",
+                "10:30:15 UTC",
+            ],
+        ),
+        (
+            "pt_MO",
+            [
+                "-1\u{A0}234\u{A0}567,50 MOP$",
+                "-1\u{A0}234\u{A0}567,50",
+                "sábado 5 set. 2026",
+                "05/09/26, 2:07\u{202F}da tarde",
+                "2:07 da tarde",
+                "10:30:15\u{202F}da manhã UTC",
+            ],
+        ),
+    ]);
 }
 
 #[test]
