@@ -6,6 +6,15 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 
 ## Unreleased
 
+- Images: TIFF files compressed as CCITT fax by modified Huffman runs (compression 2) or Group 3
+  (compression 3, one- or two-dimensional coding, with end-of-line codes byte-aligned or not,
+  bytes filled from either end), and with old-style JPEG (compression 6: one JPEG stream for the
+  whole image, or strips with the tables in the directory; gray or YCbCr) are drawn; 1.5.0
+  refused them. Fax pages come out pixel for pixel as JasperReports 7.1.1 draws them (7 test
+  files); old-style JPEG within 3 levels, but for 4 samples where the colors stored at half size
+  change sharply at the image's edge (up to 16). Fax and old-style JPEG tiles are still refused.
+  New dependencies `fax` (MIT) and `zune-jpeg` (MIT, Apache-2.0 or Zlib), both already used by
+  the `tiff` crate (#175).
 - Images: TIFF files with tiles that each hold one color (separate color planes) are drawn when
   the tiles overhang the image's edge; 1.5.0 refused them, since the `tiff` crate (0.11) stops
   on an assertion reading them. They are read tile by tile, and their pixels match those

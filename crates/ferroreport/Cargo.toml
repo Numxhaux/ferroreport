@@ -36,6 +36,10 @@ png = "0.17"
 # TIFF images (scans, signatures): uncompressed, PackBits, LZW, Deflate, JPEG and CCITT
 # Group 4 fax; strips and tiles. Palette TIFFs are read through it too (`image::decode_tiff`).
 tiff = { version = "0.11", default-features = false, features = ["deflate", "lzw", "jpeg", "fax"] }
+# What the tiff crate does not read: CCITT Group 3 and modified Huffman fax (with the fax
+# crate's code tables) and old-style JPEG (decoded with zune-jpeg); both come with tiff already.
+fax = "0.2"
+zune-jpeg = "0.5"
 # WebP images: lossy, lossless, alpha, the first frame of animations.
 image-webp = "0.2"
 tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }

@@ -765,7 +765,7 @@ std::fs::write("invoice.pdf", pdf)?;</pre>
         expresión de un subreporte. ferroreport los busca en la carpeta de la plantilla, después en las carpetas de recursos que agregas, y después entre los
         recursos que pasas en memoria. Una ruta nunca puede salir de esas carpetas, y las URL remotas no se descargan.</p>
       <p>Las imágenes son PNG, JPEG, GIF (su primera imagen, con su color transparente), TIFF (su primera página: grises, RGB, paleta, CMYK o YCbCr;
-        sin comprimir, PackBits, LZW, Deflate, JPEG o CCITT Grupo 4, como se suelen guardar escaneos y firmas), WebP (con o sin pérdida, con su transparencia; de una animación, su primer cuadro) o SVG. También pueden venir de los datos: un campo <code>byte[]</code> con contenido en base64, o un campo de texto con una
+        sin comprimir, PackBits, LZW, Deflate, JPEG (también el antiguo) o fax CCITT Grupo 3 o 4, como se suelen guardar escaneos y firmas), WebP (con o sin pérdida, con su transparencia; de una animación, su primer cuadro) o SVG. También pueden venir de los datos: un campo <code>byte[]</code> con contenido en base64, o un campo de texto con una
         expresión en base64.</p>
       <p>Un subreporte recibe sus filas de un arreglo anidado en la fila del reporte principal:</p>
 <pre data-lang="json xml"># Fila del reporte principal
