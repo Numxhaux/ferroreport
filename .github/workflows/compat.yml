@@ -1,10 +1,13 @@
 name: Compatibility
 
-# What a pull request changes in the output since the latest release (tools/compat.py): every
-# fixture and example rendered by both, pages compared pixel by pixel, CSV as text and the XLSX
-# workbooks part by part. Changes are often intended, so this never fails the pull request: the
-# report is for the reviewer (in the job summary, and with the diff pictures in the `compat`
-# artifact), and what changed belongs in CHANGELOG.md.
+# What a pull request changes in the output (tools/compat.py): every fixture and example rendered
+# by the pull request's build, by the build of its base commit and by the latest release, pages
+# compared pixel by pixel, CSV as text and the XLSX workbooks part by part. The report lists
+# first what changed since the base, which is what the pull request itself changes, then what
+# changed since the release, as context, marking the changes already on the base. Changes are
+# often intended, so this never fails the pull request: the report is for the reviewer (in the
+# job summary, and with the diff pictures in the `compat` artifact), and what changed belongs in
+# CHANGELOG.md.
 on:
   pull_request:
     # Pages and documentation do not change the output.
@@ -12,6 +15,11 @@ on:
       - "site/**"
       - "**.md"
   workflow_dispatch:
+    inputs:
+      base:
+        description: "Also compare with this commit, branch or tag (empty: only with the latest release)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -25,8 +33,61 @@ jobs:
   compat:
     runs-on: ubuntu-latest
     steps:
+      # A pull request is checked out as its merge into the base branch, whose first parent is
+      # the base commit: hence the second commit.
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
       - uses: dtolnay/rust-toolchain@stable
+      - name: Find the base commit
+        id: base
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_BASE: ${{ inputs.base }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            BASE=$(git rev-parse HEAD^1)
+          elif [ -n "$INPUT_BASE" ]; then
+            if ! [[ "$INPUT_BASE" =~ ^[A-Za-z0-9._][A-Za-z0-9._/-]*$ ]]; then
+              echo "::error::base must be a commit, branch or tag name" && exit 1
+            fi
+            git fetch -q --depth=1 origin "$INPUT_BASE"
+            BASE=$(git rev-parse FETCH_HEAD)
+          else
+            exit 0
+          fi
+          echo "sha=$BASE" >> "$GITHUB_OUTPUT"
+          echo "short=$(git rev-parse --short "$BASE")" >> "$GITHUB_OUTPUT"
+      # The crates are downloaded once for both builds. The base's binary is kept by its commit,
+      # so the next push to a pull request on the same base does not build it again.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+          key: compat-cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: compat-cargo-${{ runner.os }}-
+      - if: steps.base.outputs.sha
+        id: base-cache
+        uses: actions/cache@v4
+        with:
+          path: target/compat-base
+          key: compat-base-${{ runner.os }}-${{ steps.base.outputs.sha }}
+      # Only the command-line tool, in the same target folder, so the pull request's build reuses
+      # the dependencies built for the base. A base that does not build is left out of the
+      # comparison rather than failing the job.
+      - name: Build the base
+        if: steps.base.outputs.sha && steps.base-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        env:
+          BASE: ${{ steps.base.outputs.sha }}
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/base" "$BASE"
+          cargo build --release -p ferroreport-cli --manifest-path "$RUNNER_TEMP/base/Cargo.toml" \
+            --target-dir "$GITHUB_WORKSPACE/target"
+          mkdir -p target/compat-base
+          cp target/release/ferroreport target/compat-base/ferroreport
       - run: cargo build --release -p ferroreport-cli
       # pdftoppm draws the pages; the Devanagari and Thai fixtures are set in GNU FreeSerif
       # (fixtures/*/fonts.txt).
@@ -39,14 +100,24 @@ jobs:
       - run: pip install -q numpy pillow
       # The latest release, looked up on every run, so the comparison is always with the
       # version people have, without a pin to update at each release.
-      - name: Compare with the latest release
+      - name: Compare with the base and the latest release
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
+          BASE_NAME: ${{ steps.base.outputs.short }}
         run: |
           LATEST=$(gh release view --repo cristianEncarnacion/ferroreport --json tagName -q .tagName)
-          python3 tools/compat.py --old "$LATEST" --xlsx
-          cat target/compat/report.md >> "$GITHUB_STEP_SUMMARY"
+          BASE=()
+          if [ -x target/compat-base/ferroreport ]; then
+            BASE=(--base target/compat-base/ferroreport --base-name "$BASE_NAME")
+          fi
+          status=0
+          python3 tools/compat.py --old "$LATEST" "${BASE[@]}" --new target/release/ferroreport --xlsx || status=$?
+          # The report is written even when a template could not be compared.
+          if [ -f target/compat/report.md ]; then
+            cat target/compat/report.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$status"
       - if: always()
         uses: actions/upload-artifact@v5
         with:

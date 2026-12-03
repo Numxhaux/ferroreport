@@ -96,8 +96,9 @@ DOCTOR:
 MIGRATE:
     Checks every template of a folder (and its subfolders) before moving to ferroreport:
     whether it loads, what it uses, what is not supported yet, and whether it renders with
-    no rows (pictures are looked for next to each template, in its parent folder and in
-    every --resources folder). Prints a summary; --report writes every template's result as Markdown or JSON.
+    no rows. Pictures, imports, styles and subreports are looked for next to each template,
+    in its parent folder and in every --resources folder, in that order, by every step (the
+    check, --to and both engines of --jasper). Prints a summary; --report writes every template's result as Markdown or JSON.
     With --to and --out it also writes each template converted, in the same folders.
     With --jasper <folder of JasperReports jars> (and a JDK 11 or newer on the PATH), every
     template that loads is also rendered by JasperReports and by ferroreport from the same rows
@@ -372,7 +373,7 @@ fn compare_with_jasper(
         // folder is only read.
         let dir = work.join(i.to_string());
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        let source_dir = r.file.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        let dirs = migrate_resource_dirs(&r.file, resources);
         let mut template = r.file.clone();
         if r.version == ".ferro" {
             // Jasper reads the same report as JRXML 7.
@@ -385,7 +386,7 @@ fn compare_with_jasper(
                     continue;
                 }
             };
-            match ferro_to_jrxml(&source, source_dir) {
+            match ferro_to_jrxml(&source, &dirs) {
                 Ok(jrxml) => std::fs::write(&template, jrxml).map_err(|e| format!("{}: {e}", template.display()))?,
                 Err(e) => {
                     r.not_compared = Some(format!("it could not be written as JRXML for JasperReports: {e}"));
@@ -395,13 +396,15 @@ fn compare_with_jasper(
         }
         let (rows, params) = data_beside(&r.file);
         let path = |p: &Option<PathBuf>| p.as_ref().map_or("-".to_string(), |p| p.to_string_lossy().into_owned());
+        // The template's own folder first, then the other folders ferroreport reads.
+        let folders: Vec<String> = dirs.iter().map(|d| d.display().to_string()).collect();
         jobs.push_str(&format!(
             "{i}\t{}\t{}\t{}\t{}\t{}\n",
             template.display(),
             path(&rows),
             path(&params),
             dir.join("jasper").display(),
-            source_dir.display()
+            folders.join("\t")
         ));
     }
     // Rasterizing a PDF needs poppler's pdftoppm; without it the pictures are not compared.
@@ -483,12 +486,9 @@ fn compare_with_jasper(
             pictures: None,
             pictures_note: None,
         };
-        // ferroreport, from the same rows and with the same defaults.
-        let source_dir = r.file.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new(".")).to_path_buf();
-        let mut renderer = Renderer::new().resource_dir(&source_dir);
-        for res in resources {
-            renderer = renderer.resource_dir(res);
-        }
+        // ferroreport, from the same rows, with the same defaults and the same resources as the
+        // check (what could not be registered was reported there).
+        let (mut renderer, _) = migrate_renderer(&migrate_resource_dirs(&r.file, resources));
         let mut ours = || -> ferroreport::Result<(usize, f64)> {
             let source = std::fs::read_to_string(&r.file).map_err(|e| ferroreport::Error::Io(e.to_string()))?;
             let report = renderer.parse(&source)?;
@@ -598,6 +598,31 @@ impl Drop for RemoveDirOnDrop {
     }
 }
 
+/// Where `migrate` looks for a template's pictures, imports, styles, subreports and font
+/// extensions, in this order, in every step (the check, the conversion and both renders of
+/// `--jasper`): the template's own folder, its parent (projects often keep pictures next to the
+/// folder of their templates) and every `--resources` folder, as `render -r` adds them.
+fn migrate_resource_dirs(file: &Path, resources: &[PathBuf]) -> Vec<PathBuf> {
+    let dir = file.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let mut dirs = vec![dir.to_path_buf()];
+    if let Some(parent) = dir.parent().filter(|d| !d.as_os_str().is_empty()) {
+        dirs.push(parent.to_path_buf());
+    }
+    dirs.extend(resources.iter().cloned());
+    dirs
+}
+
+/// A renderer that reads its resources from `dirs`, with the font extensions found there
+/// registered; also what could not be registered.
+fn migrate_renderer(dirs: &[PathBuf]) -> (Renderer, Vec<String>) {
+    let mut renderer = Renderer::new();
+    for dir in dirs {
+        renderer = renderer.resource_dir(dir);
+    }
+    let font_problems = renderer.load_font_extensions();
+    (renderer, font_problems)
+}
+
 fn find_templates(path: &Path, out: &mut Vec<PathBuf>) {
     if path.is_file() {
         out.push(path.to_path_buf());
@@ -690,16 +715,8 @@ fn migrate(args: &[String]) -> CliResult {
                 Err(_) => "?",
             }
         };
-        let dir = file.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
-        // Projects often keep pictures next to the folder of their templates.
-        let mut renderer = Renderer::new().resource_dir(dir);
-        if let Some(parent) = dir.parent().filter(|d| !d.as_os_str().is_empty()) {
-            renderer = renderer.resource_dir(parent);
-        }
-        for r in &resources {
-            renderer = renderer.resource_dir(r);
-        }
-        let font_problems = renderer.load_font_extensions();
+        let dirs = migrate_resource_dirs(file, &resources);
+        let (renderer, font_problems) = migrate_renderer(&dirs);
         let mut renderer =
             renderer.limits(ferroreport::Limits { max_pages: Some(50), timeout: Some(std::time::Duration::from_secs(10)) });
         let mut checked = Checked {
@@ -753,7 +770,7 @@ fn migrate(args: &[String]) -> CliResult {
             let converted = match to.as_str() {
                 "ferro" if version == ".ferro" => Ok(source.clone()),
                 "ferro" => ferroreport::template::from_jrxml(&source),
-                "jrxml" if version == ".ferro" => ferro_to_jrxml(&source, file.parent().unwrap_or(Path::new("."))),
+                "jrxml" if version == ".ferro" => ferro_to_jrxml(&source, &dirs),
                 "jrxml" => ferroreport::convert::jrxml_to_v7(&source),
                 other => return Err(format!("--to {other}: say ferro or jrxml").into()),
             };
@@ -1095,8 +1112,8 @@ fn convert(args: &[String]) -> CliResult {
     };
     let input_dir = Path::new(&input).parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let converted = match (from_template, to) {
-        (true, "jrxml") => ferro_to_jrxml(&source, input_dir)?,
-        (true, _) => ferroreport::template::from_jrxml(&ferro_to_jrxml(&source, input_dir)?)?,
+        (true, "jrxml") => ferro_to_jrxml(&source, &[input_dir.to_path_buf()])?,
+        (true, _) => ferroreport::template::from_jrxml(&ferro_to_jrxml(&source, &[input_dir.to_path_buf()])?)?,
         (false, "jrxml") => ferroreport::convert::jrxml_to_v7(&source)?,
         (false, _) => ferroreport::template::from_jrxml(&source)?,
     };
@@ -1348,13 +1365,29 @@ fn render(args: &[String]) -> CliResult {
     Ok(())
 }
 
-/// A `.ferro` template as JRXML, its `import`s read from `dir`.
-fn ferro_to_jrxml(source: &str, dir: &Path) -> ferroreport::Result<String> {
+/// A `.ferro` template as JRXML, its `import`s read from `dirs` as the renderer reads its
+/// resource folders: the first folder that has the file, and only a relative path that stays
+/// inside that folder (no `..`, no absolute path, no symbolic link out of it).
+fn ferro_to_jrxml(source: &str, dirs: &[PathBuf]) -> ferroreport::Result<String> {
     let load = |name: &str| -> Option<Vec<u8>> {
-        let path = dir.join(name);
-        // Only below the template's folder.
-        let inside = path.canonicalize().ok()?.starts_with(dir.canonicalize().ok()?);
-        inside.then(|| std::fs::read(&path).ok()).flatten()
+        let rel = Path::new(name);
+        let escapes = rel.is_absolute()
+            || name.starts_with(['/', '\\'])
+            || rel.components().any(|c| !matches!(c, std::path::Component::Normal(_) | std::path::Component::CurDir))
+            || name.split(['/', '\\']).any(|part| part == "..");
+        if escapes {
+            return None;
+        }
+        for dir in dirs {
+            let path = dir.join(rel);
+            if !path.is_file() {
+                continue;
+            }
+            let (Ok(real), Ok(real_dir)) = (path.canonicalize(), dir.canonicalize()) else { continue };
+            // A link out of the folder is refused, not looked for further on.
+            return real.starts_with(real_dir).then(|| std::fs::read(&path).ok()).flatten();
+        }
+        None
     };
     ferroreport::template::to_jrxml_with(source, Some(&load))
 }
@@ -1812,5 +1845,40 @@ mod tests {
             strict_check(1, 0, 2, &[], &[]).unwrap_err(),
             "--strict: 1 template(s) use features not supported yet, 0 stop when rendered with no rows, 2 differ from JasperReports"
         );
+    }
+
+    #[test]
+    fn migrate_reads_resources_from_the_template_folder_its_parent_and_resources() {
+        let dirs = migrate_resource_dirs(Path::new("reports/sales/q1.jrxml"), &[PathBuf::from("shared")]);
+        assert_eq!(dirs, [PathBuf::from("reports/sales"), PathBuf::from("reports"), PathBuf::from("shared")]);
+        // A template in the working folder has no parent folder to read.
+        assert_eq!(migrate_resource_dirs(Path::new("q1.jrxml"), &[]), [PathBuf::from(".")]);
+    }
+
+    #[test]
+    fn ferro_imports_are_read_from_every_folder_and_never_outside_them() {
+        let root = std::env::temp_dir().join(format!("ferroreport-imports-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (own, shared) = (root.join("templates"), root.join("shared"));
+        std::fs::create_dir_all(own.join("sub")).unwrap();
+        std::fs::create_dir_all(&shared).unwrap();
+        std::fs::write(shared.join("parts.ferro"), "styles\n  style plain size=10\n").unwrap();
+        std::fs::write(root.join("secret.ferro"), "styles\n  style secret size=10\n").unwrap();
+        std::fs::write(own.join("inside.ferro"), "styles\n  style inside size=10\n").unwrap();
+        let dirs = [own.clone(), shared.clone()];
+        let template = |import: &str| format!("report \"r\" page=100x100 margins=0\n  import \"{import}\"\n");
+        // Found in the second folder.
+        assert!(ferro_to_jrxml(&template("parts.ferro"), &dirs).unwrap().contains("name=\"plain\""));
+        // Never through `..` or an absolute path, even when the file exists.
+        assert!(ferro_to_jrxml(&template("../secret.ferro"), &dirs).is_err());
+        assert!(ferro_to_jrxml(&template("sub/../inside.ferro"), &dirs).is_err());
+        assert!(ferro_to_jrxml(&template(&root.join("secret.ferro").to_string_lossy()), &dirs).is_err());
+        // Nor through a link out of the folder.
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("secret.ferro"), own.join("link.ferro")).unwrap();
+            assert!(ferro_to_jrxml(&template("link.ferro"), &dirs).is_err());
+        }
+        std::fs::remove_dir_all(&root).ok();
     }
 }

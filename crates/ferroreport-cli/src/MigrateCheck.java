@@ -14,10 +14,11 @@ import java.util.*;
  *
  * Reads one job per line on standard input, separated by tabs:
  *   id, template, rows (JSON array, or -), parameters (JSON object, or -), output stem,
- *   the template's own folder
+ *   the template's own folder, then any other folders to read resources from
  * and writes the output stem with .pdf and .csv. Images, styles and subreports are looked up
  * in the output's folder first (where subreports are compiled) and then in the template's own
- * folder, which is never written to. Answers one line per job on standard output:
+ * folder and the other folders, in that order, as ferroreport looks them up; none of them is
+ * written to. Answers one line per job on standard output:
  *   id, ok|error, pages, compile milliseconds, fill and PDF export milliseconds, message
  * Rows and parameters are converted to the classes the template declares; the locale is en_US
  * and the time zone UTC, as ferroreport's defaults.
@@ -36,24 +37,33 @@ public class MigrateCheck {
                 long t0 = System.nanoTime();
                 File main = new File(job[1]).getAbsoluteFile();
                 File work = new File(job[4]).getAbsoluteFile().getParentFile();
-                File source = new File(job[5]).getAbsoluteFile();
+                List<File> folders = new ArrayList<>();
+                for (int k = 5; k < job.length; k++) if (!job[k].isEmpty()) folders.add(new File(job[k]).getAbsoluteFile());
                 SimpleJasperReportsContext ctx = new SimpleJasperReportsContext();
-                ctx.setExtensions(net.sf.jasperreports.repo.RepositoryService.class, Arrays.asList(
-                    new net.sf.jasperreports.repo.FileRepositoryService(ctx, work.getPath(), false),
-                    new net.sf.jasperreports.repo.FileRepositoryService(ctx, source.getPath(), false)));
+                List<net.sf.jasperreports.repo.RepositoryService> repositories = new ArrayList<>();
+                repositories.add(new net.sf.jasperreports.repo.FileRepositoryService(ctx, work.getPath(), false));
+                for (File folder : folders) repositories.add(new net.sf.jasperreports.repo.FileRepositoryService(ctx, folder.getPath(), false));
+                ctx.setExtensions(net.sf.jasperreports.repo.RepositoryService.class, repositories);
                 List<net.sf.jasperreports.repo.PersistenceServiceFactory> persistence = new ArrayList<>();
                 persistence.add(net.sf.jasperreports.repo.FileRepositoryPersistenceServiceFactory.getInstance());
                 persistence.addAll(DefaultJasperReportsContext.getInstance().getExtensions(net.sf.jasperreports.repo.PersistenceServiceFactory.class));
                 ctx.setExtensions(net.sf.jasperreports.repo.PersistenceServiceFactory.class, persistence);
-                // Subreports load in compiled form: compile the templates next to this one into the work folder.
-                File[] siblings = source.listFiles((d, n) -> n.endsWith(".jrxml"));
-                if (siblings != null) for (File f : siblings) {
-                    if (f.getName().equals(main.getName())) continue;
-                    try {
-                        JasperCompileManager.getInstance(ctx).compileToFile(f.getPath(),
-                            new File(work, f.getName().replaceAll("\\.jrxml$", ".jasper")).getPath());
-                    } catch (Throwable ignored) {
-                        // Not a subreport of this one, or one Jasper cannot compile: the fill says so if it matters.
+                // Subreports load in compiled form: compile the templates of the folders into the
+                // work folder, the first folder that has a name winning, as in the lookup.
+                Set<String> compiled = new HashSet<>();
+                compiled.add(main.getName());
+                for (File folder : folders) {
+                    File[] siblings = folder.listFiles((d, n) -> n.endsWith(".jrxml"));
+                    if (siblings == null) continue;
+                    Arrays.sort(siblings);
+                    for (File f : siblings) {
+                        if (!compiled.add(f.getName())) continue;
+                        try {
+                            JasperCompileManager.getInstance(ctx).compileToFile(f.getPath(),
+                                new File(work, f.getName().replaceAll("\\.jrxml$", ".jasper")).getPath());
+                        } catch (Throwable ignored) {
+                            // Not a subreport of this one, or one Jasper cannot compile: the fill says so if it matters.
+                        }
                     }
                 }
                 JasperReport report = JasperCompileManager.getInstance(ctx).compile(main.getPath());

@@ -683,6 +683,10 @@ struct LayoutEnv<'a> {
     /// Tables, lists and subreports split where they are even when their own height does not
     /// fit: the band is on a page that has nothing else on it, where moving them gains nothing.
     split_tall: bool,
+    /// The band never grows past the height it is laid out in (a page footer): its texts stretch
+    /// only over the lines that fit there and what does not fit is dropped, not continued
+    /// (JasperReports fills it with overflow not allowed: `JRFillBand.fill()`).
+    fixed: bool,
 }
 
 /// Evaluates a chart's title, axis labels and range limits.
@@ -865,6 +869,26 @@ fn cell_item(
         field: te.field.as_deref().map(|f| Arc::new(f.clone())),
     };
     PrintItem::Cell(Arc::new(info), Box::new(drawn))
+}
+
+/// The height, padding included, of the lines of `text` that fit in an element `h` points tall
+/// and `w` wide: what a stretching text takes in a band that does not grow.
+fn fitted_height(fonts: &mut FontSet, te: &TextElement, color: Color, w: f32, text: &str, h: f32) -> f32 {
+    let p = te.boxed.padding;
+    let room = h - p.top - p.bottom;
+    let lines = match text_form(fonts, te, color, text) {
+        TextForm::Styled(st) => crate::rich::height_that_fits_in(&st, fonts, te, w, room),
+        TextForm::Plain(te) => {
+            let hyphenator = fonts.hyphenator();
+            let face_id = fonts.resolve(&te.style.font);
+            let face = fonts.face(face_id);
+            let cw = (w - p.left - p.right).max(0.0);
+            let broken = break_lines_hyphenated(text, face, te.style.font.size, cw, Measure::Fill, hyphenator);
+            let vm = vertical_metrics(face, te.style.font.size, te.style.line_spacing);
+            vm.block_height(vm.lines_that_fit(room).min(broken.len()))
+        }
+    };
+    lines + p.top + p.bottom
 }
 
 /// The part of a text that fits its box, as JasperReports keeps it in the printed element (a
@@ -1766,7 +1790,13 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                         m.pattern = tv.pattern;
                         let text = tv.text;
                         if te.stretch {
-                            let (_, needed) = text_item(le.fonts, te, el.forecolor, 0.0, 0.0, el.width, el.height, &text, false);
+                            let (_, mut needed) =
+                                text_item(le.fonts, te, el.forecolor, 0.0, 0.0, el.width, el.height, &text, false);
+                            // In a band that does not grow, only the lines that fit above its
+                            // bottom (JRFillTextField.canOverflow).
+                            if let Some(a) = avail.filter(|a| le.fixed && el.y + needed > a + 1e-3) {
+                                needed = fitted_height(le.fonts, te, el.forecolor, el.width, &text, a - el.y);
+                            }
                             // JasperReports 6 keeps element geometry in whole points.
                             m.new_h = el.height.max((needed - 1e-3).ceil());
                         }
@@ -2010,7 +2040,13 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
         .fold(0.0f32, f32::max);
     // The design's height, less what blank elements took away.
     design_h = (design_h - removed).max(0.0);
-    let height = design_h.max(kept).max(min_height);
+    let full = design_h.max(kept).max(min_height);
+    // A band that does not grow is at most as tall as its room, which is what its elements
+    // stretch with (JRFillElementContainer.prepareStretchHeight).
+    let height = match avail {
+        Some(a) if le.fixed => full.min(a.max(design_h)),
+        _ => full,
+    };
     let growth = height - design_h;
     // What JasperReports stretches ContainerBottom elements by: the container's height less
     // its designed height, blank elements' space included.
@@ -2018,7 +2054,7 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
 
     // 4. Emit primitives, cutting at `avail` when the content does not fit.
     let limit = match avail {
-        Some(a) if height > a + 1e-3 => Some(a),
+        Some(a) if full > a + 1e-3 => Some(a),
         _ => None,
     };
     let mut out = BandLayout { height: limit.unwrap_or(height), printed_values, returns, ..Default::default() };
@@ -2143,8 +2179,15 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                         if k == 0 {
                             continue;
                         }
+                        // In a band that does not grow, the text is as tall as the lines it
+                        // keeps; elsewhere it takes the page's room down to the cut.
+                        h = if le.fixed {
+                            let kept = fitted_height(le.fonts, te, el.forecolor, w, &text, a - y);
+                            el.height.max(((kept - 1e-3).ceil()).min(a - y))
+                        } else {
+                            a - y
+                        };
                         m.text = Some(text);
-                        h = a - y;
                     }
                     // An icon label is not split: one whose designed height does not fit moves
                     // whole to the next page (JRFillComponentElement.prepare); the rest ends at
@@ -3509,6 +3552,7 @@ fn place_cell(
         records: le.records,
         min_height: 0.0,
         split_tall: le.split_tall,
+        fixed: le.fixed,
     };
     let layout = layout_elements(&mut cell_le, std::slice::from_ref(&frame), y + h, None)?;
     out.extend(layout.items);
@@ -4230,7 +4274,15 @@ impl<'a> Filler<'a> {
     }
 
     fn layout(&mut self, band: &Band, mode: Values) -> Result<Option<BandLayout>> {
-        self.layout_within(band, mode, None, 0.0)
+        self.layout_within(band, mode, None, 0.0, false)
+    }
+
+    /// Lays out a page footer (or last page footer). JasperReports fills it in its designed
+    /// height and never lets it grow (`fillFixedBand`: `JRFillBand.fill()`, with the band's own
+    /// height as the available height and overflow not allowed): its elements stretch only down
+    /// to the band's bottom, texts are cut there, and what is pushed below it is not printed.
+    fn layout_footer(&mut self, band: &Band, mode: Values) -> Result<Option<BandLayout>> {
+        self.layout_within(band, mode, Some(band.height), 0.0, true)
     }
 
     /// Lays out (with `lay`) a band that may already have been laid out for the same row, to
@@ -4247,8 +4299,15 @@ impl<'a> Filler<'a> {
     }
 
     /// Lays out a band, cut at `avail` points when given (what does not fit is dropped),
-    /// and at least `min_height` tall.
-    fn layout_within(&mut self, band: &Band, mode: Values, avail: Option<f32>, min_height: f32) -> Result<Option<BandLayout>> {
+    /// and at least `min_height` tall; `fixed`: see [`LayoutEnv::fixed`].
+    fn layout_within(
+        &mut self,
+        band: &Band,
+        mode: Values,
+        avail: Option<f32>,
+        min_height: f32,
+        fixed: bool,
+    ) -> Result<Option<BandLayout>> {
         let record = self.rows.record(mode);
         let vars: Vec<VarState> = self.ctx_vars(mode).to_vec();
         let ctx = Ctx {
@@ -4279,6 +4338,7 @@ impl<'a> Filler<'a> {
             records: self.rows.seen(),
             min_height,
             split_tall: self.split_tall,
+            fixed,
         };
         let mut layout = layout_elements(&mut le, &band.elements, band.height, avail)?;
         self.plan_auto(&mut layout, record, &vars);
@@ -4312,6 +4372,7 @@ impl<'a> Filler<'a> {
             records: self.rows.seen(),
             min_height: 0.0,
             split_tall: self.split_tall,
+            fixed: false,
         };
         let mut layout = layout_elements(&mut le, elements, design_h, avail)?;
         self.plan_auto(&mut layout, record, &vars);
@@ -4435,7 +4496,7 @@ impl<'a> Filler<'a> {
             Values::Estimated => Values::Committed,
             m => m,
         };
-        let (height, laid) = self.layout(pf, mode)?.map_or((0.0, Vec::new()), |l| (l.height, l.items));
+        let (height, laid) = self.layout_footer(pf, mode)?.map_or((0.0, Vec::new()), |l| (l.height, l.items));
         self.paging.footer = height;
         let local = self.pages.len() - 1;
         let page = self.page_base + local;
@@ -4730,8 +4791,13 @@ impl<'a> Filler<'a> {
         let footer = self.page_footer_band(last);
         if self.flow.is_some() {
             // Subreport mode: footers follow the content.
-            for band in [r.column_footer.as_ref(), footer].into_iter().flatten() {
+            if let Some(band) = &r.column_footer {
                 self.print_band_at_offset(band, mode)?;
+            }
+            if let Some(l) = footer.map(|band| self.layout_footer(band, mode)).transpose()?.flatten() {
+                let (y, h) = (self.offset_y, l.height);
+                self.emit(l, y);
+                self.offset_y += h;
             }
             return self.resolve_pending(|t| matches!(t.time, EvaluationTime::Page | EvaluationTime::Column), mode);
         }
@@ -4747,7 +4813,7 @@ impl<'a> Filler<'a> {
             self.column_footer(mode, pf_h)?;
         }
         if let Some(pf) = footer {
-            if let Some(l) = self.layout(pf, mode)? {
+            if let Some(l) = self.layout_footer(pf, mode)? {
                 let y = r.page_height - r.margins.bottom - pf_h;
                 self.emit(l, y);
             }
@@ -4833,7 +4899,7 @@ impl<'a> Filler<'a> {
         self.in_column = true;
         for band in &r.detail {
             let avail = avail.map(|_| band.height);
-            if let Some(l) = self.layout_within(band, Values::Estimated, avail, min)? {
+            if let Some(l) = self.layout_within(band, Values::Estimated, avail, min, false)? {
                 let h = l.height;
                 self.emit(l, y);
                 y += h;
@@ -5585,7 +5651,7 @@ fn fill_flow_inner(
     // `whenNoDataType="NoPages"`) has no pages to continue past: it stays empty, so a
     // subreport of it is blank (isRemoveLineWhenBlank).
     if let Some(pf) = report.page_footer.as_ref().filter(|_| !marks.is_empty()) {
-        if let Some(l) = filler.layout(pf, Values::Committed)? {
+        if let Some(l) = filler.layout_footer(pf, Values::Committed)? {
             let items = l
                 .items
                 .into_iter()

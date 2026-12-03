@@ -6,6 +6,75 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 
 ## Unreleased
 
+- `migrate` looks for a template's pictures, imports, styles, subreports and font extensions in
+  the same folders, in the same order, in every step: the template's folder, its parent and every
+  `--resources` folder. Before, the ferroreport render of `--jasper` skipped the parent folder,
+  JasperReports read only the template's folder, and writing a `.ferro` template as JRXML (for
+  `--jasper` and `--to jrxml`) read imports only from below the template's folder, so a template
+  whose resources were in its parent folder or in `--resources` passed the check but was not
+  compared (#157).
+- Tools: `tools/compat.py --base` also compares with the build of the commit a branch starts
+  from, and the report lists first what changed since it, then the changes since the release,
+  each marked as already on the base or not. Pull requests now run it against their base commit
+  as well as the latest release, so the report shows what the pull request itself changes, not
+  again every change already on main (#143). A template whose comparison fails (a PDF that
+  `pdftoppm` cannot read, say) is listed under "Failed templates" instead of losing the whole
+  report, and a release that lacks `SHA256SUMS`, the archive for this platform or the binary in
+  it is named in the error.
+- Locales: Japanese, `ja` and `ja_JP` (the new `locale::JA` and `locale::JA_JP`), with Java 21's
+  data instead of en_US's: month names `1月` to `12月`, day names `土曜日` and `土`, `午前`/`午後`,
+  `2026/09/05 14:07` for a date without a pattern and `10:30:15 UTC` for `TIME()`. Other `ja_`
+  tags (`ja_US`) are written as `ja`, as in Java. British English (`Sept`, `05/09/2026, 14:07`)
+  comes with the English regions below. All 1,677 `ja` tags were compared with Java 21.0.13
+  (numbers, dates, `TIME()`, `DATERANGE("WEEK")`); ja and ja_JP match on every value, the other
+  tags on everything but the first day of the week of some regions (#190).
+- Locales: the English regions are written with Java's data for each instead of en_US's:
+  separators and grouping (`-1.234.567,50 €` for en_DE, en_AT, en_NL, en_BE, en_DK and en_SI,
+  `-1’234’567.50 CHF` for en_CH, a no-break space between groups for en_FI, en_SE and en_ZA),
+  `Sept` for September's short name (`June` and `July` too in en_AU), `am`/`pm` (`a.m.`/`p.m.` in
+  en_CA and en_IE), the short date and time of a date without a pattern (`05/09/2026, 14:07` for
+  en_GB, `2026-09-05, 14:07` for en_SE), `TIME()` without a pattern and the first day of
+  `DATERANGE("WEEK")` (Monday in en_GB, Saturday in en_AE). The new `locale::EN_GB` formats en_GB
+  and the regions Java writes as it (en_150, en_IM, en_NG...). Generated with Java 21.0.13 for its
+  107 `en` locales; every one of them now prints what Java prints (6 number patterns on 4 values,
+  11 date formats on 12 dates, `TIME()` and `DATERANGE("WEEK")`), and so do the 1,570 other `en`
+  tags checked (every two-letter and three-digit region), except the first day of the week of the
+  regions Java has no English data for (en_FR starts on Sunday, as en_US, Java on Monday) (#183).
+- Locales: Portuguese tags Java has no data for (`pt_US`, `pt_ES`, `pt_JP`...) are written with
+  `pt`'s data, Brazil's, as Java writes them: `-1.234.567,50`, `sáb. 5 set. 2026`, `2:07 PM`
+  (they took pt_PT's: `-1 234 567,50`, `sábado`, `2:07 da tarde`). pt_AO, pt_CH, pt_CV, pt_GQ,
+  pt_GW, pt_LU, pt_MZ, pt_ST, pt_TL and pt_FR, whose data in Java is Portugal's, keep pt_PT's.
+  `pt_MO` has its own data: pt_PT's with a 12-hour clock in the short date and time
+  (`05/09/26, 2:07 da tarde`) and in `TIME()`. All 1,677 `pt` tags (every two-letter and
+  three-digit region) were compared with Java 21.0.13: numbers, dates, `TIME()` and
+  `DATERANGE("WEEK")`; the one difference left is the first day of the week of a tag formatted
+  with another's data (pt_AO starts on Sunday, as pt_PT, where Java starts on Monday) (#182).
+- Images: TIFF files compressed as CCITT fax by modified Huffman runs (compression 2) or Group 3
+  (compression 3, one- or two-dimensional coding, with end-of-line codes byte-aligned or not,
+  bytes filled from either end), and with old-style JPEG (compression 6: one JPEG stream for the
+  whole image, or strips with the tables in the directory; gray or YCbCr) are drawn; 1.5.0
+  refused them. Fax pages come out pixel for pixel as JasperReports 7.1.1 draws them (7 test
+  files); old-style JPEG within 3 levels, but for 4 samples where the colors stored at half size
+  change sharply at the image's edge (up to 16). Fax and old-style JPEG tiles are still refused.
+  New dependencies `fax` (MIT) and `zune-jpeg` (MIT, Apache-2.0 or Zlib), both already used by
+  the `tiff` crate (#175).
+- Images: TIFF files with tiles that each hold one color (separate color planes) are drawn when
+  the tiles overhang the image's edge; 1.5.0 refused them, since the `tiff` crate (0.11) stops
+  on an assertion reading them. They are read tile by tile, and their pixels match those
+  JasperReports 7.1.1 draws for 8-bit RGB and 16-bit RGB with alpha test files (#174).
+- Page footers keep their designed height, as in JasperReports 6.20.6 and 7.1.1 (#191). A text
+  with `StretchHeight` in a page footer or last page footer made the band grow into the page's
+  bottom margin, and what stretches with the band grew with it (a 16 pt `ContainerHeight`
+  rectangle in a 20 pt footer came out 38 pt tall, down to the page's edge, under a four-line
+  text). Now, as JasperReports fills it, the band stays as designed: a stretching text keeps the
+  lines that fit above the band's bottom, elements that stretch with the band keep their size,
+  and an element pushed below the bottom (a floating one) is not printed. The same goes for the
+  page footer of a subreport and for a table's column footers on the pages the table continues
+  past (they are its page footer): a long text there is cut, and a column group's footer cell
+  floating below it is left out. In a table with a table footer, the column footers after its
+  last row print in a group footer, which grows, as before. Footers whose content fits render as
+  before; no other fixture or example changed. New fixture `72-page-footer-no-stretch`: the same
+  pixels as 6.20.6 and 7.1.1.
 - Tables and subreports: variables with `resetType="Page"` or `resetType="Column"` start again
   where the report they are in breaks the page or the column, in their detail rows, column
   footers, page footers and summaries alike, as JasperReports 6.20.6 and 7.1.1 print them. A
