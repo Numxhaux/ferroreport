@@ -4,6 +4,13 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 [semantic versioning](https://semver.org); what that covers is in the README under
 [Stability](README.md#stability).
 
+## Unreleased
+
+- Images: TIFF files with tiles that each hold one color (separate color planes) are drawn when
+  the tiles overhang the image's edge; 1.5.0 refused them, since the `tiff` crate (0.11) stops
+  on an assertion reading them. They are read tile by tile, and their pixels match those
+  JasperReports 7.1.1 draws for 8-bit RGB and 16-bit RGB with alpha test files (#174).
+
 ## 1.5.0
 
 **Security:** `ferroreport serve` started with `--db` let a client run SQL of its choosing on the

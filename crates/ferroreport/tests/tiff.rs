@@ -83,7 +83,8 @@ fn broken_tiffs_are_refused() {
         PANICS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         default(info);
     }));
-    for name in ["rgb-lzw", "palette-lzw", "bilevel-g4", "ycbcr-jpeg", "tiled-planar", "palette-bigtiff"] {
+    for name in ["rgb-lzw", "palette-lzw", "bilevel-g4", "ycbcr-jpeg", "tiled-planar", "tiled-planar-overhang", "palette-bigtiff"]
+    {
         let bytes = read(&format!("{name}.tif"));
         for cut in 0..bytes.len() {
             let _ = ImageStore::new().load_bytes(&bytes[..cut]);
@@ -107,11 +108,16 @@ fn broken_tiffs_are_refused() {
 }
 
 #[test]
-fn refuses_planar_tiles_that_overhang_the_image() {
-    // 24×20 pixels in tiles of 16×16, each color in its own plane: the tiff crate (0.11) stops
-    // on an assertion for such files, so ferroreport does not hand them to it.
-    let err = ImageStore::new().load_bytes(&read("tiled-planar-overhang.tif")).unwrap_err().to_string();
-    assert!(err.contains("planes"), "{err}");
+fn planar_tiles_that_overhang_the_image() {
+    // 24×20 pixels in tiles of 16×16, each color in its own plane: the bottom tiles of every
+    // plane hold rows below the image (the tiff crate, 0.11, stops on an assertion reading the
+    // whole image of such files).
+    // 8-bit RGB, and 16-bit RGB with alpha (both Deflate).
+    for name in ["tiled-planar-overhang", "tiled-planar16-overhang"] {
+        let (w, h, ours) = rgba(&read(&format!("{name}.tif")));
+        assert_eq!((w, h), (24, 20), "{name}");
+        assert_eq!(ours, read(&format!("{name}.rgba")), "{name}");
+    }
 }
 
 /// A little-endian TIFF with one image: its directory entries (tag, type, count, value) and

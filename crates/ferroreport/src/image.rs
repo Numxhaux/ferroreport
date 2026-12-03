@@ -538,13 +538,19 @@ fn tiff_error(e: tiff::TiffError) -> Error {
     }
 }
 
-fn tiff_decoder(bytes: &[u8]) -> Result<tiff::decoder::Decoder<std::io::Cursor<&[u8]>>> {
-    // No buffer bigger than an image of the largest size allowed, in 8-bit RGBA, and the
-    // decoder's own small limits on the directory's values.
+/// No buffer bigger than an image of the largest size allowed, in 8-bit RGBA, and the
+/// decoder's own small limits on the directory's values.
+fn tiff_limits() -> tiff::decoder::Limits {
     let mut limits = tiff::decoder::Limits::default();
     limits.decoding_buffer_size = (MAX_PIXELS * 4) as usize;
     limits.intermediate_buffer_size = limits.intermediate_buffer_size.min(limits.decoding_buffer_size);
-    Ok(tiff::decoder::Decoder::new(std::io::Cursor::new(bytes)).map_err(tiff_error)?.with_limits(limits))
+    limits
+}
+
+type TiffDecoder<'a> = tiff::decoder::Decoder<std::io::Cursor<&'a [u8]>>;
+
+fn tiff_decoder(bytes: &[u8]) -> Result<TiffDecoder<'_>> {
+    Ok(tiff::decoder::Decoder::new(std::io::Cursor::new(bytes)).map_err(tiff_error)?.with_limits(tiff_limits()))
 }
 
 /// The first image of a TIFF file, as JasperReports (Java's image I/O) shows it: gray, RGB,
@@ -601,17 +607,13 @@ fn read_tiff(bytes: &[u8], id: usize) -> Result<ImageData> {
     if !matches!(bits, 1 | 2 | 4 | 8 | 16 | 32 | 64) {
         return Err(Error::Unsupported(format!("TIFF: {bits}-bit samples")));
     }
-    // The decoder (0.11) gets the size of the tiles of the second and later planes wrong when
-    // the tiles do not fill the image's last row, and stops on an assertion: refused before.
     let planar = decoder.find_tag_unsigned::<u16>(Tag::PlanarConfiguration).map_err(tiff_error)? == Some(2);
-    if planar && decoder.get_chunk_type() == tiff::decoder::ChunkType::Tile {
-        let tile_length = decoder.find_tag_unsigned::<u32>(Tag::TileLength).map_err(tiff_error)?.unwrap_or(0);
-        if tile_length == 0 || height % tile_length != 0 {
-            return Err(Error::Unsupported("TIFF: tiles in separate color planes that overhang the image".into()));
-        }
-    }
     let mut buf = DecodingResult::U8(Vec::new());
-    let layout = decoder.read_image_to_buffer(&mut buf).map_err(tiff_error)?;
+    let layout = if planar && decoder.get_chunk_type() == tiff::decoder::ChunkType::Tile {
+        read_planar_tiles(&mut decoder, &mut buf, (width, height), n, bits)?
+    } else {
+        decoder.read_image_to_buffer(&mut buf).map_err(tiff_error)?
+    };
     let (w, h) = (width as usize, height as usize);
     let px = w * h;
     // Every sample in 8 bits; samples of fewer bits keep their level (0 to 2^bits - 1).
@@ -721,6 +723,67 @@ fn read_tiff(bytes: &[u8], id: usize) -> Result<ImageData> {
         }
     }
     Ok(ImageData { id, width, height, pixels: Pixels::Raw { samples, gray, alpha } })
+}
+
+/// The samples of a tiled image whose colors are each in their own plane, read tile by tile
+/// into `buf`, plane after plane. The decoder (0.11) reads the whole image wrong when the tiles
+/// overhang the image's bottom edge: it takes the bottom tiles of the second and later planes
+/// for whole tiles and stops on an assertion. The tiles hold whole rows in the file, so each is
+/// read as the decoder sizes it and only the rows and columns inside the image are kept.
+fn read_planar_tiles(
+    decoder: &mut TiffDecoder<'_>,
+    buf: &mut tiff::decoder::DecodingResult,
+    (width, height): (u32, u32),
+    n: usize,
+    bits: u8,
+) -> Result<tiff::decoder::BufferLayoutPreference> {
+    if bits < 8 {
+        return Err(Error::Unsupported(format!("TIFF: {bits}-bit samples in separate planes")));
+    }
+    let short = || Error::Data("TIFF: the image data is cut short".into());
+    let limits = tiff_limits();
+    let layout = decoder.image_buffer_layout().map_err(tiff_error)?;
+    let size = bits as usize / 8;
+    let (w, h) = (width as usize, height as usize);
+    let plane = w * h * size;
+    if layout.planes != n || layout.complete_len < plane * n {
+        return Err(Error::Data("TIFF: the color planes do not match the samples per pixel".into()));
+    }
+    buf.resize_to(&layout, &limits).map_err(tiff_error)?;
+    let (tw, th) = decoder.chunk_dimensions();
+    let (tw, th) = (tw as usize, th as usize);
+    if tw == 0 || th == 0 {
+        return Err(Error::Data("TIFF: tiles of no size".into()));
+    }
+    let across = w.div_ceil(tw);
+    let per_plane = across * h.div_ceil(th);
+    if (decoder.tile_count().map_err(tiff_error)? as usize) < per_plane * n {
+        return Err(short());
+    }
+    let mut whole = buf.as_buffer(0);
+    let out = whole.as_bytes_mut();
+    let mut tile = Vec::new();
+    for p in 0..n {
+        for t in 0..per_plane {
+            let chunk = u32::try_from(p * per_plane + t).map_err(|_| short())?;
+            let tile_layout = decoder.image_chunk_buffer_layout(chunk).map_err(tiff_error)?;
+            if tile_layout.len > limits.decoding_buffer_size {
+                return Err(tiff_error(tiff::TiffError::LimitsExceeded));
+            }
+            tile.clear();
+            tile.resize(tile_layout.len, 0);
+            decoder.read_chunk_bytes(chunk, &mut tile).map_err(tiff_error)?;
+            let stride = tile_layout.row_stride.map_or(0, |s| s.get());
+            let (x, y) = (t % across * tw, t / across * th);
+            let cols = tw.min(w - x) * size;
+            for r in 0..th.min(h - y) {
+                let from = tile.get(r * stride..r * stride + cols).ok_or_else(short)?;
+                let at = p * plane + ((y + r) * w + x) * size;
+                out.get_mut(at..at + cols).ok_or_else(short)?.copy_from_slice(from);
+            }
+        }
+    }
+    Ok(layout)
 }
 
 /// Samples of 1, 2 or 4 bits, each row starting on a new byte, one to a byte.
