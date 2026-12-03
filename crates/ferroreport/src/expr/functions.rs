@@ -672,6 +672,7 @@ fn long_time_pattern(locale: &Locale) -> &'static str {
         "fr_DJ" | "fr_DZ" | "fr_MR" | "fr_SY" | "fr_TD" | "fr_TN" | "fr_VU" => "h:mm:ss\u{202F}a z",
         t if t == "fr" || t.starts_with("fr_") => "HH:mm:ss z",
         "pt_MO" => "h:mm:ss\u{202F}a z",
+        "ja" | "ja_JP" => "H:mm:ss z",
         t if ["pt", "it", "de"].iter().any(|p| t.starts_with(p)) => "HH:mm:ss z",
         _ => "h:mm:ss\u{202F}a z",
     }

@@ -6,6 +6,13 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 
 ## Unreleased
 
+- Locales: Japanese, `ja` and `ja_JP` (the new `locale::JA` and `locale::JA_JP`), with Java 21's
+  data instead of en_US's: month names `1月` to `12月`, day names `土曜日` and `土`, `午前`/`午後`,
+  `2026/09/05 14:07` for a date without a pattern and `10:30:15 UTC` for `TIME()`. Other `ja_`
+  tags (`ja_US`) are written as `ja`, as in Java. British English (`Sept`, `05/09/2026, 14:07`)
+  comes with the English regions below. All 1,677 `ja` tags were compared with Java 21.0.13
+  (numbers, dates, `TIME()`, `DATERANGE("WEEK")`); ja and ja_JP match on every value, the other
+  tags on everything but the first day of the week of some regions (#190).
 - Locales: the English regions are written with Java's data for each instead of en_US's:
   separators and grouping (`-1.234.567,50 €` for en_DE, en_AT, en_NL, en_BE, en_DK and en_SI,
   `-1’234’567.50 CHF` for en_CH, a no-break space between groups for en_FI, en_SE and en_ZA),

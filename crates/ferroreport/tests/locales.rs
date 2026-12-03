@@ -155,8 +155,8 @@ fn a_fallback_locale_keeps_its_own_tag_and_bundle() {
     ] {
         assert_eq!(lines(renderer(tag), serde_json::json!({})), expected, "{tag}");
     }
-    // No `messages_pt`: the base bundle. The other names come out as in Java too, though the
-    // numbers are written with another locale's data.
+    // No `messages_pt`: the base bundle. The other names come out as in Java too, whether the
+    // tag has data of its own (ja_JP) or is written with another locale's.
     for (tag, bundle, name) in [
         ("pt_AO", "Hello|none|base", "português (Angola)|AO|Angola"),
         ("it_SM", "Hello|none|base", "italiano (San Marino)|SM|San Marino"),
@@ -362,5 +362,18 @@ fn english_regions_are_javas() {
                 "10:30:15\u{202F}am UTC",
             ],
         ),
+    ]);
+}
+
+/// Japanese, with Java's month and day names, 午前/午後, short date and time and `TIME()`, and
+/// British English with `Sept` and a 24-hour clock (#190).
+#[test]
+fn japanese_and_british_are_javas() {
+    assert_formats(&[
+        ("ja", ["-1,234,567.50 \u{A4}", "-1,234,567.50", "土 5 9月 2026", "2026/09/05 14:07", "2:07 午後", "10:30:15 UTC"]),
+        ("ja_JP", ["-1,234,567.50 \u{FFE5}", "-1,234,567.50", "土 5 9月 2026", "2026/09/05 14:07", "2:07 午後", "10:30:15 UTC"]),
+        ("ja_US", ["-1,234,567.50 $", "-1,234,567.50", "土 5 9月 2026", "2026/09/05 14:07", "2:07 午後", "10:30:15 UTC"]),
+        ("ja_DE", ["-1,234,567.50 \u{20AC}", "-1,234,567.50", "土 5 9月 2026", "2026/09/05 14:07", "2:07 午後", "10:30:15 UTC"]),
+        ("en_GB", ["-1,234,567.50 \u{A3}", "-1,234,567.50", "Sat 5 Sept 2026", "05/09/2026, 14:07", "2:07 pm", "10:30:15 UTC"]),
     ]);
 }
