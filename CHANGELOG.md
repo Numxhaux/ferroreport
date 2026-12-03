@@ -13,6 +13,14 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
   `--jasper` and `--to jrxml`) read imports only from below the template's folder, so a template
   whose resources were in its parent folder or in `--resources` passed the check but was not
   compared (#157).
+- Tools: `tools/compat.py --base` also compares with the build of the commit a branch starts
+  from, and the report lists first what changed since it, then the changes since the release,
+  each marked as already on the base or not. Pull requests now run it against their base commit
+  as well as the latest release, so the report shows what the pull request itself changes, not
+  again every change already on main (#143). A template whose comparison fails (a PDF that
+  `pdftoppm` cannot read, say) is listed under "Failed templates" instead of losing the whole
+  report, and a release that lacks `SHA256SUMS`, the archive for this platform or the binary in
+  it is named in the error.
 
 ## 1.5.0
 
