@@ -962,6 +962,26 @@ pub(crate) fn lines_that_fit_in(
     (k, lines.len(), rest)
 }
 
+/// The height of the lines of `st` that fit in `available` points, in a box `w` wide (padding
+/// included in `w`, as [`lines_that_fit_in`]).
+pub(crate) fn height_that_fits_in(st: &StyledText, fonts: &mut FontSet, te: &TextElement, w: f32, available: f32) -> f32 {
+    let lines = match tab_settings(fonts, te, st) {
+        None => {
+            let pad = te.boxed.padding;
+            break_rich(st, fonts, (w - pad.left - pad.right).max(0.0), Measure::Fill)
+        }
+        Some(p) => break_tabbed(st, fonts, &p, geometry(te, w), Measure::Fill).0,
+    };
+    let mut total = 0.0;
+    for h in fill_heights(st, fonts, &lines, te.style.line_spacing) {
+        if total + h.height > available + 1e-3 {
+            break;
+        }
+        total += h.height;
+    }
+    total
+}
+
 /// Lays out styled text in a box and returns what to draw, with the height the text needs.
 #[allow(clippy::too_many_arguments)]
 pub fn layout(
