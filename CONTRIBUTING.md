@@ -77,14 +77,19 @@ Python with numpy and Pillow, not Java.
 cargo build --release
 python3 tools/compat.py --old 1.3.0                 # the release, downloaded and checked against SHA256SUMS
 python3 tools/compat.py --old path/to/ferroreport   # or any other build
+python3 tools/compat.py --old 1.3.0 --base path/to/main/ferroreport   # and what changed since main
 ```
 
 It writes `target/compat/report.md`, one row per template (the same, or changed: the worst
 page's share and the first CSV difference), and a diff picture of each page that changed
-(red: only in the old output, blue: only in the new one). `--strict` exits with 1 when anything
-changed. CI runs it on every pull request against the latest release, without failing: the
-report is in the job summary and the `compat` artifact. Every change it lists should be one the
-pull request means, with its line in `CHANGELOG.md`.
+(red: only in the old output, blue: only in the new one). With `--base` (the build of the
+commit your branch starts from) the report lists first what changed since the base, which is
+what your change does, then the changes since the release, each marked as already on the base
+or not. A template whose comparison fails is listed under "Failed templates" and the others are
+still compared. `--strict` exits with 1 when anything changed (since the base, with `--base`).
+CI runs it on every pull request against the pull request's base commit and the latest release,
+without failing: the report is in the job summary and the `compat` artifact. Every change it
+lists since the base should be one the pull request means, with its line in `CHANGELOG.md`.
 
 ## Adding a fixture
 
