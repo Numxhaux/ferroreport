@@ -415,6 +415,15 @@ pub const JA: Locale = Locale {
 pub const JA_JP: Locale = Locale { tag: "ja_JP", currency_symbol: "\u{FFE5}", ..JA };
 
 impl Locale {
+    /// Java 21's `DecimalFormatSymbols.getExponentSeparator` for the supported locales.
+    pub(crate) fn exponent_separator(&self) -> &'static str {
+        match self.tag {
+            "en_AU" | "en_SI" => "e",
+            "en_SE" => "×10^",
+            _ => "E",
+        }
+    }
+
     /// The decimal separator of a pattern with a currency sign (`¤`), Java's
     /// `DecimalFormatSymbols.getMonetaryDecimalSeparator`: a point in French Switzerland, the
     /// decimal separator everywhere else.
