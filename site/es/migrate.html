@@ -93,8 +93,8 @@
         <li>si carga y, si no, por qué;</li>
         <li>cada cosa que usa y que aún no está soportada, en una frase (por ejemplo
           <code>scriptletClass (a Java scriptlet) is not run: expressions that call it fail</code>; los mensajes están en inglés);</li>
-        <li>si se genera sin filas (las imágenes se buscan junto a la plantilla, en su carpeta superior y en cada carpeta de
-          <code>--resources</code>);</li>
+        <li>si se genera sin filas (las imágenes, importaciones, estilos y subreportes se buscan junto a la plantilla, en su carpeta
+          superior y en cada carpeta de <code>--resources</code>, las mismas carpetas que leen <code>--to</code> y <code>--jasper</code>);</li>
         <li>un veredicto: <em>supported</em> (soportada); <em>supported; its rows come from you</em> (su consulta es HQL, XPath, MDX u otro
           lenguaje que no es SQL, que ferroreport no ejecuta: las filas las pasas tú); <em>partly supported</em> (en parte); o <em>cannot be
           loaded</em> (no carga).</li>
@@ -195,7 +195,7 @@ reports.template(Path.of("reportes/ventas.jrxml"))
         <li><code>.param(nombre, valor)</code> y <code>.params(Map)</code> reciben los parámetros. <code>BigDecimal</code> conserva todos sus
           dígitos; <code>LocalDate</code>, <code>LocalDateTime</code>, <code>java.util.Date</code> y las fechas de <code>java.sql</code> se
           vuelven fechas; y <code>byte[]</code> se vuelve imagen. <code>REPORT_LOCALE</code> pasa a ser <code>.locale("es_DO")</code>: los
-          formatos de números y fechas siguen en_US, español (es, es_ES, es_DO, es_MX, es_AR, es_CO, es_CL, es_PE y los otros países hispanohablantes), francés (fr, fr_FR, fr_BE, fr_CA, fr_CH, fr_LU, fr_MA, fr_SN y las otras regiones francesas), portugués (pt, pt_BR, pt_PT), italiano (it, it_IT, it_CH) y alemán (de, de_DE, de_AT, de_CH) por ahora.</li>
+          formatos de números y fechas siguen inglés (en_US, en_GB, en_DE y las otras regiones de habla inglesa), español (es, es_ES, es_DO, es_MX, es_AR, es_CO, es_CL, es_PE y los otros países hispanohablantes), francés (fr, fr_FR, fr_BE, fr_CA, fr_CH, fr_LU, fr_MA, fr_SN y las otras regiones francesas), portugués (pt, pt_BR, pt_PT, pt_MO), italiano (it, it_IT, it_CH), alemán (de, de_DE, de_AT, de_CH) y japonés (ja, ja_JP) por ahora.</li>
         <li><code>.maxPages(n)</code>, <code>.maxRows(n)</code> y <code>.timeout(Duration)</code> detienen un reporte que crece más de lo esperado.</li>
         <li><code>Ferroreport.local()</code> ejecuta el motor nativo como un proceso hijo por reporte: el que indique
           <code>-Dferroreport.bin</code> o <code>FERROREPORT_BIN</code>, si no <code>ferroreport</code> en el <code>PATH</code>, y si no una copia

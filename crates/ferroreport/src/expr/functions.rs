@@ -434,23 +434,7 @@ pub fn call(name: &str, args: Vec<Value>, env: &EvalEnv) -> Result<Value> {
             let time = NaiveTime::from_hms_opt(h as u32, m as u32, s as u32)
                 .ok_or_else(|| fail(name, format!("DateTimeException: {h}:{m}:{s} is not a time")))?;
             let at = NaiveDate::from_ymd_opt(1970, 1, 1).unwrap_or_default().and_time(time);
-            // DateTimeFormatter.ofLocalizedTime(FormatStyle.LONG) when no pattern is given.
-            let pattern = match text(&a(3)) {
-                Some(p) => p,
-                None if matches!(env.locale.tag, "es_DO" | "es_CO" | "es_VE" | "es_PH" | "es_PA" | "es_PR" | "es_US") => {
-                    "h:mm:ss\u{202F}a z".to_string()
-                }
-                None if matches!(env.locale.tag, "es" | "es_ES" | "es_EA" | "es_IC" | "es_GQ") => "H:mm:ss z".to_string(),
-                // es_MX, es_419, es_AR and the other Spanish-speaking countries.
-                None if env.locale.tag.starts_with("es") => "HH:mm:ss z".to_string(),
-                None if env.locale.tag == "fr_CA" => "HH 'h' mm 'min' ss 's' z".to_string(),
-                None if matches!(env.locale.tag, "fr_DJ" | "fr_DZ" | "fr_MR" | "fr_SY" | "fr_TD" | "fr_TN" | "fr_VU") => {
-                    "h:mm:ss\u{202F}a z".to_string()
-                }
-                None if env.locale.tag == "fr" || env.locale.tag.starts_with("fr_") => "HH:mm:ss z".to_string(),
-                None if ["pt", "it", "de"].iter().any(|p| env.locale.tag.starts_with(p)) => "HH:mm:ss z".to_string(),
-                None => "h:mm:ss\u{202F}a z".to_string(),
-            };
+            let pattern = text(&a(3)).unwrap_or_else(|| long_time_pattern(env.locale).to_string());
             date_format(name, &at, &pattern, env.locale)
         }
         "DATEFORMAT" => {
@@ -674,9 +658,32 @@ fn parse_prefix(text: &str) -> Option<NaiveDateTime> {
     Some(date.and_time(time.unwrap_or(NaiveTime::MIN)))
 }
 
+/// `DateTimeFormatter.ofLocalizedTime(FormatStyle.LONG)`'s pattern: `TIME()` without a pattern.
+fn long_time_pattern(locale: &Locale) -> &'static str {
+    if let Some(formats) = crate::format::english::formats(locale.tag) {
+        return formats.time;
+    }
+    match locale.tag {
+        "es_DO" | "es_CO" | "es_VE" | "es_PH" | "es_PA" | "es_PR" | "es_US" => "h:mm:ss\u{202F}a z",
+        "es" | "es_ES" | "es_EA" | "es_IC" | "es_GQ" => "H:mm:ss z",
+        // es_MX, es_419, es_AR and the other Spanish-speaking countries.
+        t if t.starts_with("es") => "HH:mm:ss z",
+        "fr_CA" => "HH 'h' mm 'min' ss 's' z",
+        "fr_DJ" | "fr_DZ" | "fr_MR" | "fr_SY" | "fr_TD" | "fr_TN" | "fr_VU" => "h:mm:ss\u{202F}a z",
+        t if t == "fr" || t.starts_with("fr_") => "HH:mm:ss z",
+        "pt_MO" => "h:mm:ss\u{202F}a z",
+        "ja" | "ja_JP" => "H:mm:ss z",
+        t if ["pt", "it", "de"].iter().any(|p| t.starts_with(p)) => "HH:mm:ss z",
+        _ => "h:mm:ss\u{202F}a z",
+    }
+}
+
 /// The day weeks start on (0 = Sunday) for `DATERANGE("WEEK")`, as
 /// `Calendar.getInstance(locale).getFirstDayOfWeek()` says (JasperReports' RelativeDateRange).
 fn first_day_of_week(locale: &Locale) -> u32 {
+    if let Some(formats) = crate::format::english::formats(locale.tag) {
+        return formats.first_day_of_week;
+    }
     match locale.tag {
         "es_ES" | "es_EA" | "es_IC" | "es_GQ" | "es_AR" | "es_EC" | "es_CL" | "es_UY" | "es_BO" | "es_CR" | "es_CU"
         | "es_419" => 1,

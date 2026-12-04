@@ -375,7 +375,7 @@ ferroreport serve [options]</pre>
         <tr><td><code>--max-row &lt;MB&gt;</code></td><td>Stops at a row of data larger than this. Default 256</td></tr>
         <tr><td><code>--db &lt;url&gt;</code></td><td>Fills the report from its own SQL query, and its subreports from theirs (<code>FERROREPORT_DB</code>; password in <code>FERROREPORT_DB_PASSWORD</code>). See <a href="#database">Rows from a database</a></td></tr>
         <tr><td><code>--timeout &lt;seconds&gt;</code></td><td>Stops if the render takes longer than this</td></tr>
-        <tr><td><code>-l, --locale &lt;tag&gt;</code></td><td>Number and date formatting: <code>en_US</code> (default), <code>es_DO</code>, <code>es_MX</code>, <code>es_ES</code>, <code>es_AR</code>, <code>es_CO</code>, <code>es_CL</code>, <code>es_PE</code> (and the other Spanish-speaking countries), <code>fr</code>, <code>fr_FR</code>, <code>fr_BE</code>, <code>fr_CA</code>, <code>fr_CH</code>, <code>fr_LU</code>, <code>fr_MA</code>, <code>fr_SN</code> (and the other French regions), <code>pt</code>, <code>pt_BR</code>, <code>pt_PT</code>, <code>it</code>, <code>it_IT</code>, <code>it_CH</code>, <code>de</code>, <code>de_DE</code>, <code>de_AT</code>, <code>de_CH</code></td></tr>
+        <tr><td><code>-l, --locale &lt;tag&gt;</code></td><td>Number and date formatting: <code>en_US</code> (default), <code>en_GB</code>, <code>en_DE</code>, <code>en_AU</code> (and the other English regions), <code>es_DO</code>, <code>es_MX</code>, <code>es_ES</code>, <code>es_AR</code>, <code>es_CO</code>, <code>es_CL</code>, <code>es_PE</code> (and the other Spanish-speaking countries), <code>fr</code>, <code>fr_FR</code>, <code>fr_BE</code>, <code>fr_CA</code>, <code>fr_CH</code>, <code>fr_LU</code>, <code>fr_MA</code>, <code>fr_SN</code> (and the other French regions), <code>pt</code>, <code>pt_BR</code>, <code>pt_PT</code>, <code>pt_MO</code>, <code>it</code>, <code>it_IT</code>, <code>it_CH</code>, <code>de</code>, <code>de_DE</code>, <code>de_AT</code>, <code>de_CH</code>, <code>ja</code>, <code>ja_JP</code></td></tr>
         <tr><td><code>--font Family=file.ttf[:bold][:italic]</code></td><td>Registers an extra font. Repeat it for each style</td></tr>
         <tr><td><code>--font-set "Name=Family,Family"</code></td><td>Defines a font set, as a JasperReports font extension does. See <a href="#fonts">Fonts</a></td></tr>
         <tr><td><code>--font-fallback</code></td><td>Draws characters a text's font lacks in another font that has them. See <a href="#fonts">Fonts</a></td></tr>
@@ -405,8 +405,9 @@ ferroreport render invoice.jrxml -d rows.json \
         JRXML. Without <code>-o</code> the result goes to standard output. Style templates (<code>.jrtx</code>) convert too.</p>
       <h3 id="migrate">migrate</h3>
       <p>Checks every template of a folder and its subfolders (<code>.jrxml</code> and <code>.ferro</code>) before you move to ferroreport:
-        whether it loads, what it uses, what is not supported yet, and whether it renders with no rows (pictures are looked for next to
-        each template, in its parent folder and in every <code>--resources</code> folder). It prints a line per template and a summary;
+        whether it loads, what it uses, what is not supported yet, and whether it renders with no rows. Pictures, imports, styles and subreports
+        are looked for next to each template, in its parent folder and in every <code>--resources</code> folder, in that order, by every
+        step: the check, <code>--to</code> and both engines of <code>--jasper</code>. It prints a line per template and a summary;
         <code>--report migration.md</code> (or <code>.json</code>) writes every template's result. With <code>--to ferro --out converted/</code>
         (or <code>--to jrxml</code>, for JRXML 7) it also writes each template converted, in the same folders. It exits with 1 when a
         template cannot be loaded, so it can stop a build; with <code>--strict</code> also when one uses something not supported yet,
@@ -427,7 +428,8 @@ ferroreport render invoice.jrxml -d rows.json \
         differs when more than 0.15% of its ink does; the worst page's share is given (and in the report, as <code>worstPage</code> and
         <code>worstPageDiff</code>). Without <code>pdftoppm</code> they are not compared, and the report says so. <code>--keep compared/</code>
         keeps both PDFs and both CSVs of every template, and the diff picture of every page that differs (red: only JasperReports, blue:
-        only ferroreport), to look at side by side. Images, styles and subreports are read from the template's folder; nothing is written there.</p>
+        only ferroreport), to look at side by side. Images, styles and subreports are read from the same folders as the check (the template's, its parent and every
+        <code>--resources</code> folder); nothing is written there.</p>
       <p>Over this project's own test templates, with JasperReports 6.20.6:</p>
 <pre data-lang="console">$ ferroreport migrate fixtures/ --jasper jasperreports-6.20.6/lib --keep compared/
 ✓ fixtures/02-invoice/report.jrxml (JRXML 6)
@@ -486,7 +488,7 @@ compared with JasperReports: 46 the same pages and text, 0 differ, 2 JasperRepor
         <tr><th>Key</th><th>Meaning</th></tr>
         <tr><td><code>data</code></td><td>Array of rows. For more rows than you want in memory, send them <a href="#http-large">one per line</a> instead</td></tr>
         <tr><td><code>params</code></td><td>Object of parameter values</td></tr>
-        <tr><td><code>locale</code></td><td><code>en_US</code> (default), <code>es_DO</code>, <code>es_MX</code>, <code>es_ES</code>, <code>es_AR</code>, <code>es_CO</code>, <code>es_CL</code>, <code>es_PE</code> (and the other Spanish-speaking countries), <code>fr</code>, <code>fr_FR</code>, <code>fr_BE</code>, <code>fr_CA</code>, <code>fr_CH</code>, <code>fr_LU</code>, <code>fr_MA</code>, <code>fr_SN</code> (and the other French regions), <code>pt</code>, <code>pt_BR</code>, <code>pt_PT</code>, <code>it</code>, <code>it_IT</code>, <code>it_CH</code>, <code>de</code>, <code>de_DE</code>, <code>de_AT</code>, <code>de_CH</code></td></tr>
+        <tr><td><code>locale</code></td><td><code>en_US</code> (default), <code>en_GB</code>, <code>en_DE</code>, <code>en_AU</code> (and the other English regions), <code>es_DO</code>, <code>es_MX</code>, <code>es_ES</code>, <code>es_AR</code>, <code>es_CO</code>, <code>es_CL</code>, <code>es_PE</code> (and the other Spanish-speaking countries), <code>fr</code>, <code>fr_FR</code>, <code>fr_BE</code>, <code>fr_CA</code>, <code>fr_CH</code>, <code>fr_LU</code>, <code>fr_MA</code>, <code>fr_SN</code> (and the other French regions), <code>pt</code>, <code>pt_BR</code>, <code>pt_PT</code>, <code>pt_MO</code>, <code>it</code>, <code>it_IT</code>, <code>it_CH</code>, <code>de</code>, <code>de_DE</code>, <code>de_AT</code>, <code>de_CH</code>, <code>ja</code>, <code>ja_JP</code></td></tr>
         <tr><td><code>now</code></td><td>Fixed value of <code>new Date()</code>, ISO-8601</td></tr>
         <tr><td><code>format</code></td><td><code>html</code> returns a <a href="#html">web preview</a>; <code>pdf</code> (default), <code>xlsx</code> (returns <code>application/vnd.openxmlformats-officedocument.spreadsheetml.sheet</code>), <code>docx</code>, <code>pptx</code> (<code>application/vnd.openxmlformats-officedocument.presentationml.presentation</code>), <code>ods</code> (<code>application/vnd.oasis.opendocument.spreadsheet</code>), <code>odt</code> (<code>application/vnd.oasis.opendocument.text</code>) or <code>csv</code> (<code>text/csv</code>). Also accepted in the URL: <code>/render/invoice?format=xlsx</code></td></tr>
         <tr><td><code>tagged</code></td><td><code>true</code> for a tagged PDF. See <a href="#tagged">Accessible PDFs</a></td></tr>
@@ -764,7 +766,7 @@ std::fs::write("invoice.pdf", pdf)?;</pre>
         subreport expression. ferroreport looks for them in the template's folder, then in the resource folders you add, then among the
         resources you pass in memory. A path can never leave those folders, and remote URLs are not fetched.</p>
       <p>Images are PNG, JPEG, GIF (its first picture, with its transparent color), TIFF (its first page: gray, RGB, palette, CMYK or YCbCr;
-        uncompressed, PackBits, LZW, Deflate, JPEG or CCITT Group 4, as scans and signatures are often kept), WebP (lossy or lossless, with its transparency; the first frame of an animation) or SVG. They can also come from the data: a <code>byte[]</code> field with base64 content, or a string field with a
+        uncompressed, PackBits, LZW, Deflate, JPEG (old-style too) or CCITT Group 3 or 4 fax, as scans and signatures are often kept), WebP (lossy or lossless, with its transparency; the first frame of an animation) or SVG. They can also come from the data: a <code>byte[]</code> field with base64 content, or a string field with a
         base64 expression.</p>
       <p>A subreport gets its rows from a nested array in the parent row:</p>
 <pre data-lang="json xml"># Parent row
@@ -1129,7 +1131,7 @@ ferroreport.render_to_file("sales.jrxml", "sales.pdf", rows)</pre>
 
       <h2 id="locale">Locale and dates</h2>
       <p>The locale decides how patterns such as <code>#,##0.00</code> and <code>dd MMMM yyyy</code> are written: decimal and grouping
-        separators, month and day names. Supported: <code>en_US</code>, <code>es_DO</code>, <code>es_MX</code>, <code>es_ES</code>, <code>es_AR</code>, <code>es_CO</code>, <code>es_CL</code>, <code>es_PE</code> (and the other Spanish-speaking countries), <code>fr</code>, <code>fr_FR</code>, <code>fr_BE</code>, <code>fr_CA</code>, <code>fr_CH</code>, <code>fr_LU</code>, <code>fr_MA</code>, <code>fr_SN</code> (and the other French regions), <code>pt</code>, <code>pt_BR</code>, <code>pt_PT</code>, <code>it</code>, <code>it_IT</code>, <code>it_CH</code>, <code>de</code>, <code>de_DE</code>, <code>de_AT</code>, <code>de_CH</code>.</p>
+        separators, month and day names. Supported: <code>en_US</code>, <code>en_GB</code>, <code>en_DE</code>, <code>en_AU</code> (and the other English regions), <code>es_DO</code>, <code>es_MX</code>, <code>es_ES</code>, <code>es_AR</code>, <code>es_CO</code>, <code>es_CL</code>, <code>es_PE</code> (and the other Spanish-speaking countries), <code>fr</code>, <code>fr_FR</code>, <code>fr_BE</code>, <code>fr_CA</code>, <code>fr_CH</code>, <code>fr_LU</code>, <code>fr_MA</code>, <code>fr_SN</code> (and the other French regions), <code>pt</code>, <code>pt_BR</code>, <code>pt_PT</code>, <code>pt_MO</code>, <code>it</code>, <code>it_IT</code>, <code>it_CH</code>, <code>de</code>, <code>de_DE</code>, <code>de_AT</code>, <code>de_CH</code>, <code>ja</code>, <code>ja_JP</code>.</p>
       <p>A tag without data of its own is written with the closest locale's (<code>fr_MC</code> with <code>fr_FR</code>'s,
         <code>pt_AO</code> with <code>pt_PT</code>'s, a language not listed with <code>en_US</code>'s) but stays the report's locale,
         as in JasperReports: <code>$P{REPORT_LOCALE}</code> is <code>fr_MC</code> (its <code>getCountry()</code> is

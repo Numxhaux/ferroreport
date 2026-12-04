@@ -4,12 +4,19 @@
     python3 tools/compat.py --old 1.3.0                  # against the 1.3.0 release
     python3 tools/compat.py --old path/to/ferroreport    # against another build
     python3 tools/compat.py --old 1.3.0 --new path/to/ferroreport --xlsx --strict
+    python3 tools/compat.py --old 1.3.0 --base path/to/ferroreport   # and since the base commit
 
 Within 1.x the output may only move closer to what JasperReports prints (Stability in the
 README). tools/compare.py checks against JasperReports itself; this checks against the previous
 release, so a reviewer sees what a pull request, or a release, changes.
 
-Every fixture in fixtures/ and every template in examples/ is rendered by both binaries, with
+Once main gathers changes for the next release, every pull request shows them again against the
+release. --base takes the build of the commit a pull request starts from (its base): the report
+then lists first what changed since the base, which is what the pull request itself changes,
+and the changes since the release after it, as context, each marked as already on the base or
+not.
+
+Every fixture in fixtures/ and every template in examples/ is rendered by every binary, with
 the options of tools/compare.py (--now, rows, parameters, fonts.txt, fontsets.txt, resources),
 to PDF and CSV (and XLSX with --xlsx). Then:
 
@@ -21,14 +28,16 @@ to PDF and CSV (and XLSX with --xlsx). Then:
 
 The PDF bytes are not compared: the producer string names the version.
 
-A version for --old (1.3.0 or v1.3.0) is downloaded from GitHub Releases, the archive for this
-platform (ferroreport-linux-x86_64.tar.gz on CI), and checked against the release's SHA256SUMS
-before it is unpacked; it is kept in target/compat-releases/.
+A version for --old, --base or --new (1.3.0 or v1.3.0) is downloaded from GitHub Releases, the
+archive for this platform (ferroreport-linux-x86_64.tar.gz on CI), and checked against the
+release's SHA256SUMS before it is unpacked; it is kept in target/compat-releases/.
 
 Writes target/compat/report.md (one row per template), target/compat/results.json, and a diff
-picture of every page that changed (red: only in the old output, blue: only in the new one).
-Exits with 1 when a template could not be compared because a binary is missing or a download
-fails; with --strict, also when anything changed.
+picture of every page that changed (red: only in the old output, blue: only in the new one;
+base-diff-N.png against the base). A template whose comparison raises an error (a PDF that
+pdftoppm cannot read, say) is listed under "Failed templates" and the others are still compared.
+Exits with 1 when a binary is missing, a download fails or a template could not be compared;
+with --strict, also when anything changed (since the base when there is one).
 """
 import argparse
 import hashlib
@@ -41,6 +50,8 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import traceback
+import urllib.error
 import urllib.request
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
@@ -84,15 +95,27 @@ def download(version: str, cache: Path) -> Path:
     if binary.exists():
         return binary
     base = f"https://github.com/{REPO}/releases/download/v{version}"
+    instead = "pass the path of a ferroreport binary instead"
     print(f"Downloading {asset} of {version}...", file=sys.stderr)
-    try:
-        sums = fetch(f"{base}/SHA256SUMS").decode()
-        archive = fetch(f"{base}/{asset}")
-    except OSError as e:
-        sys.exit(f"compat: cannot download release {version} from {base}: {e}")
-    expected = next((line.split()[0] for line in sums.splitlines() if line.split()[-1:] == [asset]), None)
+
+    def get(name: str) -> bytes:
+        try:
+            return fetch(f"{base}/{name}")
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                sys.exit(f"compat: {base}/{name} is not found: release {version} does not exist or has no "
+                         f"{name}; {instead}")
+            sys.exit(f"compat: cannot download {name} of release {version} from {base}: {e}")
+        except OSError as e:
+            sys.exit(f"compat: cannot download {name} of release {version} from {base}: {e}")
+
+    sums = get("SHA256SUMS").decode()
+    listed = [line.split()[-1].lstrip("*") for line in sums.splitlines() if len(line.split()) >= 2]
+    expected = next((line.split()[0] for line in sums.splitlines() if line.split()[-1:] in ([asset], ["*" + asset])), None)
     if expected is None:
-        sys.exit(f"compat: {asset} is not listed in the SHA256SUMS of {version}")
+        sys.exit(f"compat: the SHA256SUMS of release {version} does not list {asset} "
+                 f"(it lists {', '.join(listed) or 'nothing'}); {instead}")
+    archive = get(asset)
     actual = hashlib.sha256(archive).hexdigest()
     if actual != expected:
         sys.exit(f"compat: {asset} of {version} does not match SHA256SUMS ({actual}, expected {expected})")
@@ -101,13 +124,25 @@ def download(version: str, cache: Path) -> Path:
     tgz.write_bytes(archive)
     # Only the binary is taken out, by its known name: nothing else in the archive is written.
     member = f"{asset.removesuffix('.tar.gz')}/ferroreport"
-    with tarfile.open(tgz) as tar:
-        info = tar.getmember(member)
-        if not info.isfile():
-            sys.exit(f"compat: {member} in {asset} is not a file")
-        binary.parent.mkdir(parents=True, exist_ok=True)
-        with tar.extractfile(info) as src, open(binary, "wb") as dst:
-            shutil.copyfileobj(src, dst)
+    try:
+        with tarfile.open(tgz) as tar:
+            try:
+                info = tar.getmember(member)
+            except KeyError:
+                names = tar.getnames()
+                shown = ", ".join(names[:8]) + (f" and {len(names) - 8} more" if len(names) > 8 else "")
+                sys.exit(f"compat: {asset} of release {version} has no {member} "
+                         f"(it holds {shown or 'nothing'}); {instead}")
+            if not info.isfile():
+                sys.exit(f"compat: {member} in {asset} of release {version} is not a file; {instead}")
+            binary.parent.mkdir(parents=True, exist_ok=True)
+            with tar.extractfile(info) as src, open(binary, "wb") as dst:
+                shutil.copyfileobj(src, dst)
+    except tarfile.TarError as e:
+        binary.unlink(missing_ok=True)
+        reason = str(e).splitlines()[0].rstrip(":")
+        sys.exit(f"compat: cannot unpack {asset} of release {version} ({reason}): it is not a "
+                 f".tar.gz archive; {instead}")
     binary.chmod(0o755)
     return binary
 
@@ -189,27 +224,25 @@ def render(binary: Path, template: Path, output: Path, options: list):
     return None
 
 
-def compare_pages(old: Path, new: Path, out: Path, dpi: int) -> dict:
-    """Pages and pixels of two PDFs; a diff picture in `out` for every page that differs."""
-    with tempfile.TemporaryDirectory() as tmp:
-        tmp = Path(tmp)
-        pa, pb = rasterize(old, dpi, tmp / "old"), rasterize(new, dpi, tmp / "new")
-        shares = []
-        for i in range(max(len(pa), len(pb))):
-            a = load(pa[i]) if i < len(pa) else None
-            b = load(pb[i]) if i < len(pb) else None
-            # A page only one of them has is compared with a blank page of its size.
-            a = a if a is not None else np.full(b.shape, 255, np.int16)
-            b = b if b is not None else np.full(a.shape, 255, np.int16)
-            picture = tmp / f"diff-{i + 1}.png"
-            share = diff_page(a, b, picture)
-            if share > MATCH_THRESHOLD or i >= min(len(pa), len(pb)):
-                shutil.move(picture, out / picture.name)
-            shares.append(share)
+def compare_pages(old: list, new: list, out: Path, prefix: str) -> dict:
+    """Pages and pixels of two PDFs, given as their page pictures; a diff picture in `out`
+    (prefix + diff-N.png) for every page that differs."""
+    shares = []
+    for i in range(max(len(old), len(new))):
+        a = load(old[i]) if i < len(old) else None
+        b = load(new[i]) if i < len(new) else None
+        # A page only one of them has is compared with a blank page of its size.
+        a = a if a is not None else np.full(b.shape, 255, np.int16)
+        b = b if b is not None else np.full(a.shape, 255, np.int16)
+        picture = out / f"{prefix}diff-{i + 1}.png"
+        share = diff_page(a, b, picture)
+        if share <= MATCH_THRESHOLD and i < min(len(old), len(new)):
+            picture.unlink()
+        shares.append(share)
     worst = max(range(len(shares)), key=shares.__getitem__) if shares else None
     return {
-        "pages_old": len(pa),
-        "pages_new": len(pb),
+        "pages_old": len(old),
+        "pages_new": len(new),
         "pages_differing": sum(s > MATCH_THRESHOLD for s in shares),
         "worst_page": worst + 1 if worst is not None else None,
         "worst_page_diff": round(shares[worst], 5) if worst is not None else 0.0,
@@ -234,7 +267,46 @@ def xlsx_parts(path: Path) -> dict:
         return {n: z.read(n) for n in z.namelist() if not n.startswith("docProps/")}
 
 
-def compare(item, old_bin, new_bin, out_root, dpi, xlsx) -> dict:
+def compare_outputs(out: Path, side: str, formats: list, failed: dict, pages, prefix: str) -> dict:
+    """What the new outputs of a template change from those of `side` (old or base)."""
+    res, changes = {}, []
+    for fmt in formats:
+        o, n = f"{side}.{fmt}", f"new.{fmt}"
+        if o in failed and n in failed:
+            continue
+        if o in failed or n in failed:
+            changes.append(f"{fmt}: renders in {'new only' if o in failed else side + ' only'}")
+            continue
+        if fmt == "pdf":
+            res.update(compare_pages(pages(side), pages("new"), out, prefix))
+            if res["pages_old"] != res["pages_new"]:
+                changes.append("pages")
+            if res["worst_page_diff"] > MATCH_THRESHOLD:
+                changes.append("pixels")
+        elif fmt == "csv":
+            diff = first_difference((out / o).read_text(encoding="utf-8"), (out / n).read_text(encoding="utf-8"))
+            if diff:
+                res["csv_difference"] = diff
+                changes.append("csv")
+        else:
+            a, b = xlsx_parts(out / o), xlsx_parts(out / n)
+            parts = sorted(p for p in set(a) | set(b) if a.get(p) != b.get(p))
+            if parts:
+                res["xlsx_parts"] = parts
+                changes.append("xlsx")
+    res["changes"] = changes
+    if changes:
+        res["result"] = "changed"
+    elif any(k.split(".")[0] in (side, "new") for k in failed):
+        res["result"] = "fails in both"
+    else:
+        res["result"] = "same"
+    return res
+
+
+def compare(item, binaries: dict, out_root: Path, dpi: int, xlsx: bool) -> dict:
+    """A template rendered by every binary ({"old", "new"} and maybe "base"), the new outputs
+    compared with the old ones (at the top of the row) and with the base ones (under "base")."""
     name, template, options = item
     out = out_root / name
     out.mkdir(parents=True, exist_ok=True)
@@ -243,45 +315,40 @@ def compare(item, old_bin, new_bin, out_root, dpi, xlsx) -> dict:
     formats = ["pdf", "csv"] + (["xlsx"] if xlsx else [])
     failed = {}
     for fmt in formats:
-        for side, binary in (("old", old_bin), ("new", new_bin)):
+        for side, binary in binaries.items():
             err = render(binary, template, out / f"{side}.{fmt}", opts)
             if err:
                 failed[f"{side}.{fmt}"] = err
     if failed:
         row["errors"] = failed
-    changes = []
-    for fmt in formats:
-        o, n = f"old.{fmt}", f"new.{fmt}"
-        if o in failed and n in failed:
-            continue
-        if o in failed or n in failed:
-            changes.append(f"{fmt}: renders in {'new only' if o in failed else 'old only'}")
-            continue
-        if fmt == "pdf":
-            row.update(compare_pages(out / o, out / n, out, dpi))
-            if row["pages_old"] != row["pages_new"]:
-                changes.append("pages")
-            if row["worst_page_diff"] > MATCH_THRESHOLD:
-                changes.append("pixels")
-        elif fmt == "csv":
-            diff = first_difference((out / o).read_text(encoding="utf-8"), (out / n).read_text(encoding="utf-8"))
-            if diff:
-                row["csv_difference"] = diff
-                changes.append("csv")
-        else:
-            a, b = xlsx_parts(out / o), xlsx_parts(out / n)
-            parts = sorted(p for p in set(a) | set(b) if a.get(p) != b.get(p))
-            if parts:
-                row["xlsx_parts"] = parts
-                changes.append("xlsx")
-    row["changes"] = changes
-    if changes:
-        row["result"] = "changed"
-    elif failed:
-        row["result"] = "fails in both"
-    else:
-        row["result"] = "same"
+    with tempfile.TemporaryDirectory() as tmp:
+        drawn = {}
+
+        def pages(side):
+            """The page pictures of a side's PDF, drawn once."""
+            if side not in drawn:
+                drawn[side] = rasterize(out / f"{side}.pdf", dpi, Path(tmp) / side)
+            return drawn[side]
+
+        row.update(compare_outputs(out, "old", formats, failed, pages, ""))
+        if "base" in binaries:
+            row["base"] = compare_outputs(out, "base", formats, failed, pages, "base-")
     return row
+
+
+def compare_or_fail(item, *args) -> dict:
+    """compare(), or a row that says why the template could not be compared: one template
+    that raises (a PDF pdftoppm cannot read, say) does not lose the others."""
+    try:
+        return compare(item, *args)
+    except Exception as e:  # noqa: BLE001 - reported in the row, and the traceback on stderr
+        print(f"compat: {item[0]} could not be compared:\n{traceback.format_exc()}", file=sys.stderr)
+        if isinstance(e, subprocess.CalledProcessError):
+            files = [Path(a).name for a in e.cmd if str(a).endswith(".pdf")]
+            failure = f"{Path(e.cmd[0]).name} exited with {e.returncode}" + (f" on {', '.join(files)}" if files else "")
+        else:
+            failure = f"{type(e).__name__}: {e}"
+        return {"template": item[0], "result": "error", "changes": [], "failure": failure}
 
 
 # --- The report -----------------------------------------------------------------------------
@@ -295,55 +362,114 @@ def cell(text, width=70) -> str:
     return "`" + text.replace("`", "'").replace("|", "\\|") + "`" if text else "(empty)"
 
 
-def markdown(rows, old_label, old_version, new_label, new_version, xlsx) -> str:
-    changed = [r for r in rows if r["result"] == "changed"]
-    both = [r for r in rows if r["result"] == "fails in both"]
+def counts(rows, key=None) -> dict:
+    """How many templates have each result, since the old binary or (key "base") the base."""
+    found = {"same": 0, "changed": 0, "fails in both": 0, "error": 0}
+    for r in rows:
+        c = r if key is None or r["result"] == "error" else r[key]
+        found[c["result"]] += 1
+    return found
+
+
+def summary(rows, key=None) -> str:
+    n = counts(rows, key)
+    return (
+        f"{len(rows)} templates: {n['same']} the same, {n['changed']} changed"
+        + (f", {n['fails in both']} failing in both" if n["fails in both"] else "")
+        + (f", {n['error']} could not be compared (below)" if n["error"] else "")
+    )
+
+
+def table(rows, key=None, mark=None) -> list:
+    """The table of a comparison: the old one (key None) or the base one (key "base"), with the
+    diff pictures it wrote. `mark(row)` adds a note to the result of a changed template."""
+    prefix = "base-" if key else ""
     lines = [
-        "# What changed since the previous release",
-        "",
-        f"- old: `{old_label}` ({old_version})",
-        f"- new: `{new_label}` ({new_version})",
-        "",
-        f"Every fixture and example, rendered by both to PDF and CSV{' and XLSX' if xlsx else ''}. "
-        f"A template changed when its page count, the pixels of a page (over "
-        f"{MATCH_THRESHOLD:.2%} of its ink, at 100 DPI, as tools/compare.py) or its CSV text"
-        f"{', or a part of its workbook' if xlsx else ''} differs. "
-        "Diff pictures: red is only in the old output, blue only in the new one.",
-        "",
-        f"**{len(rows)} templates: {len(rows) - len(changed) - len(both)} the same, {len(changed)} changed"
-        + (f", {len(both)} failing in both" if both else "")
-        + ".**",
-        "",
         "| Template | Result | Pages | Worst page | First CSV difference |",
         "|---|---|---|---|---|",
     ]
     for r in rows:
-        pages = f"{r['pages_old']} → {r['pages_new']}" if "pages_old" in r and r["pages_old"] != r["pages_new"] else str(r.get("pages_new", r.get("pages_old", "")))
+        if r["result"] == "error":
+            lines.append(f"| {r['template']} | could not be compared: {cell(r['failure'], 60)} |  |  |  |")
+            continue
+        c = r if key is None else r[key]
+        pages = f"{c['pages_old']} → {c['pages_new']}" if "pages_old" in c and c["pages_old"] != c["pages_new"] else str(c.get("pages_new", c.get("pages_old", "")))
         worst = ""
-        if r.get("worst_page_diff", 0) > MATCH_THRESHOLD:
-            pic = f"{r['template']}/diff-{r['worst_page']}.png"
-            worst = f"[page {r['worst_page']}: {r['worst_page_diff']:.2%}]({pic})"
-            if r["pages_differing"] > 1:
-                worst += f" ({r['pages_differing']} pages)"
+        if c.get("worst_page_diff", 0) > MATCH_THRESHOLD:
+            pic = f"{r['template']}/{prefix}diff-{c['worst_page']}.png"
+            worst = f"[page {c['worst_page']}: {c['worst_page_diff']:.2%}]({pic})"
+            if c["pages_differing"] > 1:
+                worst += f" ({c['pages_differing']} pages)"
         csv = ""
-        if "csv_difference" in r:
-            d = r["csv_difference"]
+        if "csv_difference" in c:
+            d = c["csv_difference"]
             csv = f"line {d['line']}: {cell(d['old'])} → {cell(d['new'])}"
-        result = r["result"]
-        notes = [c for c in r["changes"] if c not in ("pages", "pixels", "csv")]
-        if r.get("xlsx_parts"):
-            notes = [n for n in notes if n != "xlsx"] + ["xlsx: " + ", ".join(r["xlsx_parts"][:3])]
+        result = c["result"]
+        notes = [ch for ch in c["changes"] if ch not in ("pages", "pixels", "csv")]
+        if c.get("xlsx_parts"):
+            notes = [n for n in notes if n != "xlsx"] + ["xlsx: " + ", ".join(c["xlsx_parts"][:3])]
         if notes:
             result += ": " + "; ".join(notes)
-        if r["result"] != "changed" and r.get("errors"):
+        if c["result"] != "changed" and r.get("errors"):
             result += ": " + cell(next(iter(r["errors"].values())), 60)
+        if mark and c["result"] == "changed":
+            result += f" ({mark(r)})"
         lines.append(f"| {r['template']} | {result} | {pages} | {worst} | {csv} |")
-    errors = [r for r in rows if r.get("errors") and r["result"] == "changed"]
+    return lines
+
+
+def markdown(rows, labels: dict, xlsx: bool) -> str:
+    """The report; `labels` maps old, new and maybe base to (label, version)."""
+    base = "base" in labels
+    how = (
+        f"Every fixture and example, rendered by each to PDF and CSV{' and XLSX' if xlsx else ''}. "
+        f"A template changed when its page count, the pixels of a page (over "
+        f"{MATCH_THRESHOLD:.2%} of its ink, at 100 DPI, as tools/compare.py) or its CSV text"
+        f"{', or a part of its workbook' if xlsx else ''} differs. "
+        "Diff pictures: red is only in the old output (or the base's), blue only in the new one."
+    )
+    lines = ["# What this pull request changes" if base else "# What changed since the previous release", ""]
+    for side, name in (("base", "base"), ("old", "release" if base else "old"), ("new", "new")):
+        if side in labels:
+            lines.append(f"- {name}: `{labels[side][0]}` ({labels[side][1]})")
+    lines += ["", how, ""]
+    if base:
+        compared = [r for r in rows if r["result"] != "error"]
+        changed = [r for r in compared if r["base"]["result"] == "changed"]
+        lines += [f"**Since the base ({labels['base'][0]}), {summary(rows, 'base')}.**", ""]
+        if changed:
+            lines += table(changed, "base")
+        else:
+            lines.append("No template prints differently from the base.")
+        old = labels["old"][0]
+        on_base = [r for r in compared if r["result"] == "changed" and r["base"]["result"] == "same"]
+        since = sum(r["result"] == "changed" for r in compared)
+        lines += [
+            "",
+            f"## Since the release {old}",
+            "",
+            f"For context: **{summary(rows)}**"
+            + (f"; {len(on_base)} of the {since} changes are already on the base." if since else "."),
+            "",
+            "<details><summary>Every template, compared with the release</summary>",
+            "",
+        ]
+        lines += table(rows, mark=lambda r: "already on the base" if r["base"]["result"] == "same" else "also since the base")
+        lines += ["", "</details>"]
+    else:
+        lines += [f"**{summary(rows)}.**", ""]
+        lines += table(rows)
+    errors = [r for r in rows if r.get("errors") and (r["result"] == "changed" or r.get("base", {}).get("result") == "changed")]
     if errors:
         lines += ["", "## Errors", ""]
         for r in errors:
             for what, err in r["errors"].items():
                 lines.append(f"- {r['template']}, {what}: {cell(err, 200)}")
+    failures = [r for r in rows if r["result"] == "error"]
+    if failures:
+        lines += ["", "## Failed templates", "", "These could not be compared (the traceback is in the job's log):", ""]
+        for r in failures:
+            lines.append(f"- {r['template']}: {cell(r['failure'], 300)}")
     return "\n".join(lines) + "\n"
 
 
@@ -352,8 +478,13 @@ def main() -> int:
     ap.add_argument("--old", required=True, help="a ferroreport binary, or a release version such as 1.3.0")
     ap.add_argument("--new", default=str(ROOT / "target" / "release" / "ferroreport"),
                     help="a ferroreport binary or release version (default: target/release/ferroreport)")
+    ap.add_argument("--base", help="also compare with this binary or release: the build of the commit "
+                                   "a pull request starts from, to show what the pull request changes")
+    ap.add_argument("--base-name", help="what the report calls the base (default: --base as given), "
+                                        "such as its commit")
     ap.add_argument("--xlsx", action="store_true", help="also compare the XLSX workbooks")
-    ap.add_argument("--strict", action="store_true", help="exit with 1 when anything changed")
+    ap.add_argument("--strict", action="store_true",
+                    help="exit with 1 when anything changed (since the base, with --base)")
     ap.add_argument("--only", help="only the templates whose name contains this")
     ap.add_argument("--dpi", type=int, default=100)
     ap.add_argument("--out", default=str(ROOT / "target" / "compat"))
@@ -363,9 +494,14 @@ def main() -> int:
     if shutil.which("pdftoppm") is None:
         sys.exit("compat: pdftoppm (poppler) is needed to compare the pages")
     cache = ROOT / "target" / "compat-releases"
-    old_bin, old_label = resolve(args.old, cache)
-    new_bin, new_label = resolve(args.new, cache)
-    old_version, new_version = version_of(old_bin), version_of(new_bin)
+    specs = {"old": args.old, "new": args.new}
+    if args.base:
+        specs["base"] = args.base
+    binaries, labels = {}, {}
+    for side, spec in specs.items():
+        binary, label = resolve(spec, cache)
+        binaries[side] = binary
+        labels[side] = (args.base_name if side == "base" and args.base_name else label, version_of(binary))
 
     out_root = Path(args.out)
     if out_root.exists():
@@ -373,16 +509,29 @@ def main() -> int:
     out_root.mkdir(parents=True)
     items = [t for t in templates() if not args.only or args.only in t[0]]
     with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
-        rows = list(pool.map(lambda t: compare(t, old_bin, new_bin, out_root, args.dpi, args.xlsx), items))
+        rows = list(pool.map(lambda t: compare_or_fail(t, binaries, out_root, args.dpi, args.xlsx), items))
 
+    status = {"same": "SAME   ", "changed": "CHANGED", "fails in both": "FAILS  ", "error": "ERROR  "}
     for r in rows:
-        status = {"same": "SAME   ", "changed": "CHANGED", "fails in both": "FAILS  "}[r["result"]]
-        detail = ", ".join(r["changes"]) or (next(iter(r["errors"].values())) if r.get("errors") else "")
-        print(f"{status}  {r['template']:<40} {detail}")
+        if r["result"] == "error":
+            print(f"{status['error']}  {r['template']:<40} {r['failure']}")
+            continue
+        c = r["base"] if args.base else r
+        detail = ", ".join(c["changes"]) or (next(iter(r["errors"].values())) if r.get("errors") else "")
+        since_old = f"  (since {labels['old'][0]}: {r['result']})" if args.base else ""
+        print(f"{status[c['result']]}  {r['template']:<40} {detail}{since_old}")
     (out_root / "results.json").write_text(json.dumps(rows, indent=2, ensure_ascii=False) + "\n")
-    (out_root / "report.md").write_text(markdown(rows, old_label, old_version, new_label, new_version, args.xlsx), encoding="utf-8")
-    changed = sum(r["result"] == "changed" for r in rows)
-    print(f"\n{len(rows)} templates, {changed} changed since {old_version}: {out_root / 'report.md'}")
+    (out_root / "report.md").write_text(markdown(rows, labels, args.xlsx), encoding="utf-8")
+    old = counts(rows)
+    line = f"\n{len(rows)} templates, {old['changed']} changed since {labels['old'][1]}"
+    if args.base:
+        line += f", {counts(rows, 'base')['changed']} since the base ({labels['base'][0]})"
+    if old["error"]:
+        line += f", {old['error']} could not be compared"
+    print(f"{line}: {out_root / 'report.md'}")
+    if old["error"]:
+        return 1
+    changed = counts(rows, "base" if args.base else None)["changed"]
     return 1 if args.strict and changed else 0
 
 

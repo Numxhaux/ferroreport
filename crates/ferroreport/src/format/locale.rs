@@ -17,7 +17,8 @@ pub struct Locale {
 
 const EN_MONTHS: [&str; 12] =
     ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-const EN_SHORT_MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+pub(super) const EN_SHORT_MONTHS: [&str; 12] =
+    ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const EN_WEEKDAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const EN_SHORT_WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
@@ -38,6 +39,10 @@ pub const EN_US: Locale = Locale {
     short_weekdays: EN_SHORT_WEEKDAYS,
     am_pm: ["AM", "PM"],
 };
+
+/// English (United Kingdom), and the other English regions Java writes as it (en_150, en_IM,
+/// en_NG...); the other English regions' data is in `english.rs`.
+pub use super::english::EN_GB;
 
 /// Spanish with the Latin-American number symbols used in DO, MX and US: a point for decimals
 /// and a comma between groups.
@@ -306,6 +311,10 @@ pub const PT_PT: Locale = Locale {
     ..PT
 };
 
+/// Portuguese (Macao): pt_PT's symbols and names with the pataca `MOP$` and a 12-hour clock in
+/// the short date and time (`dd/MM/yy, h:mm a`) and in `TIME()`.
+pub const PT_MO: Locale = Locale { tag: "pt_MO", currency_symbol: "MOP$", ..PT_PT };
+
 /// Italian without a country, as Java 21 has it: Italy's symbols with the generic currency sign
 /// `¤`.
 pub const IT: Locale = Locale {
@@ -386,6 +395,25 @@ pub const DE_AT: Locale = Locale {
 pub const DE_CH: Locale =
     Locale { tag: "de_CH", decimal_separator: '.', grouping_separator: '\u{2019}', currency_symbol: "CHF", ..DE };
 
+/// Japanese without a country, as Java 21 has it: en_US's separators, the month as a number
+/// (`9月`), day names in kanji (`土曜日`, `土`), 午前/午後, `y/MM/dd H:mm` for the short date and
+/// time and `H:mm:ss z` for `TIME()`, and the generic currency sign `¤`. The Japanese tags Java
+/// does not have (ja_US...) take it too, as Java formats them with `ja`'s data.
+pub const JA: Locale = Locale {
+    tag: "ja",
+    decimal_separator: '.',
+    grouping_separator: ',',
+    currency_symbol: "\u{A4}",
+    months: ["1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月"],
+    short_months: ["1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月"],
+    weekdays: ["日曜日", "月曜日", "火曜日", "水曜日", "木曜日", "金曜日", "土曜日"],
+    short_weekdays: ["日", "月", "火", "水", "木", "金", "土"],
+    am_pm: ["午前", "午後"],
+};
+
+/// Japanese (Japan): `ja`'s data with the yen sign `￥` (U+FFE5), as Java 21 writes it.
+pub const JA_JP: Locale = Locale { tag: "ja_JP", currency_symbol: "\u{FFE5}", ..JA };
+
 impl Locale {
     /// The decimal separator of a pattern with a currency sign (`¤`), Java's
     /// `DecimalFormatSymbols.getMonetaryDecimalSeparator`: a point in French Switzerland, the
@@ -419,6 +447,9 @@ impl Locale {
     /// As [`Locale::standalone_months`], for `LLL` and a lone `MMM`: `sept.` in Chile and
     /// Colombia, `Set.` in Peru and Uruguay, and German names without a point (`Jan`, `Mär`).
     pub(crate) fn standalone_short_months(&self) -> [&'static str; 12] {
+        if let Some(formats) = super::english::formats(self.tag) {
+            return formats.standalone_short_months;
+        }
         match self.tag {
             "es_CL" | "es_CO" => ES_DOTTED_SHORT_MONTHS,
             "es_PE" | "es_UY" => ES_SET_STANDALONE_SHORT_MONTHS,
@@ -431,8 +462,8 @@ impl Locale {
     /// Resolves a Java-style locale tag (`en_US`, `es-DO`, `es`). Unknown tags fall back to `en_US`.
     ///
     /// A tag without data of its own is written with the closest locale's (`pt_AO` with
-    /// `pt_PT`'s, `ja_JP` with `en_US`'s), but its currency sign is the one Java 21 gives the
-    /// tag (`Kz`, `￥`), or `¤` when the tag has no region or the region no currency.
+    /// `pt_PT`'s, `ko_KR` with `en_US`'s), but its currency sign is the one Java 21 gives the
+    /// tag (`Kz`, `₩`), or `¤` when the tag has no region or the region no currency.
     pub fn from_tag(tag: &str) -> &'static Locale {
         let Some((language, country)) = split_tag(tag) else { return &EN_US };
         let symbol = super::currency::symbol(&language, &country);
@@ -520,8 +551,11 @@ impl Locale {
             _ if norm == "fr_FR" || norm.starts_with("fr_") => &FR_FR,
             "pt" => &PT,
             "pt_BR" => &PT_BR,
-            // Portugal's conventions are those of the other Portuguese-speaking countries.
-            _ if norm == "pt_PT" || norm.starts_with("pt_") => &PT_PT,
+            "pt_MO" => &PT_MO,
+            // The regions whose CLDR data is Portugal's (and France, which Java gives Portugal's
+            // too); Java writes the other `pt_` tags with `pt`'s data, Brazil's.
+            "pt_PT" | "pt_AO" | "pt_CH" | "pt_CV" | "pt_GQ" | "pt_GW" | "pt_LU" | "pt_MZ" | "pt_ST" | "pt_TL" | "pt_FR" => &PT_PT,
+            _ if norm.starts_with("pt_") => &PT,
             "it" => &IT,
             "it_CH" => &IT_CH,
             _ if norm == "it_IT" || norm.starts_with("it_") => &IT_IT,
@@ -530,6 +564,11 @@ impl Locale {
             // Liechtenstein writes numbers as Switzerland does.
             "de_CH" | "de_LI" => &DE_CH,
             _ if norm == "de_DE" || norm.starts_with("de_") => &DE_DE,
+            "ja" => &JA,
+            "ja_JP" => &JA_JP,
+            _ if language == "ja" => &JA,
+            // The English regions whose numbers or dates Java writes otherwise than en_US's.
+            _ if language == "en" => super::english::locale(country).unwrap_or(&EN_US),
             _ => &EN_US,
         }
     }
@@ -570,7 +609,7 @@ pub(crate) fn java_tag(tag: &str) -> Option<String> {
 
 /// The tag a renderer set to `tag` reports as its locale: `tag` itself, as Java writes it, even
 /// when its numbers and dates are written with another locale's data (`fr_MC` with `fr_FR`'s,
-/// `ja_JP` with `en_US`'s); the tag of the locale that formats when `tag` is not a locale tag.
+/// `ko_KR` with `en_US`'s); the tag of the locale that formats when `tag` is not a locale tag.
 pub(crate) fn requested_tag(tag: &str) -> String {
     java_tag(tag).unwrap_or_else(|| Locale::from_tag(tag).tag.to_string())
 }
@@ -1018,8 +1057,15 @@ mod tests {
                 assert_eq!(format_value(&Value::Date(when), None, locale), expected[6], "{tag} short");
             }
         }
-        // Angola, Mozambique and the others write numbers and dates as Portugal does.
-        assert_eq!(Locale::from_tag("pt_AO").tag, "pt_PT");
+        // Angola, Mozambique and the others write numbers and dates as Portugal does, Macao with
+        // a 12-hour clock; the tags Java has no data for as `pt` (#182).
+        for (tag, data) in
+            [("pt_AO", "pt_PT"), ("pt_TL", "pt_PT"), ("pt_FR", "pt_PT"), ("pt_MO", "pt_MO"), ("pt_US", "pt"), ("pt-es", "pt")]
+        {
+            assert_eq!(Locale::from_tag(tag).tag, data, "{tag}");
+        }
+        assert_eq!(format_value(&Value::Double(-1234567.5), Some("#,##0.00"), Locale::from_tag("pt_US")), "-1.234.567,50");
+        assert_eq!(format_value(&Value::Date(when), None, Locale::from_tag("pt_MO")), "05/07/26, 2:07\u{202F}da tarde");
     }
 
     /// A tag written with another locale's data takes the currency sign Java 21.0.13 gives it
@@ -1032,12 +1078,17 @@ mod tests {
             ("pt_AO", "pt_PT", "Kz", "-Kz 1\u{A0}234\u{A0}567,50"),
             ("pt-MZ", "pt_PT", "MTn", "-MTn 1\u{A0}234\u{A0}567,50"),
             ("pt_CV", "pt_PT", "\u{200B}", "-\u{200B} 1\u{A0}234\u{A0}567,50"),
-            ("ja_JP", "en_US", "\u{FFE5}", "-\u{FFE5} 1,234,567.50"),
-            ("en_GB", "en_US", "\u{A3}", "-\u{A3} 1,234,567.50"),
+            ("ja_JP", "ja_JP", "\u{FFE5}", "-\u{FFE5} 1,234,567.50"),
+            ("ja_US", "ja", "$", "-$ 1,234,567.50"),
+            ("ko_KR", "en_US", "\u{20A9}", "-\u{20A9} 1,234,567.50"),
+            ("en_GB", "en_GB", "\u{A3}", "-\u{A3} 1,234,567.50"),
+            ("en_IM", "en_GB", "\u{A3}", "-\u{A3} 1,234,567.50"),
+            ("en_AT", "en_DE", "\u{20AC}", "-\u{20AC} 1.234.567,50"),
+            ("en_FR", "en_US", "\u{20AC}", "-\u{20AC} 1,234,567.50"),
             ("es_JP", "es", "JPY", "-JPY 1.234.567,50"),
             ("es_XX", "es", "\u{A4}", "-\u{A4} 1.234.567,50"),
             ("en", "en_US", "\u{A4}", "-\u{A4} 1,234,567.50"),
-            ("ja", "en_US", "\u{A4}", "-\u{A4} 1,234,567.50"),
+            ("ja", "ja", "\u{A4}", "-\u{A4} 1,234,567.50"),
             ("xx_JP", "en_US", "JP\u{A5}", "-JP\u{A5} 1,234,567.50"),
             ("fr_MC", "fr_FR", "\u{20AC}", "-\u{20AC} 1\u{202F}234\u{202F}567,50"),
             ("fr_150", "fr_FR", "\u{A4}", "-\u{A4} 1\u{202F}234\u{202F}567,50"),
@@ -1051,7 +1102,7 @@ mod tests {
             assert!(std::ptr::eq(locale, Locale::from_tag(tag)), "{tag}");
         }
         // A locale with data of its own keeps its sign, which is Java's too.
-        for locale in [&EN_US, &ES_DO, &ES, &ES_SV, &FR_SN, &PT_BR, &PT_PT, &IT_CH, &DE_AT, &DE_CH] {
+        for locale in [&EN_US, &EN_GB, &JA, &JA_JP, &ES_DO, &ES, &ES_SV, &FR_SN, &PT_BR, &PT_PT, &PT_MO, &IT_CH, &DE_AT, &DE_CH] {
             let (language, country) = split_tag(locale.tag).unwrap();
             assert_eq!(super::super::currency::symbol(&language, &country), locale.currency_symbol, "{}", locale.tag);
             assert_eq!(Locale::from_tag(locale.tag).currency_symbol, locale.currency_symbol, "{}", locale.tag);
@@ -1199,6 +1250,68 @@ mod tests {
         assert_eq!(Locale::from_tag("de_LU").tag, "de_DE");
     }
 
+    /// What Java 21.0.13 prints for British English and Japanese on the 5th of each month of 2026
+    /// (9:07 in odd months, 14:07 in even ones), with a pattern and in the short date and time
+    /// (#190).
+    #[test]
+    fn british_and_japanese_are_javas() {
+        use crate::format::format_value;
+        use crate::value::Value;
+        let cases = [
+            (
+                "en_GB",
+                [
+                    "Mon 5 Jan 2026, Monday 5 January, 9:07 am | 05/01/2026, 09:07",
+                    "Thu 5 Feb 2026, Thursday 5 February, 2:07 pm | 05/02/2026, 14:07",
+                    "Thu 5 Mar 2026, Thursday 5 March, 9:07 am | 05/03/2026, 09:07",
+                    "Sun 5 Apr 2026, Sunday 5 April, 2:07 pm | 05/04/2026, 14:07",
+                    "Tue 5 May 2026, Tuesday 5 May, 9:07 am | 05/05/2026, 09:07",
+                    "Fri 5 Jun 2026, Friday 5 June, 2:07 pm | 05/06/2026, 14:07",
+                    "Sun 5 Jul 2026, Sunday 5 July, 9:07 am | 05/07/2026, 09:07",
+                    "Wed 5 Aug 2026, Wednesday 5 August, 2:07 pm | 05/08/2026, 14:07",
+                    "Sat 5 Sept 2026, Saturday 5 September, 9:07 am | 05/09/2026, 09:07",
+                    "Mon 5 Oct 2026, Monday 5 October, 2:07 pm | 05/10/2026, 14:07",
+                    "Thu 5 Nov 2026, Thursday 5 November, 9:07 am | 05/11/2026, 09:07",
+                    "Sat 5 Dec 2026, Saturday 5 December, 2:07 pm | 05/12/2026, 14:07",
+                ],
+            ),
+            (
+                "ja_JP",
+                [
+                    "月 5 1月 2026, 月曜日 5 1月, 9:07 午前 | 2026/01/05 9:07",
+                    "木 5 2月 2026, 木曜日 5 2月, 2:07 午後 | 2026/02/05 14:07",
+                    "木 5 3月 2026, 木曜日 5 3月, 9:07 午前 | 2026/03/05 9:07",
+                    "日 5 4月 2026, 日曜日 5 4月, 2:07 午後 | 2026/04/05 14:07",
+                    "火 5 5月 2026, 火曜日 5 5月, 9:07 午前 | 2026/05/05 9:07",
+                    "金 5 6月 2026, 金曜日 5 6月, 2:07 午後 | 2026/06/05 14:07",
+                    "日 5 7月 2026, 日曜日 5 7月, 9:07 午前 | 2026/07/05 9:07",
+                    "水 5 8月 2026, 水曜日 5 8月, 2:07 午後 | 2026/08/05 14:07",
+                    "土 5 9月 2026, 土曜日 5 9月, 9:07 午前 | 2026/09/05 9:07",
+                    "月 5 10月 2026, 月曜日 5 10月, 2:07 午後 | 2026/10/05 14:07",
+                    "木 5 11月 2026, 木曜日 5 11月, 9:07 午前 | 2026/11/05 9:07",
+                    "土 5 12月 2026, 土曜日 5 12月, 2:07 午後 | 2026/12/05 14:07",
+                ],
+            ),
+        ];
+        for (tag, expected) in cases {
+            let locale = Locale::from_tag(tag);
+            assert_eq!(locale.tag, tag);
+            for (month, want) in (1..=12).zip(expected) {
+                let hour = if month % 2 == 0 { 14 } else { 9 };
+                let when = Value::Date(chrono::NaiveDate::from_ymd_opt(2026, month, 5).unwrap().and_hms_opt(hour, 7, 9).unwrap());
+                let got = format!(
+                    "{} | {}",
+                    format_value(&when, Some("EEE d MMM yyyy, EEEE d MMMM, h:mm a"), locale),
+                    format_value(&when, None, locale)
+                );
+                assert_eq!(got, want, "{tag} {month}");
+            }
+        }
+        // The Japanese tags Java has no data for are written as `ja`.
+        assert_eq!(Locale::from_tag("ja_US").tag, "ja");
+        assert_eq!(Locale::from_tag("ja-de").tag, "ja");
+    }
+
     #[test]
     fn locale_tags_are_case_insensitive() {
         use crate::format::format_value;
@@ -1255,7 +1368,8 @@ mod tests {
             ("de_LU", "de_LU", "de_DE"),
             ("es", "es", "es"),
             ("es_419", "es_419", "es_419"),
-            ("ja_JP", "ja_JP", "en_US"),
+            ("ja_JP", "ja_JP", "ja_JP"),
+            ("ko_KR", "ko_KR", "en_US"),
             ("en_US_POSIX", "en_US", "en_US"),
             ("", "en_US", "en_US"),
         ] {

@@ -29,7 +29,7 @@ fn migrate_checks_and_converts_a_folder_of_templates() {
 }
 
 /// A stand-in for `java` on the PATH: writes the arguments it was started with to `args` next to
-/// itself, one per line, and answers the jobs MigrateCheck is given (an empty CSV and no pages,
+/// itself, one per line, and the jobs it is given to `jobs`, and answers the jobs MigrateCheck is given (an empty CSV and no pages,
 /// as JasperReports gives for a template with no bands and no rows), or only the first one
 /// before crashing, as a JVM that runs out of memory partway through does.
 #[cfg(unix)]
@@ -43,7 +43,7 @@ fn fake_java(dir: &std::path::Path, crash_after_first: bool) -> std::path::PathB
         "while IFS= read -r line; do answer \"$line\"; done\n"
     };
     let script = format!(
-        "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$(dirname \"$0\")/args\"\nanswer() {{\n  id=$(printf '%s' \"$1\" | cut -f1)\n  stem=$(printf '%s' \"$1\" | cut -f5)\n  : > \"$stem.csv\"\n  printf '%s\\tok\\t0\\t1\\t1\\tok\\n' \"$id\"\n}}\n{body}"
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$(dirname \"$0\")/args\"\nanswer() {{\n  printf '%s\\n' \"$1\" >> \"$(dirname \"$0\")/jobs\"\n  id=$(printf '%s' \"$1\" | cut -f1)\n  stem=$(printf '%s' \"$1\" | cut -f5)\n  : > \"$stem.csv\"\n  printf '%s\\tok\\t0\\t1\\t1\\tok\\n' \"$id\"\n}}\n{body}"
     );
     let java = bin.join("java");
     std::fs::write(&java, script).unwrap();
@@ -173,27 +173,71 @@ fn migrate_jasper_strict_fails_when_java_stops_partway() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
-/// A .ferro template whose import ferroreport finds in --resources, but that cannot be written as
-/// JRXML for JasperReports (imports are looked for only below its own folder there).
+/// A .ferro template whose import is in a --resources folder, and one whose import is in its
+/// parent folder: written as JRXML for JasperReports from the same folders the check and
+/// ferroreport's render read, they are compared, and JasperReports is given those folders too, in
+/// the same order (#157).
 #[cfg(unix)]
 #[test]
-fn migrate_jasper_strict_fails_when_a_ferro_template_cannot_be_written_as_jrxml() {
-    let dir = empty_templates("ferro", &["a"]);
-    std::fs::create_dir_all(dir.join("shared")).unwrap();
-    std::fs::write(dir.join("shared/parts.ferro"), "styles\n  style plain size=10\n").unwrap();
-    std::fs::write(dir.join("templates/b.ferro"), "report \"b\" page=100x100 margins=0\n  import \"parts.ferro\"\n").unwrap();
-    let java = fake_java(&dir, false);
+fn migrate_jasper_reads_resources_from_the_same_folders_as_the_check() {
+    let dir = empty_templates("ferro", &[]);
+    let templates = dir.join("templates");
     let shared = dir.join("shared");
-    let (out, json) = migrate_with(&dir, &java, &["--strict", "--resources", shared.to_str().unwrap()]);
+    std::fs::create_dir_all(&shared).unwrap();
+    std::fs::write(shared.join("parts.ferro"), "styles\n  style plain size=10\n").unwrap();
+    std::fs::write(templates.join("b.ferro"), "report \"b\" page=100x100 margins=0\n  import \"parts.ferro\"\n").unwrap();
+    // In the parent of the templates' folder (outside the folder migrated).
+    std::fs::write(dir.join("common.ferro"), "styles\n  style big size=14\n").unwrap();
+    std::fs::write(templates.join("c.ferro"), "report \"c\" page=100x100 margins=0\n  import \"common.ferro\"\n").unwrap();
+    let java = fake_java(&dir, false);
+    let out_dir = dir.join("converted");
+    let (out, json) = migrate_with(
+        &dir,
+        &java,
+        &["--strict", "--resources", shared.to_str().unwrap(), "--to", "jrxml", "--out", out_dir.to_str().unwrap()],
+    );
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(1), "{stdout}\n{stderr}");
-    assert!(stderr.contains("1 were not compared with JasperReports"), "{stderr}");
-    assert!(stderr.contains("b.ferro: it could not be written as JRXML for JasperReports"), "{stderr}");
-    let results = json["results"].as_array().unwrap();
-    let b = results.iter().find(|r| r["path"].as_str().unwrap().ends_with("b.ferro")).unwrap();
-    assert_eq!(b["loads"], true, "{b}");
-    assert!(b["jasperNotCompared"].as_str().unwrap().contains("parts.ferro"), "{b}");
+    assert!(out.status.success(), "{stdout}\n{stderr}");
+    assert_eq!(json["notCompared"], 0, "{json}");
+    for name in ["b.ferro", "c.ferro"] {
+        let r = json["results"].as_array().unwrap().iter().find(|r| r["path"].as_str().unwrap().ends_with(name)).unwrap();
+        assert_eq!(r["loads"], true, "{r}");
+        assert!(r["jasperNotCompared"].is_null() && r["jasper"]["same"] == true, "{r}");
+    }
+    // The conversion read the imports from the same folders.
+    assert!(std::fs::read_to_string(out_dir.join("b.jrxml")).unwrap().contains("name=\"plain\""));
+    assert!(std::fs::read_to_string(out_dir.join("c.jrxml")).unwrap().contains("name=\"big\""));
+    // JasperReports looks in the template's folder, its parent and --resources, in that order.
+    let jobs = std::fs::read_to_string(java.join("jobs")).unwrap();
+    assert_eq!(jobs.lines().count(), 2, "{jobs}");
+    let path = |p: &std::path::Path| p.to_string_lossy().into_owned();
+    for line in jobs.lines() {
+        let folders: Vec<&str> = line.split('\t').skip(5).collect();
+        assert_eq!(folders, [path(&templates), path(&dir), path(&shared)], "{line}");
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A .ferro template whose import is in none of the folders, or outside them (`..`), is not
+/// written as JRXML for JasperReports: --strict says it was not compared.
+#[cfg(unix)]
+#[test]
+fn migrate_jasper_does_not_read_imports_outside_the_resource_folders() {
+    let dir = empty_templates("ferro-outside", &["a"]);
+    let templates = dir.join("templates");
+    std::fs::create_dir_all(templates.join("sub")).unwrap();
+    // Readable through `..` from the parent folder, but the check refuses it, and so does the conversion.
+    std::fs::write(dir.join("secret.ferro"), "styles\n  style plain size=10\n").unwrap();
+    std::fs::write(templates.join("sub/b.ferro"), "report \"b\" page=100x100 margins=0\n  import \"../secret.ferro\"\n").unwrap();
+    let java = fake_java(&dir, false);
+    let out_dir = dir.join("converted");
+    let (out, json) = migrate_with(&dir, &java, &["--strict", "--to", "jrxml", "--out", out_dir.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1), "{}", String::from_utf8_lossy(&out.stderr));
+    let b = json["results"].as_array().unwrap().iter().find(|r| r["path"].as_str().unwrap().ends_with("b.ferro")).unwrap();
+    assert_eq!(b["loads"], false, "{b}");
+    assert!(b["jasper"].is_null(), "{b}");
+    assert!(!out_dir.join("sub/b.jrxml").exists());
     std::fs::remove_dir_all(&dir).ok();
 }
 

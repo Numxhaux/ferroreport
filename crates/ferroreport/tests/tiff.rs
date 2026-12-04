@@ -71,6 +71,51 @@ fn bigtiff_reads_as_classic_tiff() {
     assert_eq!(ours, read("palette-lzw.rgba"));
 }
 
+#[test]
+fn fax_tiffs_decode_to_the_pixels_jasperreports_draws() {
+    // CCITT modified Huffman runs (compression 2) and Group 3 (compression 3), which the tiff
+    // crate does not read: JasperReports draws every one of them as fax.png (160×40, with runs
+    // longer than 64 pixels).
+    let names = [
+        "ccitt-rle",
+        // One-dimensional coding; bytes filled from the least significant bit; 0 bits white.
+        "g3-1d",
+        "g3-1d-lsb",
+        "g3-1d-white-is-zero",
+        // Two-dimensional coding; with end-of-line codes ending on a byte; in strips of 7 rows.
+        "g3-2d",
+        "g3-2d-aligned",
+        "g3-2d-strips",
+    ];
+    let (_, _, expected) = rgba(&read("fax.png"));
+    for name in names {
+        let (w, h, ours) = rgba(&read(&format!("{name}.tif")));
+        assert_eq!((w, h), (160, 40), "{name}");
+        assert!(ours == expected, "{name}: other pixels than JasperReports draws");
+    }
+}
+
+#[test]
+fn old_style_jpeg_tiffs_decode_to_the_pixels_jasperreports_draws() {
+    // Compression 6: one JPEG stream for the whole image (YCbCr 4:2:0, and gray), and strips of
+    // scan data with the tables in the directory (24×32 in two strips).
+    for (name, size) in [("ojpeg-interchange", (24, 16)), ("ojpeg-gray", (24, 16)), ("ojpeg-tables", (24, 32))] {
+        let (w, h, ours) = rgba(&read(&format!("{name}.tif")));
+        let expected = read(&format!("{name}.rgba"));
+        assert_eq!((w, h), size, "{name}");
+        assert_eq!(ours.len(), expected.len(), "{name}");
+        // JPEG decoders round differently by a few levels, and fill in the colors stored at half
+        // the size differently where they change sharply at the image's edge (4 samples of the
+        // tables file, by up to 16 levels).
+        let mut far = 0;
+        for (i, (a, b)) in ours.iter().zip(&expected).enumerate() {
+            assert!(a.abs_diff(*b) <= 16, "{name}: pixel {}, channel {}: {a} instead of {b}", i / 4, i % 4);
+            far += usize::from(a.abs_diff(*b) > 3);
+        }
+        assert!(far <= 4, "{name}: {far} samples more than 3 levels away");
+    }
+}
+
 /// Panics of the decoder, caught or not.
 static PANICS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
@@ -83,7 +128,19 @@ fn broken_tiffs_are_refused() {
         PANICS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         default(info);
     }));
-    for name in ["rgb-lzw", "palette-lzw", "bilevel-g4", "ycbcr-jpeg", "tiled-planar", "palette-bigtiff"] {
+    for name in [
+        "rgb-lzw",
+        "palette-lzw",
+        "bilevel-g4",
+        "ycbcr-jpeg",
+        "tiled-planar",
+        "tiled-planar-overhang",
+        "palette-bigtiff",
+        "ccitt-rle",
+        "g3-2d-strips",
+        "ojpeg-tables",
+        "ojpeg-interchange",
+    ] {
         let bytes = read(&format!("{name}.tif"));
         for cut in 0..bytes.len() {
             let _ = ImageStore::new().load_bytes(&bytes[..cut]);
@@ -107,11 +164,16 @@ fn broken_tiffs_are_refused() {
 }
 
 #[test]
-fn refuses_planar_tiles_that_overhang_the_image() {
-    // 24×20 pixels in tiles of 16×16, each color in its own plane: the tiff crate (0.11) stops
-    // on an assertion for such files, so ferroreport does not hand them to it.
-    let err = ImageStore::new().load_bytes(&read("tiled-planar-overhang.tif")).unwrap_err().to_string();
-    assert!(err.contains("planes"), "{err}");
+fn planar_tiles_that_overhang_the_image() {
+    // 24×20 pixels in tiles of 16×16, each color in its own plane: the bottom tiles of every
+    // plane hold rows below the image (the tiff crate, 0.11, stops on an assertion reading the
+    // whole image of such files).
+    // 8-bit RGB, and 16-bit RGB with alpha (both Deflate).
+    for name in ["tiled-planar-overhang", "tiled-planar16-overhang"] {
+        let (w, h, ours) = rgba(&read(&format!("{name}.tif")));
+        assert_eq!((w, h), (24, 20), "{name}");
+        assert_eq!(ours, read(&format!("{name}.rgba")), "{name}");
+    }
 }
 
 /// A little-endian TIFF with one image: its directory entries (tag, type, count, value) and
