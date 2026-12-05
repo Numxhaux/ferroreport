@@ -40,6 +40,9 @@ tiff = { version = "0.11", default-features = false, features = ["deflate", "lzw
 # crate's code tables) and old-style JPEG (decoded with zune-jpeg); both come with tiff already.
 fax = "0.2"
 zune-jpeg = "0.5"
+# LZW strips and tiles, decompressed in one piece before the tiff crate reads them (it reads
+# them in pieces, which its LZW decoder does not always finish); the version tiff uses.
+weezl = "0.1.10"
 # WebP images: lossy, lossless, alpha, the first frame of animations.
 image-webp = "0.2"
 tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
