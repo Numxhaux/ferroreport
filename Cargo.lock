@@ -669,6 +669,7 @@ dependencies = [
  "unicode-bidi",
  "unicode-linebreak",
  "unicode-script",
+ "weezl",
  "zune-jpeg",
 ]
 

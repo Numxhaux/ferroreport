@@ -66,6 +66,19 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
   the tiles overhang the image's edge; 1.5.0 refused them, since the `tiff` crate (0.11) stops
   on an assertion reading them. They are read tile by tile, and their pixels match those
   JasperReports 7.1.1 draws for 8-bit RGB and 16-bit RGB with alpha test files (#174).
+- Images: LZW-compressed TIFF tiles are always read. 1.5.0 refused some tiled files with "no lzw
+  end code found" (a 24×20 16-bit gray image in 16×16 tiles, for one), depending on their
+  pixels: the `tiff` crate (0.11.3) decompresses tiles a row at a time where they overhang the
+  image or the image is more than one tile wide, and its LZW decoder (`weezl` 0.1.12) can stop
+  near the end of a tile. ferroreport now decompresses every LZW strip and tile in one piece
+  before the crate reads it, with any predictor (horizontal differences or floating point), at
+  every bit depth, in one plane or separate planes. Of 7,020 generated test files (LZW with
+  each predictor and bit depth, tiles and strips, overhanging or not), 654 tiled ones were
+  refused and now all are read with the same pixels as the same images stored uncompressed.
+  Eight small ones are kept as tests: six match what JasperReports 7.1.1 draws, and two that
+  JasperReports refuses (16-bit samples with the predictor of differences, and the
+  floating-point predictor) match what it draws for the same samples without the predictor.
+  `weezl`, already used by `tiff`, is now a direct dependency (MIT or Apache-2.0) (#210).
 - Page footers keep their designed height, as in JasperReports 6.20.6 and 7.1.1 (#191). A text
   with `StretchHeight` in a page footer or last page footer made the band grow into the page's
   bottom margin, and what stretches with the band grew with it (a 16 pt `ContainerHeight`
