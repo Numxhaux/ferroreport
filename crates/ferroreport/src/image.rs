@@ -64,6 +64,9 @@ pub struct ImageStore {
     /// Filled subreport and table content that is filled again where it is cut (its
     /// page and column variables start over), while it is in use.
     pub(crate) refills: Vec<(std::sync::Weak<Vec<crate::print::Segment>>, crate::fill::Refillable)>,
+    /// What is left of filled content cut on a page, by the stand-in an element holds for it,
+    /// while it is in use.
+    pub(crate) rests: Vec<(std::sync::Weak<Vec<crate::print::Segment>>, crate::fill::ContentRest)>,
 }
 
 impl ImageStore {

@@ -6,6 +6,14 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 
 ## Unreleased
 
+- Faster: a table, list or subreport that goes on over many pages no longer copies what it still
+  has to print on every page, nor lays all of it out once a page only to measure it, so the time
+  grows with the rows instead of with their square. On a 2-core machine, a 20,000-row table over
+  1,177 pages renders in 0.7 s instead of 20 s, with column footers that change from page to page
+  in 1.3 s instead of 45 s, and with variables reset on each page in 3.8 s instead of 84 s; a
+  subreport of 20,000 rows in 0.6 s, 1.5 s and 2.6 s instead of 17 s, 38 s and 67 s. The output
+  is the same, byte for byte. `tools/bench_split.py` times these cases at 1,000, 5,000 and 20,000
+  rows (#199).
 - Number patterns support scientific and engineering notation (`0.###E0`, `00.##E0`,
   `##0.#####E0`), with HALF_EVEN rounding and locale exponent separators, including
   `e` for en_AU and en_SI and `×10^` for en_SE (#215).

@@ -513,6 +513,9 @@ struct BandLayout {
     printed_values: Vec<(usize, String)>,
     /// Subreport return values: (variable, calculation, value), applied on emit.
     returns: Vec<Returned>,
+    /// Laid out only to be measured, not to be printed: it is as tall as the layout, but the
+    /// content of its subreports, tables and lists is left out.
+    measured: bool,
 }
 
 /// A copy of `el` that will not be evaluated again: print conditions are dropped and a text
@@ -687,6 +690,9 @@ struct LayoutEnv<'a> {
     /// only over the lines that fit there and what does not fit is dropped, not continued
     /// (JasperReports fills it with overflow not allowed: `JRFillBand.fill()`).
     fixed: bool,
+    /// Laid out only to be measured: the content of subreports, tables and lists is left out
+    /// (see [`BandLayout::measured`]).
+    measure: bool,
 }
 
 /// Evaluates a chart's title, axis labels and range limits.
@@ -1874,10 +1880,10 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                     m.blank = m.symbol.is_none();
                 }
                 ElementKind::Content { segments, .. } => {
-                    let segments = &last_rest(le, segments)?;
+                    let segments = last_rest(le, segments)?;
                     let padding = m.component_box.map_or(0.0, |b| b.vertical_padding());
-                    m.new_h = el.height.max(Segment::flow_height(segments) + padding);
-                    m.content = Some(segments.clone());
+                    m.new_h = el.height.max(rest_of(le.images, &segments).height() + padding);
+                    m.content = Some(segments);
                 }
                 ElementKind::Crosstab(ct) => {
                     let filled = fill_crosstab(le, ct, el)?;
@@ -2057,7 +2063,8 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
         Some(a) if full > a + 1e-3 => Some(a),
         _ => None,
     };
-    let mut out = BandLayout { height: limit.unwrap_or(height), printed_values, returns, ..Default::default() };
+    let mut out =
+        BandLayout { height: limit.unwrap_or(height), printed_values, returns, measured: le.measure, ..Default::default() };
     let mut rest: Vec<Element> = Vec::new();
     let mut reprint: Vec<Element> = Vec::new();
     // What an element leaves for the next page keeps its frame (a table or list with a box).
@@ -2260,45 +2267,35 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                         // A table's frame takes its top and bottom padding on every page.
                         let room = a - y - m.component_box.map_or(0.0, |b| b.vertical_padding());
                         let (all, k, refilled) = settle_cut(le, all, room)?;
-                        // The content's bands (with where each is in `all`), and the page footer
-                        // for a page that ends before each: the last one given before it, else
-                        // the last one of all (see `Filler::flow_footer`).
-                        let mut segments: Vec<&Segment> = Vec::new();
-                        let mut at = Vec::new();
-                        let mut before = Vec::new();
-                        let mut footer = None;
-                        for (i, s) in all.iter().enumerate() {
-                            if s.footer {
-                                footer = Some(i);
-                            } else {
-                                segments.push(s);
-                                at.push(i);
-                                before.push(footer);
-                            }
-                        }
-                        let last_footer = footer;
-                        let footer_after = |k: usize| before.get(k + 1).copied().flatten().or(last_footer).map(|i| &all[i]);
-                        let only_headers = segments[..k].iter().all(|s| s.header);
-                        if k == 0 || (only_headers && k < segments.len()) {
+                        let content = rest_of(le.images, &all);
+                        // The content's bands that fit, and the next one with the page footer
+                        // for a page that ends before it (see `ContentRest::bands`).
+                        let mut bands = content.bands();
+                        let segments: Vec<&Segment> = bands.by_ref().take(k).map(|(s, _)| s).collect();
+                        let next = bands.next();
+                        let only_headers = segments.iter().all(|s| s.header);
+                        if k == 0 || (only_headers && next.is_some()) {
                             let mut cont = freeze(el, None);
                             cont.kind = ElementKind::Content { segments: all.clone(), framed };
                             rest.push(cont);
                             continue;
                         }
-                        let mut part: Vec<Segment> = segments[..k].iter().map(|s| (*s).clone()).collect();
-                        if k < segments.len() {
+                        let mut part: Vec<Segment> = segments.iter().map(|s| (*s).clone()).collect();
+                        if let Some((_, footer)) = next {
                             // One with page or column variables goes on with them starting over.
-                            let tail = refilled.unwrap_or_else(|| {
-                                let mut tail: Vec<Segment> = segments.iter().filter(|s| s.header).map(|s| (*s).clone()).collect();
-                                // The rest, with the page footers given since the last band printed.
-                                tail.extend(all[at[k - 1] + 1..].iter().cloned());
-                                Arc::new(tail)
-                            });
+                            // The rest, with the page footers given since the last band printed,
+                            // kept where it was filled.
+                            let tail = match refilled {
+                                Some(tail) => tail,
+                                None => content.after(k).map(|rest| keep_rest(le.images, rest)).unwrap_or_default(),
+                            };
                             let mut cont = freeze(el, None);
                             cont.kind = ElementKind::Content { segments: tail, framed };
                             rest.push(cont);
-                            // Jasper prints it right after the last band that fits.
-                            part.extend(footer_after(k - 1).map(|f| Segment { footer: false, ..f.clone() }));
+                            // Jasper prints it right after the last band that fits: the last one
+                            // given before the next band, else the last one of all.
+                            let footer = footer.or(content.last_footer());
+                            part.extend(footer.map(|f| Segment { footer: false, ..f.clone() }));
                         }
                         m.content = Some(Arc::new(part));
                         h = a - y;
@@ -2512,9 +2509,12 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
             ElementKind::Subreport(_) | ElementKind::Table(_) | ElementKind::List(_) | ElementKind::Content { .. } => {
                 // JasperReports puts a subreport's elements on the page itself; tables and lists
                 // with content are printed in a frame as tall as the content.
-                let content = m.content.take();
+                let content = m.content.take().map(|c| rest_of(le.images, &c));
                 let printed = || content.iter().flat_map(|c| c.iter()).filter(|s| !s.footer);
-                let content_h: f32 = printed().map(|s| s.height).sum();
+                let content_h = match &content {
+                    Some(c) => c.height(),
+                    None => flow_height(std::iter::empty()),
+                };
                 let has_items = printed().any(|s| !s.items.is_empty());
                 // A table or list styled with a box or a background: its frame takes them, the
                 // content inside its padding, the box drawn over the content
@@ -2546,7 +2546,7 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                         .then(|| open_mark(&mut out.items, el, Shape::Frame, None, x, y, w, content_h)),
                 };
                 let mut top = y + dy;
-                for seg in printed() {
+                for seg in printed().filter(|_| !le.measure) {
                     for item in &seg.items {
                         let mut item = item.clone();
                         translate(&mut item, x + dx, top);
@@ -3553,6 +3553,7 @@ fn place_cell(
         min_height: 0.0,
         split_tall: le.split_tall,
         fixed: le.fixed,
+        measure: le.measure,
     };
     let layout = layout_elements(&mut cell_le, std::slice::from_ref(&frame), y + h, None)?;
     out.extend(layout.items);
@@ -3595,6 +3596,170 @@ fn run_dataset_report(le: &mut LayoutEnv, run: &DatasetRun, report: Report, what
 
 /// Filled content as elements hold it.
 type Shared = Arc<Vec<Segment>>;
+
+/// What is left of filled content cut on a page: the segments `heads` of `all` (its page and
+/// column headers, printed again), then `all[from..]`. It is kept in place in what was filled,
+/// not copied for each page, and read only as far as a page needs, so that content over many
+/// pages costs each page about what it prints; an element holds it as an empty stand-in (see
+/// [`keep_rest`]).
+#[derive(Debug, Clone)]
+pub(crate) struct ContentRest {
+    all: Shared,
+    heads: Vec<usize>,
+    from: usize,
+    /// Worked out once for `all`, shared by what is left of it page after page.
+    index: Arc<std::sync::OnceLock<ContentIndex>>,
+}
+
+/// What [`ContentRest`] looks up in all of the content.
+#[derive(Debug)]
+struct ContentIndex {
+    /// Where the page and column headers are (`header` segments but the page footers).
+    headers: Vec<usize>,
+    /// Where the last page footer is.
+    last_footer: Option<usize>,
+    /// The heights of the bands (the segments but the page footers) before each segment, when
+    /// any sum of them comes out the same in whatever order it is added: every height a
+    /// multiple of the same power of two, and twice all of them together still exact. A
+    /// height is then worked out from these without adding the bands up again, and is the
+    /// same to the bit as [`flow_height`].
+    before: Option<Vec<f32>>,
+}
+
+impl ContentIndex {
+    fn of(all: &[Segment]) -> ContentIndex {
+        let headers = all.iter().enumerate().filter(|(_, s)| s.header && !s.footer).map(|(i, _)| i).collect();
+        let last_footer = all.iter().rposition(|s| s.footer);
+        ContentIndex { headers, last_footer, before: exact_sums(all) }
+    }
+}
+
+/// The heights of the bands of `all` before each of its segments, when every sum of them is
+/// exact (see [`ContentIndex::before`]).
+fn exact_sums(all: &[Segment]) -> Option<Vec<f32>> {
+    // The finest power of two the heights are multiples of (up to 2^-16).
+    let mut unit = 1.0f32;
+    for s in all.iter().filter(|s| !s.footer) {
+        if !(s.height.is_finite() && s.height >= 0.0) {
+            return None;
+        }
+        while (s.height * unit).fract() != 0.0 {
+            unit *= 2.0;
+            if unit > 65536.0 {
+                return None;
+            }
+        }
+    }
+    // Every partial sum, of a part of the content with its headers again, is a multiple of
+    // 1/unit below 2^24/unit: exact in f32.
+    let total: f64 = all.iter().filter(|s| !s.footer).map(|s| f64::from(s.height)).sum();
+    if 2.0 * total * f64::from(unit) >= f64::from(1u32 << 24) {
+        return None;
+    }
+    let mut before = Vec::with_capacity(all.len() + 1);
+    let mut sum = 0.0f32;
+    for s in all {
+        before.push(sum);
+        if !s.footer {
+            sum += s.height;
+        }
+    }
+    before.push(sum);
+    Some(before)
+}
+
+impl ContentRest {
+    /// All of `content`.
+    fn whole(content: Shared) -> ContentRest {
+        ContentRest { all: content, heads: Vec::new(), from: 0, index: Default::default() }
+    }
+
+    fn index(&self) -> &ContentIndex {
+        self.index.get_or_init(|| ContentIndex::of(&self.all))
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &Segment> + Clone {
+        self.heads.iter().map(|&i| &self.all[i]).chain(self.all[self.from..].iter())
+    }
+
+    /// The bands (the segments but the page footers), each with the page footer for a page
+    /// that ends before it: the last one given before it (see `Filler::flow_footer`).
+    fn bands(&self) -> impl Iterator<Item = (&Segment, Option<&Segment>)> {
+        let mut footer = None;
+        self.iter().filter_map(move |s| {
+            if s.footer {
+                footer = Some(s);
+                None
+            } else {
+                Some((s, footer))
+            }
+        })
+    }
+
+    /// The last page footer given in the content.
+    fn last_footer(&self) -> Option<&Segment> {
+        // The headers printed again are no page footers.
+        self.index().last_footer.filter(|&i| i >= self.from).map(|i| &self.all[i])
+    }
+
+    /// The content's height, leaving out page-footer templates: [`flow_height`], without adding
+    /// up all of it where that gives the same.
+    fn height(&self) -> f32 {
+        if let Some(before) = &self.index().before {
+            let heads = flow_height(self.heads.iter().map(|&i| &self.all[i]));
+            let height = heads + (before[self.all.len()] - before[self.from]);
+            // A sum of nothing may be -0.0.
+            if height != 0.0 {
+                return height;
+            }
+        }
+        flow_height(self.iter())
+    }
+
+    /// What goes on after the content is cut before its band `k` (counting the segments but
+    /// the page footers): its page and column headers, printed again, then the bands after the
+    /// cut and the page footers given among them. `None` when the content has no band `k`.
+    fn after(&self, k: usize) -> Option<ContentRest> {
+        let last = self.iter().enumerate().filter(|(_, s)| !s.footer).map(|(i, _)| i).nth(k.checked_sub(1)?)?;
+        let n = self.heads.len();
+        let headers = &self.index().headers;
+        let later = headers.partition_point(|&i| i < self.from);
+        let mut heads: Vec<usize> = self.heads.iter().copied().filter(|&i| self.all[i].header && !self.all[i].footer).collect();
+        heads.extend_from_slice(&headers[later..]);
+        let from = if last < n {
+            heads.extend_from_slice(&self.heads[last + 1..]);
+            self.from
+        } else {
+            self.from + (last - n) + 1
+        };
+        Some(ContentRest { all: self.all.clone(), heads, from, index: self.index.clone() })
+    }
+}
+
+/// Height of content, leaving out page-footer templates (as [`Segment::flow_height`]).
+fn flow_height<'s>(segments: impl Iterator<Item = &'s Segment>) -> f32 {
+    segments.filter(|s| !s.footer).map(|s| s.height).sum()
+}
+
+/// The stand-in an element holds for `rest`, which it stands for while it is in use.
+fn keep_rest(images: &mut ImageStore, rest: ContentRest) -> Shared {
+    let stand_in = Shared::default();
+    images.rests.retain(|(kept, _)| kept.strong_count() > 0);
+    images.rests.push((Arc::downgrade(&stand_in), rest));
+    stand_in
+}
+
+/// The content an element holds: what its stand-in stands for (see [`keep_rest`]), or else
+/// all of it.
+fn rest_of(images: &mut ImageStore, content: &Shared) -> ContentRest {
+    if !images.rests.is_empty() {
+        images.rests.retain(|(kept, _)| kept.strong_count() > 0);
+        if let Some((_, rest)) = images.rests.iter().find(|(kept, _)| std::ptr::eq(kept.as_ptr(), Arc::as_ptr(content))) {
+            return rest.clone();
+        }
+    }
+    ContentRest::whole(content.clone())
+}
 
 /// A report filled without pagination: its bands as segments, its final variables, and the
 /// page breaks it foresaw (see [`FlowBreaks`]).
@@ -3687,28 +3852,26 @@ fn refill(le: &mut LayoutEnv, source: &Refill, at: &[usize], room: Option<f32>) 
     Ok((segments, foreseen))
 }
 
-/// The rest of content cut before its band `k` (counting the segments but the page footers):
-/// its page and column headers, printed again, then the bands after the cut and the page
-/// footers given among them. `None` when the content has no band `k`.
-fn rest_after(content: &[Segment], k: usize) -> Option<Vec<Segment>> {
-    let last = content.iter().enumerate().filter(|(_, s)| !s.footer).map(|(i, _)| i).nth(k.checked_sub(1)?)?;
-    let mut rest: Vec<Segment> = content.iter().filter(|s| s.header && !s.footer).cloned().collect();
-    rest.extend(content[last + 1..].iter().cloned());
-    Some(rest)
+/// Refilled content, all of it (`base` 0) or the rest of it after the cut at `base`, kept for
+/// an element to hold. `None` when the content has no band `base`.
+fn refilled_from(images: &mut ImageStore, full: Vec<Segment>, base: usize) -> Option<Shared> {
+    let full = Arc::new(full);
+    if base == 0 {
+        return Some(full);
+    }
+    Some(keep_rest(images, ContentRest::whole(full).after(base)?))
 }
 
 /// The rest of refilled content as it goes on a page: when it is short enough for a page to
 /// hold whole, without the page breaks foreseen in it, which a page with more room than
 /// foreseen does not make (it prints it whole, and is not cut).
-fn last_rest(le: &mut LayoutEnv, content: &Arc<Vec<Segment>>) -> Result<Arc<Vec<Segment>>> {
+fn last_rest(le: &mut LayoutEnv, content: &Shared) -> Result<Shared> {
     let Some(r) = find_refill(le.images, content) else { return Ok(content.clone()) };
-    if r.foreseen.is_empty() || Segment::flow_height(content) > le.report.page_height {
+    if r.foreseen.is_empty() || rest_of(le.images, content).height() > le.report.page_height {
         return Ok(content.clone());
     }
     let (full, _) = refill(le, &r.source, &r.confirmed, None)?;
-    let rest = if r.base == 0 { Some(full) } else { rest_after(&full, r.base) };
-    let Some(rest) = rest else { return Ok(content.clone()) };
-    let rest = Arc::new(rest);
+    let Some(rest) = refilled_from(le.images, full, r.base) else { return Ok(content.clone()) };
     keep_refill(le.images, &rest, Refillable { foreseen: Vec::new(), room: None, ..r });
     Ok(rest)
 }
@@ -3716,27 +3879,21 @@ fn last_rest(le: &mut LayoutEnv, content: &Arc<Vec<Segment>>) -> Result<Arc<Vec<
 /// Where content is cut to fit `room`: the number of its bands (counting the segments but the
 /// page footers) that go on this page. When the content goes on past the page, its page
 /// footer prints on this page too, so room is left for it.
-fn cut_index(all: &[Segment], room: f32) -> usize {
-    // The content's bands, and the page footer for a page that ends before each: the last one
-    // given before it, else the last one of all (see `Filler::flow_footer`).
-    let mut segments: Vec<&Segment> = Vec::new();
-    let mut before = Vec::new();
-    let mut footer = None;
-    for s in all {
-        if s.footer {
-            footer = Some(s);
-        } else {
-            segments.push(s);
-            before.push(footer);
-        }
-    }
-    let footer_after = |k: usize| before.get(k + 1).copied().flatten().or(footer);
-    let fits_whole = segments.iter().map(|s| s.height).sum::<f32>() <= room + 1e-3;
-    let footer_h = |k: usize| if fits_whole { 0.0 } else { footer_after(k).map_or(0.0, |f| f.height) };
+fn cut_index(all: &ContentRest, room: f32) -> usize {
+    // The page footer for a page that ends before band k + 1: the last one given before it,
+    // else the last one of all (see `Filler::flow_footer`).
+    let last_footer = all.last_footer();
+    let fits_whole = all.height() <= room + 1e-3;
+    let mut bands = all.bands().peekable();
     let mut used = 0.0;
     let mut k = 0;
-    while k < segments.len() && used + segments[k].height + footer_h(k) <= room + 1e-3 {
-        used += segments[k].height;
+    while let Some((s, _)) = bands.next() {
+        let footer_h =
+            if fits_whole { 0.0 } else { bands.peek().and_then(|&(_, f)| f).or(last_footer).map_or(0.0, |f| f.height) };
+        if used + s.height + footer_h > room + 1e-3 {
+            break;
+        }
+        used += s.height;
         k += 1;
     }
     k
@@ -3752,22 +3909,26 @@ fn cut_index(all: &[Segment], room: f32) -> usize {
 /// one (the first page's room is no guide to the next ones: none foreseen then). A foreseen
 /// break before the cut (this page has more room than foreseen) means this page's part is
 /// wrong: it is filled again for this page's room, then without foreseeing.
-fn settle_cut(le: &mut LayoutEnv, mut all: Arc<Vec<Segment>>, room: f32) -> Result<(Shared, usize, Option<Shared>)> {
+fn settle_cut(le: &mut LayoutEnv, mut all: Shared, room: f32) -> Result<(Shared, usize, Option<Shared>)> {
     let Some(mut refill_of) = find_refill(le.images, &all) else {
-        let k = cut_index(&all, room);
+        let k = cut_index(&rest_of(le.images, &all), room);
         return Ok((all, k, None));
     };
     let mut tries = 0;
     loop {
-        let k = cut_index(&all, room);
-        let bands: Vec<&Segment> = all.iter().filter(|s| !s.footer).collect();
-        if k == 0 || (k < bands.len() && bands[..k].iter().all(|s| s.header)) {
+        let content = rest_of(le.images, &all);
+        let k = cut_index(&content, room);
+        // Whether the content goes on after the bands that fit.
+        let mut bands = content.bands().map(|(s, _)| s);
+        let only_headers = bands.by_ref().take(k).filter(|s| !s.header).count() == 0;
+        let more = bands.next().is_some();
+        if k == 0 || (more && only_headers) {
             // Nothing goes on this page: the content moves whole.
             return Ok((all, k, None));
         }
         let r = refill_of;
         let Some(g) = (r.base + k).checked_sub(r.headers) else { return Ok((all, k, None)) };
-        let wrong = r.foreseen.iter().any(|&b| b > r.base && (k >= bands.len() || b < g));
+        let wrong = r.foreseen.iter().any(|&b| b > r.base && (!more || b < g));
         if wrong {
             if tries == 2 {
                 return Ok((all, k, None));
@@ -3775,29 +3936,28 @@ fn settle_cut(le: &mut LayoutEnv, mut all: Arc<Vec<Segment>>, room: f32) -> Resu
             let room_now = (tries == 0).then_some(room);
             tries += 1;
             let (full, foreseen) = refill(le, &r.source, &r.confirmed, room_now)?;
-            let again = if r.base == 0 { Some(full) } else { rest_after(&full, r.base) };
-            let Some(again) = again else { return Ok((all, k, None)) };
-            all = Arc::new(again);
+            let Some(again) = refilled_from(le.images, full, r.base) else { return Ok((all, k, None)) };
+            all = again;
             refill_of = Refillable { foreseen, room: room_now, ..r };
             keep_refill(le.images, &all, refill_of.clone());
             continue;
         }
-        if k >= bands.len() {
+        if !more {
             return Ok((all, k, None));
         }
         // It goes on on the next page, with its page and column variables starting over.
         let mut confirmed = r.confirmed.clone();
         confirmed.push(g);
         let (rest, foreseen, room_next) = if r.foreseen.first() == Some(&g) {
-            (rest_after(&all, k), r.foreseen[1..].to_vec(), r.room)
+            (content.after(k), r.foreseen[1..].to_vec(), r.room)
         } else {
             let room_next = (!r.confirmed.is_empty()).then_some(room);
             let (full, foreseen) = refill(le, &r.source, &confirmed, room_next)?;
-            (rest_after(&full, g), foreseen, room_next)
+            (ContentRest::whole(Arc::new(full)).after(g), foreseen, room_next)
         };
         let Some(rest) = rest else { return Ok((all, k, None)) };
         let headers = rest.iter().take_while(|s| s.header && !s.footer).count();
-        let rest = Arc::new(rest);
+        let rest = keep_rest(le.images, rest);
         let next = Refillable { source: r.source.clone(), confirmed, foreseen, room: room_next, base: g, headers };
         keep_refill(le.images, &rest, next);
         return Ok((all, k, Some(rest)));
@@ -4339,6 +4499,7 @@ impl<'a> Filler<'a> {
             min_height,
             split_tall: self.split_tall,
             fixed,
+            measure: false,
         };
         let mut layout = layout_elements(&mut le, &band.elements, band.height, avail)?;
         self.plan_auto(&mut layout, record, &vars);
@@ -4347,6 +4508,44 @@ impl<'a> Filler<'a> {
 
     /// Lays out a list of elements (a band or the continuation of a split band).
     fn layout_elems(&mut self, elements: &[Element], design_h: f32, mode: Values, avail: Option<f32>) -> Result<BandLayout> {
+        self.lay_out_elems(elements, design_h, mode, avail, false)
+    }
+
+    /// Lays out a list of elements whole when it fits in `space`; one that does not is only
+    /// measured (see [`BandLayout::measured`]): the page cuts it, and what its subreports,
+    /// tables and lists still have to print would be laid out for nothing, on every page they
+    /// go on.
+    fn layout_if_fits(&mut self, elements: &[Element], design_h: f32, mode: Values, space: f32) -> Result<BandLayout> {
+        let measured = self.lay_out_elems(elements, design_h, mode, None, true)?;
+        if measured.height <= space + 1e-3 {
+            return self.layout_elems(elements, design_h, mode, None);
+        }
+        Ok(measured)
+    }
+
+    /// `full`, laid out to be printed if it was only measured.
+    fn whole(
+        &mut self,
+        charged: &mut usize,
+        full: BandLayout,
+        elements: &[Element],
+        design_h: f32,
+        mode: Values,
+    ) -> Result<BandLayout> {
+        if !full.measured {
+            return Ok(full);
+        }
+        self.once(charged, |f| f.layout_elems(elements, design_h, mode, None))
+    }
+
+    fn lay_out_elems(
+        &mut self,
+        elements: &[Element],
+        design_h: f32,
+        mode: Values,
+        avail: Option<f32>,
+        measure: bool,
+    ) -> Result<BandLayout> {
         let record = self.rows.record(mode);
         let vars: Vec<VarState> = self.ctx_vars(mode).to_vec();
         let ctx = Ctx {
@@ -4373,6 +4572,7 @@ impl<'a> Filler<'a> {
             min_height: 0.0,
             split_tall: self.split_tall,
             fixed: false,
+            measure,
         };
         let mut layout = layout_elements(&mut le, elements, design_h, avail)?;
         self.plan_auto(&mut layout, record, &vars);
@@ -4973,11 +5173,11 @@ impl<'a> Filler<'a> {
         let mut design_h = band.height;
         let mut layout = Some(first);
         loop {
+            let space = self.body_limit() - self.offset_y;
             let full = match layout.take() {
                 Some(l) => l,
-                None => self.once(&mut charged, |f| f.layout_elems(&elements, design_h, mode, None))?,
+                None => self.once(&mut charged, |f| f.layout_if_fits(&elements, design_h, mode, space))?,
             };
-            let space = self.body_limit() - self.offset_y;
             if full.height <= space + 1e-3 {
                 let (y, h, brk, col_brk) = (self.offset_y, full.height, full.has_break, full.has_column_break);
                 self.emit(full, y);
@@ -5010,6 +5210,7 @@ impl<'a> Filler<'a> {
             let keep_top = part.rest_reprints;
             if part.items.is_empty() && !self.page_has_content {
                 // Nothing fits even on an empty page: print it whole rather than loop forever.
+                let full = self.whole(&mut charged, full, &elements, design_h, mode)?;
                 let (y, h) = (self.offset_y, full.height);
                 self.emit(full, y);
                 self.offset_y += h;
@@ -5414,7 +5615,7 @@ impl<'a> Filler<'a> {
                 r.page_height - r.margins.bottom - pf
             };
             let space = limit - self.offset_y;
-            let full = self.once(charged, |f| f.layout_elems(&elements, design_h, mode, None))?;
+            let full = self.once(charged, |f| f.layout_if_fits(&elements, design_h, mode, space))?;
             if full.height <= space + 1e-3 {
                 let (y, h) = (self.offset_y, full.height);
                 self.emit(full, y);
@@ -5427,6 +5628,7 @@ impl<'a> Filler<'a> {
             let keep_top = part.rest_reprints;
             if part.items.is_empty() && !self.page_has_content {
                 // Nothing fits even on an empty page: print it whole rather than loop forever.
+                let full = self.whole(charged, full, &elements, design_h, mode)?;
                 let (y, h) = (self.offset_y, full.height);
                 self.emit(full, y);
                 self.offset_y += h;

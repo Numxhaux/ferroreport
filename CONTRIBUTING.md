@@ -37,6 +37,8 @@ tools/bench.py           speed and memory of one fixture, cold
 tools/bench_all.py       every number in the README: cold, warm JVM, each output format,
                          100,000 to 1,000,000 rows (--wait-idle on a shared machine)
 tools/bench_concurrent.py  many reports at once, in one process
+tools/bench_split.py     tables and subreports of 1,000 to 20,000 rows split over pages
+                         (--old: against another build, PDFs compared byte for byte)
 tools/oracle/            the reference renderer (a small Java program around JasperReports)
 ```
 
