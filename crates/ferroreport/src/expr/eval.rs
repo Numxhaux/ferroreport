@@ -192,8 +192,8 @@ pub fn eval(expr: &Expr, scope: &dyn Scope, env: &EvalEnv) -> Result<Value> {
                     Ok(Value::str(crate::format::message::message_format(&pattern, argv.get(1..).unwrap_or(&[]), env.locale)))
                 }
                 ("", "str") => resource(&argv.first().map(|v| v.to_java_string()).unwrap_or_default(), scope),
-                ("", f) => super::functions::call(f, argv, env),
-                (c, f) if super::functions::is_function_class(c) => super::functions::call(f, argv, env),
+                ("", f) => super::functions::call_with_scope(f, argv, env, Some(scope)),
+                (c, f) if super::functions::is_function_class(c) => super::functions::call_with_scope(f, argv, env, Some(scope)),
                 _ => static_call(class, name, argv, env),
             }
         }
@@ -744,6 +744,22 @@ fn static_call(class: &str, name: &str, args: Vec<Value>, env: &EvalEnv) -> Resu
         ("Math" | "StrictMath", "toRadians") => Value::Double(f(0)?.to_radians()),
         ("Math" | "StrictMath", "toDegrees") => Value::Double(f(0)?.to_degrees()),
         ("Math" | "StrictMath", "signum") => Value::Double(f(0)?.signum() * if f(0)? == 0.0 { 0.0 } else { 1.0 }),
+        // A color is its `#RRGGBB` text (see `construct`).
+        ("JRColorUtil", "getColorHexa") => match arg(&args, 0, &what)? {
+            Value::Null => Value::Null,
+            v => Value::str(color_text(&v, &what)?.trim_start_matches('#')),
+        },
+        ("JRColorUtil", "getCssColor") => match arg(&args, 0, &what)? {
+            Value::Null => Value::Null,
+            v => Value::str(color_text(&v, &what)?),
+        },
+        ("JRColorUtil", "getColor") => match arg(&args, 0, &what)? {
+            Value::Str(s) if !s.trim().is_empty() => match crate::jrxml::property_color(&s) {
+                Some(c) => color(c.r, c.g, c.b),
+                None => args.get(1).cloned().unwrap_or(Value::Null),
+            },
+            _ => args.get(1).cloned().unwrap_or(Value::Null),
+        },
         ("String", "valueOf") => Value::str(arg(&args, 0, &what)?.to_java_string()),
         ("String", "format") => Value::str(java_string_format(&args, env)?),
         ("Integer", "valueOf" | "parseInt") => to_type(arg(&args, 0, &what)?, JavaType::Integer)?,
@@ -785,12 +801,47 @@ fn static_field(class: &str, name: &str) -> Result<Value> {
         ("Integer", "MAX_VALUE") => Value::Int(i32::MAX),
         ("Integer", "MIN_VALUE") => Value::Int(i32::MIN),
         ("Long", "MAX_VALUE") => Value::Long(i64::MAX),
+        ("Color", name) => {
+            let (r, g, b) = match name.to_ascii_lowercase().as_str() {
+                "black" => (0, 0, 0),
+                "white" => (255, 255, 255),
+                "red" => (255, 0, 0),
+                "green" => (0, 255, 0),
+                "blue" => (0, 0, 255),
+                "yellow" => (255, 255, 0),
+                "cyan" => (0, 255, 255),
+                "magenta" => (255, 0, 255),
+                "orange" => (255, 200, 0),
+                "pink" => (255, 175, 175),
+                "gray" => (128, 128, 128),
+                "lightgray" | "light_gray" => (192, 192, 192),
+                "darkgray" | "dark_gray" => (64, 64, 64),
+                _ => return Err(Error::eval(format!("unsupported static field {class}.{name}"))),
+            };
+            color(r, g, b)
+        }
         ("Math", "PI") => Value::Double(std::f64::consts::PI),
         ("Math", "E") => Value::Double(std::f64::consts::E),
         ("RoundingMode", mode) => Value::str(format!("RoundingMode.{mode}")),
         ("BigDecimal", mode) if mode.starts_with("ROUND_") => Value::str(format!("RoundingMode.{}", &mode[6..])),
         _ => return Err(Error::eval(format!("unsupported static field {class}.{name}"))),
     })
+}
+
+/// A `java.awt.Color`, as the `#RRGGBB` text it is in expressions.
+fn color(r: u8, g: u8, b: u8) -> Value {
+    Value::str(format!("#{r:02X}{g:02X}{b:02X}"))
+}
+
+/// The `#RRGGBB` text of a color argument.
+fn color_text(v: &Value, what: &str) -> Result<String> {
+    match v {
+        Value::Str(s) => match crate::jrxml::property_color(s) {
+            Some(c) => Ok(format!("#{:02X}{:02X}{:02X}", c.r, c.g, c.b)),
+            None => Err(Error::eval(format!("{what}: `{s}` is not a color"))),
+        },
+        other => Err(Error::eval(format!("{what}: expected a color, got {}", other.type_name()))),
+    }
 }
 
 fn construct(class: &str, args: Vec<Value>, env: &EvalEnv) -> Result<Value> {
@@ -802,6 +853,41 @@ fn construct(class: &str, args: Vec<Value>, env: &EvalEnv) -> Result<Value> {
             Value::Date(chrono::DateTime::from_timestamp_millis(ms).ok_or_else(|| Error::eval("bad timestamp"))?.naive_utc())
         }
         "String" => Value::str(args.first().map(|v| v.to_java_string()).unwrap_or_default()),
+        // java.awt.Color, as its `#RRGGBB` text: what a style property such as
+        // net.sf.jasperreports.style.backcolor takes, and what JRColorUtil reads back. Its alpha
+        // is dropped, as JRColorUtil.getColorHexa drops it.
+        "Color" => {
+            let floats = args.iter().any(|a| matches!(a, Value::Float(_) | Value::Double(_)));
+            match args.len() {
+                1 | 2 => {
+                    let rgb = int_arg(&args, 0, &what)?;
+                    color((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
+                }
+                3 | 4 if floats => {
+                    let mut c = [0u8; 3];
+                    for (i, slot) in c.iter_mut().enumerate() {
+                        let x = arg(&args, i, &what)?.as_f64().unwrap_or(f64::NAN);
+                        if !(0.0..=1.0).contains(&x) {
+                            return Err(Error::eval(format!("{what}: color parameter outside of expected range")));
+                        }
+                        *slot = (x * 255.0 + 0.5) as u8;
+                    }
+                    color(c[0], c[1], c[2])
+                }
+                3 | 4 => {
+                    let mut c = [0u8; 3];
+                    for (i, slot) in c.iter_mut().enumerate() {
+                        let x = int_arg(&args, i, &what)?;
+                        if !(0..=255).contains(&x) {
+                            return Err(Error::eval(format!("{what}: color parameter outside of expected range")));
+                        }
+                        *slot = x as u8;
+                    }
+                    color(c[0], c[1], c[2])
+                }
+                _ => return Err(Error::eval(format!("{what}: expected 1 to 4 arguments"))),
+            }
+        }
         // Data sources for subreports wrap the rows they are given.
         "JRBeanCollectionDataSource"
         | "JRMapCollectionDataSource"

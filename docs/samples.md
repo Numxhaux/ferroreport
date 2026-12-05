@@ -6,8 +6,8 @@ the same rows and parameters and compared page by page. Made by `tools/samples.p
 | Result | Templates | Meaning |
 |---|---|---|
 | same | 43 | every page is the same picture |
-| differs | 39 | both engines render it, the pictures differ |
-| not rendered | 6 | ferroreport refuses the template or fails on it |
+| differs | 40 | both engines render it, the pictures differ |
+| not rendered | 5 | ferroreport refuses the template or fails on it |
 | no reference | 52 | JasperReports cannot render it from rows alone (it needs the sample's Java classes, a database connection inside the report, or other files), so there is nothing to compare with |
 
 **43 of the 88 templates that can be compared come out the same.** JasperReports runs with the
@@ -61,7 +61,7 @@ write, which is what `fixtures/` holds (all pixel-identical). Use `ferroreport d
 | `charts/reports/XYBarChartTimeSeriesReport.jrxml` | differs | 19/19 | worst page differs in 11.3% of its ink |
 | `charts/reports/XYLineChartReport.jrxml` | differs | 19/19 | worst page differs in 10.8% of its ink |
 | `chartthemes/reports/AllChartsReport.jrxml` | differs | 10/10 | worst page differs in 94.4% of its ink |
-| `crosstabs/reports/LateOrdersReport.jrxml` | not rendered |  | error evaluating expression: variable `DeliveryDelay` cannot be used in crosstab buckets or measures |
+| `crosstabs/reports/LateOrdersReport.jrxml` | differs | 17/17 | worst page differs in 51.1% of its ink |
 | `crosstabs/reports/OrdersReport.jrxml` | differs | 1/1 | worst page differs in 19.2% of its ink |
 | `crosstabs/reports/ProductsReport.jrxml` | differs | 3/3 | worst page differs in 6.4% of its ink |
 | `crosstabs/reports/ShipmentsReport.jrxml` | same | 2/2 |  |

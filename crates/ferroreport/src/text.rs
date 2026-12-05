@@ -535,6 +535,26 @@ mod tests {
     }
 
     #[test]
+    fn fill_and_export_break_lines_as_jasperreports_does() {
+        let (fonts, id) = face();
+        let f = fonts.face(id);
+        let texts = |lines: Vec<Line>| lines.into_iter().map(|l| l.text).collect::<Vec<_>>();
+        // What java.awt.font.LineBreakMeasurer gives (DejaVu Sans 14, 90 points, the line
+        // BreakIterator JasperReports fills with): the quote after a word that is cut is left
+        // alone on a line, one more than the printed text has, as in JasperReports' rotation
+        // sample.
+        let text = "rotation=\"UpsideDown\"\ntextAlignment=\"Left\"\nverticalAlignment=\"Middle\"";
+        let want = ["rotation=\"", "UpsideDown", "\"", "textAlignme", "nt=\"Left\"", "verticalAlign", "ment=\"", "Middle\""];
+        assert_eq!(texts(break_lines(text, f, 14.0, 90.0, Measure::Fill)), want);
+        assert_eq!(break_lines(text, f, 14.0, 90.0, Measure::Render).len(), 7);
+        // Text without a font name: measured in DejaVu Sans (97.4 points, two lines in 94) and
+        // written in Helvetica (one line).
+        let helvetica = crate::standard::pick("Helvetica", false, false).unwrap().font;
+        assert_eq!(texts(break_lines("entire workbook", f, 12.0, 94.0, Measure::Fill)), ["entire", "workbook"]);
+        assert_eq!(texts(break_lines("entire workbook", f, 12.0, 94.0, Measure::Standard(helvetica))), ["entire workbook"]);
+    }
+
+    #[test]
     fn fit_counts() {
         let (fonts, id) = face();
         let m = vertical_metrics(fonts.face(id), 10.0, LineSpacing::Single);
