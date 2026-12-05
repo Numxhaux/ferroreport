@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- JasperReports centres (or bottom-aligns) a text in the height it measured when filling, and
+     the PDF exporter lays its lines out again. Left: text without a font name is measured in
+     DejaVu Sans (two lines) and written in Helvetica (one line). Right: "UpsideDown" with its
+     quotes does not fit in 90 points; Java cuts it before the closing quote, which gets a line of
+     its own, one more than the printed text has. Below: the lines are
+     also spaced by the fill-time height, with one and a half and proportional spacing. -->
+<jasperReport xmlns="http://jasperreports.sourceforge.net/jasperreports" name="fill_measured_valign" pageWidth="560" pageHeight="520" columnWidth="520" leftMargin="20" rightMargin="20" topMargin="20" bottomMargin="20" whenNoDataType="AllSectionsNoDetail">
+	<title>
+		<band height="480">
+			<staticText><reportElement mode="Opaque" x="0" y="0" width="100" height="100" backcolor="#E8EEF6"/><box padding="3"><pen lineWidth="0.5"/></box><textElement verticalAlignment="Middle"><font size="12"/></textElement><text><![CDATA[entire workbook]]></text></staticText>
+			<staticText><reportElement mode="Opaque" x="0" y="110" width="100" height="100" backcolor="#F6EEE8"/><box padding="3"><pen lineWidth="0.5"/></box><textElement verticalAlignment="Bottom"><font size="12"/></textElement><text><![CDATA[entire workbook]]></text></staticText>
+			<textField><reportElement mode="Opaque" x="0" y="220" width="100" height="70" backcolor="#EEF6E8"/><box padding="3"><pen lineWidth="0.5"/></box><textElement textAlignment="Center" verticalAlignment="Middle"><font size="12"/></textElement><textFieldExpression><![CDATA["entire workbook, first sheet"]]></textFieldExpression></textField>
+			<staticText><reportElement mode="Opaque" x="0" y="300" width="100" height="40" backcolor="#E8EEF6"/><box padding="3"><pen lineWidth="0.5"/></box><textElement verticalAlignment="Middle"><font fontName="DejaVu Sans" size="12"/></textElement><text><![CDATA[entire workbook]]></text></staticText>
+			<staticText><reportElement mode="Opaque" x="120" y="0" width="90" height="350" backcolor="#C0C0C0"/><textElement verticalAlignment="Middle"><font fontName="DejaVu Sans" size="14"/></textElement><text><![CDATA[rotation="UpsideDown"
+textAlignment="Left"
+verticalAlignment="Middle"]]></text></staticText>
+			<staticText><reportElement mode="Opaque" x="220" y="0" width="90" height="350" backcolor="#C0C0C0"/><textElement verticalAlignment="Middle" rotation="UpsideDown"><font fontName="DejaVu Sans" size="14"/></textElement><text><![CDATA[rotation="UpsideDown"
+textAlignment="Left"
+verticalAlignment="Middle"]]></text></staticText>
+			<staticText><reportElement mode="Opaque" x="320" y="0" width="90" height="350" backcolor="#E0E0E0"/><textElement verticalAlignment="Bottom"><font fontName="DejaVu Sans" size="14"/></textElement><text><![CDATA[rotation="UpsideDown"
+textAlignment="Left"]]></text></staticText>
+			<staticText><reportElement mode="Opaque" x="420" y="0" width="90" height="350" backcolor="#E0E0E0"/><textElement verticalAlignment="Middle"><font fontName="DejaVu Sans" size="14"/></textElement><text><![CDATA[textAlignment="Left"
+verticalAlignment="Middle"]]></text></staticText>
+			<textField><reportElement mode="Opaque" x="120" y="360" width="100" height="110" backcolor="#EEF6E8"/><box padding="3"><pen lineWidth="0.5"/></box><textElement verticalAlignment="Middle"><font size="12"/><paragraph lineSpacing="1_1_2"/></textElement><textFieldExpression><![CDATA["entire workbook, first sheet"]]></textFieldExpression></textField>
+			<textField><reportElement mode="Opaque" x="230" y="360" width="100" height="110" backcolor="#E8EEF6"/><box padding="3"><pen lineWidth="0.5"/></box><textElement verticalAlignment="Bottom"><font size="12"/><paragraph lineSpacing="Proportional" lineSpacingSize="1.3"/></textElement><textFieldExpression><![CDATA["entire workbook, first sheet"]]></textFieldExpression></textField>
+		</band>
+	</title>
+</jasperReport>
