@@ -90,6 +90,18 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
   ink off and is now the same pixels as 6.20.6 and 7.1.1. Column footers whose content fits
   render as before; no other fixture or example changed. New fixture
   `74-column-footer-no-stretch`: the same pixels as 6.20.6 and 7.1.1.
+- Reports with `printOrder="Horizontal"`: detail bands are laid out by the rules JasperReports
+  6.20.6 and 7.1.1 use for them, those of the page footer (`fillFixedBand`), not those of a band
+  split at a page break (#212). They did not grow before either, but a text that did not fit took
+  the band's room down to its bottom, so an element floating below it was left out and a
+  `ContainerBottom` rectangle stretched down to the bottom; and a band whose blank lines were
+  removed (`isRemoveLineWhenBlank`) made its row shorter. Now a stretching text keeps the lines
+  that fit and is as tall as they are, what floats below it moves down by that much and prints
+  when it fits, what stretches with the band keeps its size, and each band takes its designed
+  height in the row. Reports whose detail texts fit render as before; no other fixture or
+  example changed. New fixture `75-horizontal-detail-no-stretch`: the same pixels as 6.20.6 and
+  7.1.1 (57% of ink off before). Subreports with `printOrder="Horizontal"` are not filled this
+  way yet.
 - Tables and subreports: variables with `resetType="Page"` or `resetType="Column"` start again
   where the report they are in breaks the page or the column, in their detail rows, column
   footers, page footers and summaries alike, as JasperReports 6.20.6 and 7.1.1 print them. A

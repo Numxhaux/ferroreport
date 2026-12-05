@@ -4877,7 +4877,8 @@ impl<'a> Filler<'a> {
 
     /// With `printOrder="Horizontal"`: the detail bands of the current record, in the next
     /// column of the current row, or at the start of a new row. JasperReports does not let
-    /// them grow there: what does not fit in a band's height is cut.
+    /// them grow there (`JRHorizontalFiller.fillDetail` fills them with `fillFixedBand`): they
+    /// are laid out as page footers are, see [`Filler::layout_footer`].
     fn print_detail_across(&mut self) -> Result<()> {
         let r = self.report;
         let cell_h: f32 = r.detail.iter().map(|b| b.height).sum();
@@ -4892,15 +4893,17 @@ impl<'a> Filler<'a> {
         let mut y = top;
         // In a report, JasperReports does not let a band in a row grow; in a list it does,
         // and every cell of a row is as tall as the tallest (see `fill_flow`).
-        let (avail, min) = match self.flow {
-            Some(_) => (None, self.row_heights.get(self.row_index).copied().filter(|_| r.detail.len() == 1).unwrap_or(0.0)),
-            None => (Some(0.0), 0.0),
+        let (fixed, min) = match self.flow {
+            Some(_) => (false, self.row_heights.get(self.row_index).copied().filter(|_| r.detail.len() == 1).unwrap_or(0.0)),
+            None => (true, 0.0),
         };
         self.in_column = true;
         for band in &r.detail {
-            let avail = avail.map(|_| band.height);
-            if let Some(l) = self.layout_within(band, Values::Estimated, avail, min, false)? {
-                let h = l.height;
+            let avail = fixed.then_some(band.height);
+            if let Some(l) = self.layout_within(band, Values::Estimated, avail, min, fixed)? {
+                // The next band goes below the designed height of this one, even when blank
+                // lines were removed from it (fillFixedBand, which does not let it shrink).
+                let h = if fixed { band.height } else { l.height };
                 self.emit(l, y);
                 y += h;
                 self.page_has_content = true;
