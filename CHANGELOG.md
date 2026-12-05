@@ -79,6 +79,17 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
   last row print in a group footer, which grows, as before. Footers whose content fits render as
   before; no other fixture or example changed. New fixture `72-page-footer-no-stretch`: the same
   pixels as 6.20.6 and 7.1.1.
+- Column footers keep their designed height too, as in JasperReports 6.20.6 and 7.1.1, which
+  fill them as they fill page footers (#211). A text with `StretchHeight` in a column footer made
+  the band grow, over the page footer when the column footer sits at the column's bottom, and
+  what stretches with the band grew with it. Now a stretching text keeps the lines that fit above
+  the band's bottom, elements that stretch with the band keep their size, and an element pushed
+  below the bottom (a floating one) is not printed: in every column of a multi-column report,
+  with `isFloatColumnFooter` (right below the column's last row) or without, and in subreports.
+  The template of `72-page-footer-no-stretch` with its page footer as a column footer was 31% of
+  ink off and is now the same pixels as 6.20.6 and 7.1.1. Column footers whose content fits
+  render as before; no other fixture or example changed. New fixture
+  `74-column-footer-no-stretch`: the same pixels as 6.20.6 and 7.1.1.
 - Tables and subreports: variables with `resetType="Page"` or `resetType="Column"` start again
   where the report they are in breaks the page or the column, in their detail rows, column
   footers, page footers and summaries alike, as JasperReports 6.20.6 and 7.1.1 print them. A
