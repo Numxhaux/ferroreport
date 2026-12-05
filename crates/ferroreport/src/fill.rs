@@ -4566,10 +4566,11 @@ impl<'a> Filler<'a> {
         self.layout_within(band, mode, None, 0.0, false)
     }
 
-    /// Lays out a page footer (or last page footer). JasperReports fills it in its designed
-    /// height and never lets it grow (`fillFixedBand`: `JRFillBand.fill()`, with the band's own
-    /// height as the available height and overflow not allowed): its elements stretch only down
-    /// to the band's bottom, texts are cut there, and what is pushed below it is not printed.
+    /// Lays out a page footer (or last page footer) or a column footer. JasperReports fills
+    /// them in their designed height and never lets them grow (`fillFixedBand`:
+    /// `JRFillBand.fill()`, with the band's own height as the available height and overflow not
+    /// allowed): their elements stretch only down to the band's bottom, texts are cut there, and
+    /// what is pushed below it is not printed.
     fn layout_footer(&mut self, band: &Band, mode: Values) -> Result<Option<BandLayout>> {
         self.layout_within(band, mode, Some(band.height), 0.0, true)
     }
@@ -5086,13 +5087,12 @@ impl<'a> Filler<'a> {
         let footer = self.page_footer_band(last);
         if self.flow.is_some() {
             // Subreport mode: footers follow the content.
-            if let Some(band) = &r.column_footer {
-                self.print_band_at_offset(band, mode)?;
-            }
-            if let Some(l) = footer.map(|band| self.layout_footer(band, mode)).transpose()?.flatten() {
-                let (y, h) = (self.offset_y, l.height);
-                self.emit(l, y);
-                self.offset_y += h;
+            for band in [r.column_footer.as_ref(), footer].into_iter().flatten() {
+                if let Some(l) = self.layout_footer(band, mode)? {
+                    let (y, h) = (self.offset_y, l.height);
+                    self.emit(l, y);
+                    self.offset_y += h;
+                }
             }
             return self.resolve_pending(|t| matches!(t.time, EvaluationTime::Page | EvaluationTime::Column), mode);
         }
@@ -5134,7 +5134,7 @@ impl<'a> Filler<'a> {
         if let Some(cf) = &r.column_footer {
             let y =
                 if r.float_column_footer { self.offset_y } else { r.page_height - r.margins.bottom - page_footer_h - cf.height };
-            if let Some(l) = self.layout(cf, mode)? {
+            if let Some(l) = self.layout_footer(cf, mode)? {
                 self.in_column = true;
                 self.emit(l, y);
                 self.in_column = false;
@@ -5172,7 +5172,8 @@ impl<'a> Filler<'a> {
 
     /// With `printOrder="Horizontal"`: the detail bands of the current record, in the next
     /// column of the current row, or at the start of a new row. JasperReports does not let
-    /// them grow there: what does not fit in a band's height is cut.
+    /// them grow there (`JRHorizontalFiller.fillDetail` fills them with `fillFixedBand`): they
+    /// are laid out as page footers are, see [`Filler::layout_footer`].
     fn print_detail_across(&mut self) -> Result<()> {
         let r = self.report;
         let cell_h: f32 = r.detail.iter().map(|b| b.height).sum();
@@ -5187,15 +5188,17 @@ impl<'a> Filler<'a> {
         let mut y = top;
         // In a report, JasperReports does not let a band in a row grow; in a list it does,
         // and every cell of a row is as tall as the tallest (see `fill_flow`).
-        let (avail, min) = match self.flow {
-            Some(_) => (None, self.row_heights.get(self.row_index).copied().filter(|_| r.detail.len() == 1).unwrap_or(0.0)),
-            None => (Some(0.0), 0.0),
+        let (fixed, min) = match self.flow {
+            Some(_) => (false, self.row_heights.get(self.row_index).copied().filter(|_| r.detail.len() == 1).unwrap_or(0.0)),
+            None => (true, 0.0),
         };
         self.in_column = true;
         for band in &r.detail {
-            let avail = avail.map(|_| band.height);
-            if let Some(l) = self.layout_within(band, Values::Estimated, avail, min, false)? {
-                let h = l.height;
+            let avail = fixed.then_some(band.height);
+            if let Some(l) = self.layout_within(band, Values::Estimated, avail, min, fixed)? {
+                // The next band goes below the designed height of this one, even when blank
+                // lines were removed from it (fillFixedBand, which does not let it shrink).
+                let h = if fixed { band.height } else { l.height };
                 self.emit(l, y);
                 y += h;
                 self.page_has_content = true;

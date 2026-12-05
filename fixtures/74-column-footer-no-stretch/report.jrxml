@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<jasperReport xmlns="http://jasperreports.sourceforge.net/jasperreports" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" name="column_footer_no_stretch" columnCount="2" pageWidth="420" pageHeight="320" columnWidth="185" columnSpacing="10" leftMargin="20" rightMargin="20" topMargin="20" bottomMargin="20">
+	<style name="Base" isDefault="true" fontName="DejaVu Sans" fontSize="8"/>
+	<style name="Head" mode="Opaque" backcolor="#DDDDDD" isBold="true"/>
+	<field name="name" class="java.lang.String"/>
+	<field name="amount" class="java.lang.Integer"/>
+	<variable name="total" class="java.lang.Integer" resetType="Column" calculation="Sum">
+		<variableExpression><![CDATA[$F{amount}]]></variableExpression>
+	</variable>
+	<title>
+		<band height="24">
+			<staticText><reportElement x="0" y="0" width="380" height="20"/><textElement><font size="12" isBold="true"/></textElement><text><![CDATA[Column footers keep their designed height]]></text></staticText>
+		</band>
+	</title>
+	<columnHeader>
+		<band height="16">
+			<staticText><reportElement x="0" y="0" width="185" height="16" style="Head"/><box leftPadding="3"/><text><![CDATA[Item]]></text></staticText>
+			<staticText><reportElement x="120" y="0" width="65" height="16" style="Head"/><box rightPadding="3"/><textElement textAlignment="Right"/><text><![CDATA[Amount]]></text></staticText>
+		</band>
+	</columnHeader>
+	<detail>
+		<band height="14">
+			<textField><reportElement x="0" y="0" width="120" height="14"/><box leftPadding="3"/><textFieldExpression><![CDATA[$F{name}]]></textFieldExpression></textField>
+			<textField><reportElement x="120" y="0" width="65" height="14"/><box rightPadding="3"/><textElement textAlignment="Right"/><textFieldExpression><![CDATA[$F{amount}]]></textFieldExpression></textField>
+		</band>
+	</detail>
+	<columnFooter>
+		<band height="24">
+			<rectangle><reportElement stretchType="ContainerHeight" x="0" y="2" width="185" height="20" forecolor="#3366AA" backcolor="#EEF3FA"/></rectangle>
+			<rectangle><reportElement stretchType="ContainerBottom" x="172" y="6" width="9" height="8" backcolor="#3366AA"/></rectangle>
+			<textField textAdjust="StretchHeight"><reportElement x="4" y="2" width="110" height="10"/><textFieldExpression><![CDATA["Column " + $V{COLUMN_NUMBER} + " of page " + $V{PAGE_NUMBER} + ": a total carried over to the next column, cut at the band's bottom"]]></textFieldExpression></textField>
+			<frame><reportElement x="118" y="2" width="50" height="12"/><box><pen lineWidth="0.5"/></box>
+				<textField textAdjust="StretchHeight"><reportElement x="2" y="0" width="46" height="12"/><textElement textAlignment="Right"/><textFieldExpression><![CDATA["Sum " + $V{total} + " here"]]></textFieldExpression></textField>
+			</frame>
+			<staticText><reportElement positionType="Float" x="4" y="12" width="110" height="10" forecolor="#AA3333"/><textElement><font size="6"/></textElement><text><![CDATA[floats below the text]]></text></staticText>
+		</band>
+	</columnFooter>
+	<pageFooter>
+		<band height="16">
+			<textField><reportElement x="0" y="2" width="380" height="12"/><textElement textAlignment="Right"/><textFieldExpression><![CDATA["Page " + $V{PAGE_NUMBER}]]></textFieldExpression></textField>
+		</band>
+	</pageFooter>
+</jasperReport>
