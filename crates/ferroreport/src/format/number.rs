@@ -1,7 +1,7 @@
 //! `java.text.DecimalFormat` pattern formatting.
 //!
 //! Supports the subset used by report templates: digit placeholders (`#`, `0`), grouping,
-//! literal prefixes/suffixes (quoted or plain), `%`, `‰`, `¤` and an explicit negative
+//! scientific notation (`E`), literal prefixes/suffixes (quoted or plain), `%`, `‰`, `¤` and an explicit negative
 //! subpattern. Rounding is HALF_EVEN on the exact value, like Java 8+.
 
 use super::locale::Locale;
@@ -10,6 +10,9 @@ use crate::value::Value;
 #[derive(Debug, Clone, PartialEq)]
 struct Affix {
     text: String,
+    // Symbol positions distinguish e.g. a currency sign from the same text quoted
+    // literally when deciding whether the negative affixes equal the positive ones.
+    symbols: Vec<(usize, char)>,
     percent: bool,
     permille: bool,
     /// It has a currency sign (`¤`): the number takes the monetary decimal separator.
@@ -28,12 +31,22 @@ pub struct NumberPattern {
     max_frac: usize,
     grouping: usize,
     decimal_always_shown: bool,
+    scientific: Option<Scientific>,
+}
+
+#[derive(Debug, Clone)]
+struct Scientific {
+    max_int: usize,
+    min_exponent: usize,
 }
 
 fn parse_affix(s: &str, locale: &Locale) -> Affix {
-    let mut out = Affix { text: String::new(), percent: false, permille: false, currency: false };
+    let mut out = Affix { text: String::new(), symbols: Vec::new(), percent: false, permille: false, currency: false };
     let mut chars = s.chars().peekable();
     while let Some(c) = chars.next() {
+        if matches!(c, '-' | '%' | '\u{2030}' | '\u{00A4}') {
+            out.symbols.push((out.text.len(), c));
+        }
         match c {
             '\'' => {
                 if chars.peek() == Some(&'\'') {
@@ -67,17 +80,19 @@ fn parse_affix(s: &str, locale: &Locale) -> Affix {
 }
 
 /// Splits one subpattern into (prefix, number part, suffix), honouring quotes.
-fn split_subpattern(p: &str) -> (String, String, String) {
+fn split_subpattern(p: &str, exponent: bool) -> (String, String, String) {
     let mut prefix = String::new();
     let mut number = String::new();
     let mut suffix = String::new();
     let mut state = 0; // 0 prefix, 1 number, 2 suffix
     let mut in_quote = false;
-    for c in p.chars() {
+    let mut chars = p.chars().peekable();
+    while let Some(c) = chars.next() {
         if c == '\'' {
             in_quote = !in_quote;
         }
-        let is_num = !in_quote && matches!(c, '#' | '0'..='9' | ',' | '.');
+        let is_num = !in_quote
+            && (matches!(c, '#' | '0'..='9' | ',' | '.') || (exponent && state == 1 && c == 'E' && chars.peek() == Some(&'0')));
         match state {
             0 if is_num => {
                 state = 1;
@@ -110,25 +125,38 @@ impl NumberPattern {
         }
         parts.push(&pattern[start..]);
 
-        let (prefix, number, suffix) = split_subpattern(parts[0]);
+        let (prefix, number, suffix) = split_subpattern(parts[0], true);
+        let (number, exponent) = match number.split_once('E') {
+            Some((n, e)) => (n, Some(e)),
+            None => (number.as_str(), None),
+        };
         let (int_part, frac_part) = match number.split_once('.') {
             Some((a, b)) => (a.to_string(), Some(b.to_string())),
-            None => (number.clone(), None),
+            None => (number.to_string(), None),
         };
-        let min_int = int_part.chars().filter(|c| c.is_ascii_digit()).count();
+        let mut min_int = int_part.chars().filter(|c| c.is_ascii_digit()).count();
+        let max_int = int_part.chars().filter(|c| *c == '#' || c.is_ascii_digit()).count();
         let grouping = match int_part.rfind(',') {
             Some(i) => int_part[i + 1..].chars().filter(|c| *c == '#' || c.is_ascii_digit()).count(),
             None => 0,
         };
-        let (min_frac, max_frac) = match &frac_part {
+        let (mut min_frac, max_frac) = match &frac_part {
             Some(f) => {
                 (f.chars().filter(|c| c.is_ascii_digit()).count(), f.chars().filter(|c| *c == '#' || c.is_ascii_digit()).count())
             }
             None => (0, 0),
         };
+        let scientific = exponent.map(|e| Scientific { max_int, min_exponent: e.chars().filter(|c| *c == '0').count() });
+        if scientific.is_some() && min_int == 0 && min_frac == 0 && max_frac > 0 {
+            if max_int > 0 {
+                min_int = 1;
+            } else {
+                min_frac = 1;
+            }
+        }
         let (neg_prefix, neg_suffix) = match parts.get(1) {
             Some(neg) => {
-                let (np, _, ns) = split_subpattern(neg);
+                let (np, _, ns) = split_subpattern(neg, scientific.is_some());
                 (Some(parse_affix(&np, locale)), Some(parse_affix(&ns, locale)))
             }
             None => (None, None),
@@ -140,17 +168,17 @@ impl NumberPattern {
             neg_suffix,
             // DecimalFormat("#.##") prints "0" for zero, i.e. at least one integer digit
             // unless there are fraction digits that can carry the value.
-            min_int: if min_int == 0 && max_frac == 0 { 1 } else { min_int },
+            min_int: if scientific.is_none() && min_int == 0 && max_frac == 0 { 1 } else { min_int },
             min_frac,
             max_frac,
             grouping,
             decimal_always_shown: frac_part.as_deref() == Some(""),
+            scientific,
         }
     }
 
     /// Formats a numeric value. Returns `None` for non-numeric values.
     pub fn format(&self, value: &Value, locale: &Locale) -> Option<String> {
-        let (negative, mut int_digits, mut frac_digits) = exact_decimal(value)?;
         let scale = if self.pos_prefix.percent || self.pos_suffix.percent {
             2
         } else if self.pos_prefix.permille || self.pos_suffix.permille {
@@ -158,9 +186,38 @@ impl NumberPattern {
         } else {
             0
         };
-        for _ in 0..scale {
-            let c = if frac_digits.is_empty() { '0' } else { frac_digits.remove(0) };
-            int_digits.push(c);
+        let floating = match value {
+            Value::Double(f) if self.scientific.is_some() => Some(*f),
+            Value::Float(f) if self.scientific.is_some() => Some(*f as f64),
+            _ => None,
+        }
+        .map(|f| f * 10f64.powi(scale));
+        let (negative, mut int_digits, mut frac_digits) = if let Some(f) = floating {
+            if f.is_nan() {
+                return Some("NaN".to_string());
+            }
+            if f.is_infinite() {
+                return Some(self.affix("∞", f.is_sign_negative()));
+            }
+            exact_decimal(&Value::Double(f))?
+        } else {
+            exact_decimal(value)?
+        };
+        if floating.is_none() {
+            for _ in 0..scale {
+                let c = if frac_digits.is_empty() { '0' } else { frac_digits.remove(0) };
+                int_digits.push(c);
+            }
+        }
+        // Java's DecimalFormat takes the monetary separators when the pattern has a `¤` anywhere.
+        let currency = [Some(&self.pos_prefix), Some(&self.pos_suffix), self.neg_prefix.as_ref(), self.neg_suffix.as_ref()]
+            .into_iter()
+            .any(|a| a.is_some_and(|a| a.currency));
+        let decimal = if currency { locale.monetary_decimal_separator() } else { locale.decimal_separator };
+        if let Some(scientific) = &self.scientific {
+            let body =
+                self.format_scientific(scientific, &int_digits, &frac_digits, floating, decimal, locale.exponent_separator());
+            return Some(self.affix(&body, negative));
         }
         let (int_digits, frac_digits) = round_half_even(&int_digits, &frac_digits, self.max_frac);
         let int_trimmed = int_digits.trim_start_matches('0');
@@ -176,10 +233,6 @@ impl NumberPattern {
         if int_str.is_empty() && frac.is_empty() {
             int_str.push('0');
         }
-        // Java's DecimalFormat takes the monetary separators when the pattern has a `¤` anywhere.
-        let currency = [Some(&self.pos_prefix), Some(&self.pos_suffix), self.neg_prefix.as_ref(), self.neg_suffix.as_ref()]
-            .into_iter()
-            .any(|a| a.is_some_and(|a| a.currency));
         let grouping = if currency { locale.monetary_grouping_separator() } else { locale.grouping_separator };
         let mut body = String::new();
         if self.grouping > 0 && int_str.len() > self.grouping {
@@ -194,19 +247,152 @@ impl NumberPattern {
             body.push_str(&int_str);
         }
         if !frac.is_empty() || self.decimal_always_shown {
-            body.push(if currency { locale.monetary_decimal_separator() } else { locale.decimal_separator });
+            body.push(decimal);
             body.push_str(&frac);
         }
         let negative = negative && !is_zero;
-        Some(if negative {
+        Some(self.affix(&body, negative))
+    }
+
+    fn affix(&self, body: &str, negative: bool) -> String {
+        if negative {
             match (&self.neg_prefix, &self.neg_suffix) {
-                (Some(p), Some(s)) => format!("{}{}{}", p.text, body, s.text),
+                (Some(p), Some(s)) if self.scientific.is_none() || p != &self.pos_prefix || s != &self.pos_suffix => {
+                    format!("{}{}{}", p.text, body, s.text)
+                }
                 _ => format!("-{}{}{}", self.pos_prefix.text, body, self.pos_suffix.text),
             }
         } else {
             format!("{}{}{}", self.pos_prefix.text, body, self.pos_suffix.text)
-        })
+        }
     }
+
+    fn format_scientific(
+        &self,
+        scientific: &Scientific,
+        int: &str,
+        frac: &str,
+        floating: Option<f64>,
+        decimal: char,
+        separator: &str,
+    ) -> String {
+        let all = format!("{int}{frac}");
+        let digits = all.trim_start_matches('0');
+        let zero = digits.is_empty();
+        let mut decimal_at = int.len() as i64 - (all.len() - digits.len()) as i64;
+        // Round significant digits before placing the decimal point: a carry can change
+        // both the exponent and the number of integer digits in engineering notation.
+        let mut digits = if zero {
+            String::new()
+        } else {
+            let mut precision = (scientific.max_int + self.max_frac).max(1);
+            if let Some(f) = floating {
+                precision = floating_precision(f.abs(), digits, decimal_at, precision);
+            }
+            let (i, f) = round_half_even(&digits[..1], &digits[1..], precision - 1);
+            decimal_at += i.len() as i64 - 1;
+            format!("{i}{f}").trim_end_matches('0').to_string()
+        };
+        let engineering = scientific.max_int > 1 && scientific.max_int > self.min_int;
+        let exponent = if zero {
+            0
+        } else if engineering {
+            (decimal_at - 1).div_euclid(scientific.max_int as i64) * scientific.max_int as i64
+        } else {
+            decimal_at - self.min_int as i64
+        };
+        let integer_digits = if zero {
+            if engineering {
+                1
+            } else {
+                self.min_int
+            }
+        } else {
+            (decimal_at - exponent) as usize
+        };
+        let minimum = (self.min_int + self.min_frac).max(integer_digits);
+        if digits.len() < minimum {
+            digits.extend(std::iter::repeat_n('0', minimum - digits.len()));
+        }
+        let mut body = digits[..integer_digits].to_string();
+        if digits.len() > integer_digits || self.decimal_always_shown {
+            body.push(decimal);
+            body.push_str(&digits[integer_digits..]);
+        }
+        body.push_str(separator);
+        if exponent < 0 {
+            body.push('-');
+        }
+        body.push_str(&format!("{:0width$}", exponent.unsigned_abs(), width = scientific.min_exponent));
+        body
+    }
+}
+
+/// DecimalFormat's binary conversion stops at a rounding boundary, before applying
+/// the pattern's precision. Use the exact expansion for both steps to avoid double rounding.
+fn floating_precision(value: f64, digits: &str, decimal_at: i64, maximum: usize) -> usize {
+    let bits = value.to_bits();
+    let exponent = ((bits >> 52) & 0x7ff) as i32 - 1023;
+    if value.fract() == 0.0 && exponent <= 62 {
+        // Java converts integers fitting in a signed long directly, dropping only
+        // decimal places smaller than the binary precision permits.
+        let insignificant = if exponent > 53 { (1u64 << (exponent - 54)).ilog10() as usize } else { 0 };
+        return maximum.min(decimal_at as usize - insignificant);
+    }
+    let fraction = bits & ((1u64 << 52) - 1);
+    let significand = if exponent == -1023 { fraction } else { fraction | (1u64 << 52) };
+    let ulp = if exponent == -1023 { -1074 } else { exponent - 52 };
+    // Java uses a symmetric interval, including at powers of two where the lower
+    // neighbor is closer. Subnormal powers of two follow the same rule.
+    let margin_exponent = ulp - 1 - i32::from(significand.is_power_of_two());
+    let representable = margin_exponent.max(-1074);
+    let margin = if representable < -1022 {
+        f64::from_bits(1u64 << (representable + 1074))
+    } else {
+        f64::from_bits(((representable + 1023) as u64) << 52)
+    };
+    let mut margin = format!("{margin:.400}").replace('.', "").into_bytes();
+    for _ in margin_exponent..representable {
+        let mut carry = 0;
+        for digit in &mut margin {
+            let n = carry * 10 + *digit - b'0';
+            *digit = b'0' + n / 2;
+            carry = n % 2;
+        }
+    }
+    let margin = trim_zeroes(&margin);
+    let mut expanded = digits.as_bytes().to_vec();
+    expanded.resize((decimal_at + 400) as usize, b'0');
+    // The converter emits two digits in exponential form. A leading zero that
+    // rounds into the next decade counts toward that minimum (e.g. 2 * MIN_VALUE).
+    let shortest = format!("{value:e}");
+    let source_at = shortest.split_once('e').unwrap().1.parse::<i64>().unwrap() + 1;
+    let minimum = if source_at > decimal_at { 1 } else { 2 };
+    for precision in minimum..maximum {
+        let remainder = &expanded[precision..];
+        let lower = trim_zeroes(remainder);
+        if (lower.len(), lower) < (margin.len(), margin) {
+            return precision;
+        }
+        let mut upper: Vec<u8> = remainder.iter().map(|d| b'9' - (*d - b'0')).collect();
+        for digit in upper.iter_mut().rev() {
+            if *digit == b'9' {
+                *digit = b'0';
+            } else {
+                *digit += 1;
+                break;
+            }
+        }
+        let upper = trim_zeroes(&upper);
+        if (upper.len(), upper) < (margin.len(), margin) {
+            return precision;
+        }
+    }
+    maximum
+}
+
+fn trim_zeroes(digits: &[u8]) -> &[u8] {
+    &digits[digits.iter().position(|d| *d != b'0').unwrap_or(digits.len())..]
 }
 
 /// Exact decimal expansion of a numeric value as (negative, integer digits, fraction digits).

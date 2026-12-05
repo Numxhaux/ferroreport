@@ -6,6 +6,10 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 
 ## Unreleased
 
+- Number patterns support scientific and engineering notation (`0.###E0`, `00.##E0`,
+  `##0.#####E0`), with HALF_EVEN rounding and locale exponent separators, including
+  `e` for en_AU and en_SI and `×10^` for en_SE (#215).
+
 - `migrate` looks for a template's pictures, imports, styles, subreports and font extensions in
   the same folders, in the same order, in every step: the template's folder, its parent and every
   `--resources` folder. Before, the ferroreport render of `--jasper` skipped the parent folder,
