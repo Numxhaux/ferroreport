@@ -6,6 +6,15 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 
 ## Unreleased
 
+- Middle and bottom aligned text sits where JasperReports puts it when the lines it measures
+  while filling are not the lines it prints: the printed lines are aligned (and spaced) in the
+  height of the fill-time lines, as JasperReports' PDF exporter does. Text without a font name is
+  measured in DejaVu Sans and written in Helvetica, so `entire workbook` in 94 points is two lines
+  when measured and one when printed, and sat half a line lower than in JasperReports; a word cut
+  between characters can leave a closing quote alone on a fill-time line (`"UpsideDown"` in 90
+  points of DejaVu Sans 14). JasperReports 7.1.1's `xlsfeatures/ExcelNames` (8.0% of its page
+  differed) and `rotation/RotationReport` (1.3%) samples now come out the same, and the new
+  fixture `78-fill-measured-valign` is identical to 6.20.6 and 7.1.1 (#117).
 - Number patterns support scientific and engineering notation (`0.###E0`, `00.##E0`,
   `##0.#####E0`), with HALF_EVEN rounding and locale exponent separators, including
   `e` for en_AU and en_SI and `×10^` for en_SE (#215).

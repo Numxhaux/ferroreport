@@ -664,6 +664,7 @@ not compared with Jasper's.
 | 71-summary-table-split | A table of 30 rows and a list of 24 in the summary, going on over three more pages, a text floating between them; the page footer on the first page only | identical (6.20.6 and 7.1.1) |
 | 72-page-footer-no-stretch | Page footer and last page footer that do not grow: stretching texts cut at the band's bottom, rectangles stretching with the band at their designed size, a text floating below the bottom left out; a table whose column footers are cut the same way on the pages it continues past, its column group's footer cell left out there, and printed whole after the last row | identical (6.20.6 and 7.1.1) |
 | 73-page-reset-totals | A table and a subreport over two pages each with `resetType="Page"` and `"Column"` totals and counts: in the detail rows, the table's column footer and footer, the subreport's page footer and summary, starting again at each page break of the report | identical (6.20.6 and 7.1.1) |
+| 78-fill-measured-valign | Middle and bottom aligned texts whose lines measured while filling are more than the lines printed: text without a font name, measured in DejaVu Sans and written in Helvetica, and a closing quote left alone on a fill-time line, also rotated upside down; lines spaced one and a half and proportionally in the fill-time height | identical (6.20.6 and 7.1.1) |
 
 ¹ The reference bundle's Groovy 4.0.8 cannot run on Java 21: set `ORACLE_JAVA_GROOVY` to a
 Java 17 runtime and `tools/compare.py` uses it for Groovy templates (the others stay on Java 21,

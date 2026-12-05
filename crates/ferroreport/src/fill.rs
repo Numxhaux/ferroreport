@@ -1325,8 +1325,12 @@ fn plain_text_item(
     if clip {
         lines.truncate(vm.lines_that_fit(ch));
     }
-    let block = vm.block_height(lines.len());
-    let advance = vm.advance(lines.len());
+    // JasperReports keeps the height it measured when filling (the lines kept of the fill-time
+    // layout), and its PDF exporter aligns the lines it lays out again in that height, spaced by
+    // its average: when the two layouts break differently (a text measured in DejaVu Sans and
+    // written in Helvetica, say), the drawn lines are not centred on the box.
+    let block = vm.block_height(fit);
+    let advance = vm.advance(fit);
     let voff = match te.style.valign {
         VAlign::Top => 0.0,
         VAlign::Middle => (ch - block) / 2.0,
