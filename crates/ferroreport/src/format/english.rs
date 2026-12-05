@@ -1,7 +1,7 @@
 //! English regions: the number and date data Java 21.0.13 has for each English locale whose
 //! formats differ from en_US's. Generated with the JDK (`DecimalFormatSymbols`,
 //! `DateFormatSymbols`, `DateFormat.getDateTimeInstance(SHORT, SHORT)`,
-//! `DateTimeFormatter.ofLocalizedTime(FormatStyle.LONG)`, `Calendar.getFirstDayOfWeek()`) for
+//! `DateTimeFormatter.ofLocalizedTime(FormatStyle.LONG)`) for
 //! every `en_` locale Java has; the regions with the same data share one locale. Tags Java has
 //! no English data for (`en_FR`, `en_XX`) are written with en_US's, as in Java.
 
@@ -238,8 +238,6 @@ pub(crate) struct Formats {
     pub short_date_time: &'static str,
     /// `DateTimeFormatter.ofLocalizedTime(FormatStyle.LONG)`: `TIME()` without a pattern.
     pub time: &'static str,
-    /// `Calendar.getFirstDayOfWeek()`, 0 for Sunday: `DATERANGE("WEEK")`.
-    pub first_day_of_week: u32,
     /// The month names of `LLL` and a lone `MMM`.
     pub standalone_short_months: [&'static str; 12],
 }
@@ -253,21 +251,12 @@ pub(crate) fn formats(tag: &str) -> Option<&'static Formats> {
 }
 
 const FORMATS: &[(&str, Formats)] = &[
-    (
-        "en_GB",
-        Formats {
-            short_date_time: "dd/MM/y, HH:mm",
-            time: "HH:mm:ss z",
-            first_day_of_week: 1,
-            standalone_short_months: SEPT_SHORT_MONTHS,
-        },
-    ),
+    ("en_GB", Formats { short_date_time: "dd/MM/y, HH:mm", time: "HH:mm:ss z", standalone_short_months: SEPT_SHORT_MONTHS }),
     (
         "en_001",
         Formats {
             short_date_time: "dd/MM/y, h:mm\u{202F}a",
             time: "h:mm:ss\u{202F}a z",
-            first_day_of_week: 1,
             standalone_short_months: SEPT_SHORT_MONTHS,
         },
     ),
@@ -276,7 +265,6 @@ const FORMATS: &[(&str, Formats)] = &[
         Formats {
             short_date_time: "dd/MM/y, h:mm\u{202F}a",
             time: "h:mm:ss\u{202F}a z",
-            first_day_of_week: 6,
             standalone_short_months: EN_SHORT_MONTHS,
         },
     ),
@@ -285,7 +273,6 @@ const FORMATS: &[(&str, Formats)] = &[
         Formats {
             short_date_time: "dd/MM/y, h:mm\u{202F}a",
             time: "h:mm:ss\u{202F}a z",
-            first_day_of_week: 0,
             standalone_short_months: SEPT_SHORT_MONTHS,
         },
     ),
@@ -294,151 +281,57 @@ const FORMATS: &[(&str, Formats)] = &[
         Formats {
             short_date_time: "d/M/yy, h:mm\u{202F}a",
             time: "h:mm:ss\u{202F}a z",
-            first_day_of_week: 1,
             standalone_short_months: SEPT_SHORT_MONTHS,
         },
     ),
-    (
-        "en_BE",
-        Formats {
-            short_date_time: "dd/MM/yy, HH:mm",
-            time: "HH:mm:ss z",
-            first_day_of_week: 1,
-            standalone_short_months: SEPT_SHORT_MONTHS,
-        },
-    ),
-    (
-        "en_BI",
-        Formats {
-            short_date_time: "M/d/yy, HH:mm",
-            time: "HH:mm:ss z",
-            first_day_of_week: 1,
-            standalone_short_months: EN_SHORT_MONTHS,
-        },
-    ),
-    (
-        "en_BW",
-        Formats {
-            short_date_time: "dd/MM/yy, HH:mm",
-            time: "HH:mm:ss z",
-            first_day_of_week: 0,
-            standalone_short_months: SEPT_SHORT_MONTHS,
-        },
-    ),
+    ("en_BE", Formats { short_date_time: "dd/MM/yy, HH:mm", time: "HH:mm:ss z", standalone_short_months: SEPT_SHORT_MONTHS }),
+    ("en_BI", Formats { short_date_time: "M/d/yy, HH:mm", time: "HH:mm:ss z", standalone_short_months: EN_SHORT_MONTHS }),
+    ("en_BW", Formats { short_date_time: "dd/MM/yy, HH:mm", time: "HH:mm:ss z", standalone_short_months: SEPT_SHORT_MONTHS }),
     (
         "en_CA",
         Formats {
             short_date_time: "y-MM-dd, h:mm\u{202F}a",
             time: "h:mm:ss\u{202F}a z",
-            first_day_of_week: 0,
             standalone_short_months: EN_SHORT_MONTHS,
         },
     ),
-    (
-        "en_CH",
-        Formats {
-            short_date_time: "dd.MM.y, HH:mm",
-            time: "HH:mm:ss z",
-            first_day_of_week: 1,
-            standalone_short_months: SEPT_SHORT_MONTHS,
-        },
-    ),
-    (
-        "en_DE",
-        Formats {
-            short_date_time: "dd/MM/y, HH:mm",
-            time: "HH:mm:ss z",
-            first_day_of_week: 1,
-            standalone_short_months: SEPT_SHORT_MONTHS,
-        },
-    ),
-    (
-        "en_DK",
-        Formats {
-            short_date_time: "dd/MM/y, HH.mm",
-            time: "HH.mm.ss z",
-            first_day_of_week: 1,
-            standalone_short_months: SEPT_SHORT_MONTHS,
-        },
-    ),
-    (
-        "en_FI",
-        Formats {
-            short_date_time: "dd/MM/y, H.mm",
-            time: "H.mm.ss z",
-            first_day_of_week: 1,
-            standalone_short_months: SEPT_SHORT_MONTHS,
-        },
-    ),
+    ("en_CH", Formats { short_date_time: "dd.MM.y, HH:mm", time: "HH:mm:ss z", standalone_short_months: SEPT_SHORT_MONTHS }),
+    ("en_DE", Formats { short_date_time: "dd/MM/y, HH:mm", time: "HH:mm:ss z", standalone_short_months: SEPT_SHORT_MONTHS }),
+    ("en_DK", Formats { short_date_time: "dd/MM/y, HH.mm", time: "HH.mm.ss z", standalone_short_months: SEPT_SHORT_MONTHS }),
+    ("en_FI", Formats { short_date_time: "dd/MM/y, H.mm", time: "H.mm.ss z", standalone_short_months: SEPT_SHORT_MONTHS }),
     (
         "en_HK",
         Formats {
             short_date_time: "d/M/y, h:mm\u{202F}a",
             time: "h:mm:ss\u{202F}a z",
-            first_day_of_week: 0,
             standalone_short_months: SEPT_SHORT_MONTHS,
         },
     ),
-    (
-        "en_IE",
-        Formats {
-            short_date_time: "dd/MM/y, HH:mm",
-            time: "HH:mm:ss z",
-            first_day_of_week: 1,
-            standalone_short_months: SEPT_SHORT_MONTHS,
-        },
-    ),
-    (
-        "en_IL",
-        Formats {
-            short_date_time: "dd/MM/y, H:mm",
-            time: "H:mm:ss z",
-            first_day_of_week: 0,
-            standalone_short_months: SEPT_SHORT_MONTHS,
-        },
-    ),
+    ("en_IE", Formats { short_date_time: "dd/MM/y, HH:mm", time: "HH:mm:ss z", standalone_short_months: SEPT_SHORT_MONTHS }),
+    ("en_IL", Formats { short_date_time: "dd/MM/y, H:mm", time: "H:mm:ss z", standalone_short_months: SEPT_SHORT_MONTHS }),
     (
         "en_IN",
         Formats {
             short_date_time: "dd/MM/yy, h:mm\u{202F}a",
             time: "h:mm:ss\u{202F}a z",
-            first_day_of_week: 0,
             standalone_short_months: SEPT_SHORT_MONTHS,
         },
     ),
-    (
-        "en_KE",
-        Formats {
-            short_date_time: "dd/MM/y, HH:mm",
-            time: "HH:mm:ss z",
-            first_day_of_week: 0,
-            standalone_short_months: SEPT_SHORT_MONTHS,
-        },
-    ),
+    ("en_KE", Formats { short_date_time: "dd/MM/y, HH:mm", time: "HH:mm:ss z", standalone_short_months: SEPT_SHORT_MONTHS }),
     (
         "en_MP",
         Formats {
             short_date_time: "M/d/yy, h:mm\u{202F}a",
             time: "h:mm:ss\u{202F}a z",
-            first_day_of_week: 1,
             standalone_short_months: EN_SHORT_MONTHS,
         },
     ),
-    (
-        "en_MV",
-        Formats {
-            short_date_time: "d-M-yy HH:mm",
-            time: "HH:mm:ss z",
-            first_day_of_week: 5,
-            standalone_short_months: SEPT_SHORT_MONTHS,
-        },
-    ),
+    ("en_MV", Formats { short_date_time: "d-M-yy HH:mm", time: "HH:mm:ss z", standalone_short_months: SEPT_SHORT_MONTHS }),
     (
         "en_NZ",
         Formats {
             short_date_time: "d/MM/yy, h:mm\u{202F}a",
             time: "h:mm:ss\u{202F}a z",
-            first_day_of_week: 1,
             standalone_short_months: SEPT_SHORT_MONTHS,
         },
     ),
@@ -447,55 +340,21 @@ const FORMATS: &[(&str, Formats)] = &[
         Formats {
             short_date_time: "dd/MM/y, h:mm\u{202F}a",
             time: "h:mm:ss\u{202F}a z",
-            first_day_of_week: 6,
             standalone_short_months: SEPT_SHORT_MONTHS,
         },
     ),
-    (
-        "en_SE",
-        Formats {
-            short_date_time: "y-MM-dd, HH:mm",
-            time: "HH:mm:ss z",
-            first_day_of_week: 1,
-            standalone_short_months: SEPT_SHORT_MONTHS,
-        },
-    ),
+    ("en_SE", Formats { short_date_time: "y-MM-dd, HH:mm", time: "HH:mm:ss z", standalone_short_months: SEPT_SHORT_MONTHS }),
     (
         "en_SG",
         Formats {
             short_date_time: "d/M/yy, h:mm\u{202F}a",
             time: "h:mm:ss\u{202F}a z",
-            first_day_of_week: 0,
             standalone_short_months: SEPT_SHORT_MONTHS,
         },
     ),
-    (
-        "en_SI",
-        Formats {
-            short_date_time: "dd/MM/y, HH:mm",
-            time: "HH:mm:ss z",
-            first_day_of_week: 1,
-            standalone_short_months: SEPT_SHORT_MONTHS,
-        },
-    ),
-    (
-        "en_ZA",
-        Formats {
-            short_date_time: "y/MM/dd, HH:mm",
-            time: "HH:mm:ss z",
-            first_day_of_week: 0,
-            standalone_short_months: SEPT_SHORT_MONTHS,
-        },
-    ),
-    (
-        "en_ZW",
-        Formats {
-            short_date_time: "d/M/y, HH:mm",
-            time: "HH:mm:ss z",
-            first_day_of_week: 0,
-            standalone_short_months: SEPT_SHORT_MONTHS,
-        },
-    ),
+    ("en_SI", Formats { short_date_time: "dd/MM/y, HH:mm", time: "HH:mm:ss z", standalone_short_months: SEPT_SHORT_MONTHS }),
+    ("en_ZA", Formats { short_date_time: "y/MM/dd, HH:mm", time: "HH:mm:ss z", standalone_short_months: SEPT_SHORT_MONTHS }),
+    ("en_ZW", Formats { short_date_time: "d/M/y, HH:mm", time: "HH:mm:ss z", standalone_short_months: SEPT_SHORT_MONTHS }),
 ];
 
 #[cfg(test)]

@@ -3,7 +3,7 @@
 //! `DATERANGE`... Each gives what JasperReports 6.20.6 gives, quirks included: `SUM` is always a
 //! Double, `FIND` counts from 0, `MID("abcdefg", 3)` is `"cde"`, `YEAR("2026-03-05")` is null.
 
-use super::eval::EvalEnv;
+use super::eval::{EvalEnv, Scope};
 use crate::error::{Error, Result};
 use crate::format::date::format_date;
 use crate::format::locale::Locale;
@@ -112,6 +112,10 @@ fn fail(name: &str, message: impl std::fmt::Display) -> Error {
 
 /// Calls the function `name`.
 pub fn call(name: &str, args: Vec<Value>, env: &EvalEnv) -> Result<Value> {
+    call_with_scope(name, args, env, None)
+}
+
+pub(crate) fn call_with_scope(name: &str, args: Vec<Value>, env: &EvalEnv, scope: Option<&dyn Scope>) -> Result<Value> {
     let count = |min: usize, max: usize| -> Result<()> {
         if args.len() < min || args.len() > max {
             Err(fail(name, format!("takes {min} to {max} arguments, not {}", args.len())))
@@ -558,7 +562,15 @@ pub fn call(name: &str, args: Vec<Value>, env: &EvalEnv) -> Result<Value> {
                 Value::Date(d) => {
                     Ok(Value::DateRange(Arc::new(DateRange { start: d, end: d, text: Value::Date(d).to_java_string() })))
                 }
-                Value::Str(s) => date_range_from_text(&s, env.now, env.locale),
+                Value::Str(s) => {
+                    // The formatting locale may borrow another region's data. REPORT_LOCALE
+                    // keeps the requested tag, including in subreports and dataset runs.
+                    let tag = scope.and_then(|scope| scope.param("REPORT_LOCALE").ok()).and_then(|value| match value {
+                        Value::Str(tag) => crate::format::locale::java_tag(&tag),
+                        _ => None,
+                    });
+                    date_range(&s, env.now, tag.as_deref().unwrap_or(env.locale.tag))
+                }
                 other => Err(fail(name, format!("cannot make a date range from {}", other.type_name()))),
             }
         }
@@ -569,6 +581,10 @@ pub fn call(name: &str, args: Vec<Value>, env: &EvalEnv) -> Result<Value> {
 /// `DATERANGE("MONTH-1")`, `DATERANGE("2026-03-05")`: a span relative to `now` (DAY, WEEK,
 /// MONTH, QUARTER, SEMI or YEAR, moved by a number of them), or a fixed date and time.
 pub fn date_range_from_text(text: &str, now: NaiveDateTime, locale: &Locale) -> Result<Value> {
+    date_range(text, now, locale.tag)
+}
+
+fn date_range(text: &str, now: NaiveDateTime, locale_tag: &str) -> Result<Value> {
     let bad = || {
         Error::eval(format!(
             "DATERANGE: `{text}` is neither a relative range (DAY, WEEK-1, MONTH+2...) nor a date (yyyy-MM-dd [HH:mm:ss])"
@@ -597,7 +613,7 @@ pub fn date_range_from_text(text: &str, now: NaiveDateTime, locale: &Locale) -> 
                 (d, d + Duration::days(1))
             }
             "WEEK" => {
-                let back = (today.weekday().num_days_from_sunday() as i64 - first_day_of_week(locale) as i64).rem_euclid(7);
+                let back = (today.weekday().num_days_from_sunday() as i64 - first_day_of_week(locale_tag) as i64).rem_euclid(7);
                 let d = today - Duration::days(back) + Duration::weeks(shift);
                 (d, d + Duration::weeks(1))
             }
@@ -680,20 +696,18 @@ fn long_time_pattern(locale: &Locale) -> &'static str {
 
 /// The day weeks start on (0 = Sunday) for `DATERANGE("WEEK")`, as
 /// `Calendar.getInstance(locale).getFirstDayOfWeek()` says (JasperReports' RelativeDateRange).
-fn first_day_of_week(locale: &Locale) -> u32 {
-    if let Some(formats) = crate::format::english::formats(locale.tag) {
-        return formats.first_day_of_week;
-    }
-    match locale.tag {
-        "es_ES" | "es_EA" | "es_IC" | "es_GQ" | "es_AR" | "es_EC" | "es_CL" | "es_UY" | "es_BO" | "es_CR" | "es_CU"
-        | "es_419" => 1,
-        "it_IT" | "it_CH" | "de_DE" | "de_AT" | "de_CH" => 1,
-        // French without a country and in Canada start on Sunday, in Algeria, Djibouti and Syria
-        // on Saturday, everywhere else on Monday.
-        "fr_CA" => 0,
-        "fr_DZ" | "fr_DJ" | "fr_SY" => 6,
-        t if t.starts_with("fr_") => 1,
-        _ => 0,
+fn first_day_of_week(tag: &str) -> u32 {
+    let Some((_, country)) = crate::format::locale::split_tag(tag) else { return 0 };
+    // Java 21's Calendar data: a region's rule is independent of the language. An absent
+    // region starts on Sunday; an unknown region takes the world default, Monday.
+    match country.as_str() {
+        "" | "AG" | "AS" | "BD" | "BR" | "BS" | "BT" | "BW" | "BZ" | "CA" | "CO" | "DM" | "DO" | "ET" | "GT" | "GU" | "HK"
+        | "HN" | "ID" | "IL" | "IN" | "JM" | "JP" | "KE" | "KH" | "KR" | "LA" | "MH" | "MM" | "MO" | "MT" | "MX" | "MZ"
+        | "NI" | "NP" | "PA" | "PE" | "PH" | "PK" | "PR" | "PT" | "PY" | "SA" | "SG" | "SV" | "TH" | "TT" | "TW" | "UM"
+        | "US" | "VE" | "VI" | "WS" | "YE" | "ZA" | "ZW" => 0,
+        "MV" => 5,
+        "AE" | "AF" | "BH" | "DJ" | "DZ" | "EG" | "IQ" | "IR" | "JO" | "KW" | "LY" | "OM" | "QA" | "SD" | "SY" => 6,
+        _ => 1,
     }
 }
 

@@ -36,6 +36,103 @@ fn template_lines(template: &str, mut renderer: Renderer, params: serde_json::Va
     String::from_utf8(csv).unwrap().lines().map(|l| l.trim_matches('"').to_string()).collect()
 }
 
+const WEEKS: &str = r#"<jasperReport name="weeks" pageWidth="595" pageHeight="842" columnWidth="555" leftMargin="20" rightMargin="20" topMargin="20" bottomMargin="20" whenNoDataType="AllSectionsNoDetail">
+  <parameter name="week" class="net.sf.jasperreports.types.date.DateRange"><defaultValueExpression><![CDATA[DATERANGE("WEEK")]]></defaultValueExpression></parameter>
+  <title><band height="60">
+    <textField><reportElement x="0" y="0" width="555" height="20"/><textFieldExpression><![CDATA[DATEFORMAT($P{week}.getStart(), "yyyy-MM-dd HH:mm:ss.SSS") + " / " + DATEFORMAT($P{week}.getEnd(), "yyyy-MM-dd HH:mm:ss.SSS")]]></textFieldExpression></textField>
+    <textField><reportElement x="0" y="20" width="555" height="20"/><textFieldExpression><![CDATA[DATEFORMAT(DateTimeFunctions.DATERANGE("WEEK-1").getStart(), "yyyy-MM-dd")]]></textFieldExpression></textField>
+    <textField><reportElement x="0" y="40" width="555" height="20"/><textFieldExpression><![CDATA[DATEFORMAT(DATERANGE("WEEK+1").getEnd(), "yyyy-MM-dd HH:mm:ss.SSS")]]></textFieldExpression></textField>
+  </band></title>
+</jasperReport>"#;
+
+/// Week starts from Calendar.getFirstDayOfWeek() on Java 21, independently of the locale
+/// whose number/date data is borrowed. Includes Friday/Saturday and Java's unknown-region rule.
+#[test]
+fn weekly_ranges_follow_the_requested_region() {
+    let now = chrono::NaiveDate::from_ymd_opt(2026, 11, 23).unwrap().and_hms_opt(12, 0, 0).unwrap();
+    for (tag, start) in [
+        ("en_FR", 23),
+        ("pt_AO", 23),
+        ("ja_DE", 23),
+        ("es_FR", 23),
+        ("fr_US", 22),
+        ("de_US", 22),
+        ("it_US", 22),
+        ("en_US", 22),
+        ("fr_AE", 21),
+        ("ja_MV", 20),
+        ("en_001", 23),
+        ("es_419", 23),
+        ("ja_XX", 23),
+        ("pt_999", 23),
+        ("en", 22),
+        ("fr", 22),
+        ("invalid", 22),
+    ] {
+        for alias in [tag.to_string(), tag.to_lowercase().replace('_', "-")] {
+            let got = template_lines(WEEKS, Renderer::new().locale(&alias).now(now), serde_json::json!({}));
+            assert_eq!(got[0], format!("2026-11-{start} 00:00:00.000 / 2026-11-{} 23:59:59.999", start + 6), "{alias}");
+            assert_eq!(got[1], format!("2026-11-{}", start - 7), "{alias}");
+            let end = chrono::NaiveDate::from_ymd_opt(2026, 11, start).unwrap() + chrono::Duration::days(13);
+            assert_eq!(got[2], format!("{end} 23:59:59.999"), "{alias}");
+        }
+    }
+}
+
+#[test]
+fn the_report_locale_parameter_picks_the_week_start() {
+    let now = chrono::NaiveDate::from_ymd_opt(2026, 11, 23).unwrap().and_hms_opt(12, 0, 0).unwrap();
+    for (tag, start) in [("en_FR", 23), ("fr_US", 22), ("ja_MV", 20)] {
+        let got = template_lines(WEEKS, Renderer::new().locale("en_US").now(now), serde_json::json!({"REPORT_LOCALE": tag}));
+        assert!(got[0].starts_with(&format!("2026-11-{start} 00:00:00.000")), "{tag}: {got:?}");
+    }
+}
+
+#[test]
+fn regional_weeks_cross_year_and_leap_day_boundaries() {
+    for (today, tag, expected) in [
+        ("2027-01-03", "en_FR", "2026-12-28 / 2027-01-03"),
+        ("2027-01-03", "fr_US", "2027-01-03 / 2027-01-09"),
+        ("2027-01-03", "ja_MV", "2027-01-01 / 2027-01-07"),
+        ("2027-01-03", "fr_AE", "2027-01-02 / 2027-01-08"),
+        ("2024-03-01", "en_FR", "2024-02-26 / 2024-03-03"),
+        ("2024-03-01", "fr_US", "2024-02-25 / 2024-03-02"),
+        ("2024-03-01", "ja_MV", "2024-03-01 / 2024-03-07"),
+        ("2024-03-01", "fr_AE", "2024-02-24 / 2024-03-01"),
+    ] {
+        let now = chrono::NaiveDate::parse_from_str(today, "%Y-%m-%d").unwrap().and_hms_opt(0, 0, 0).unwrap();
+        let template = WEEKS.replace("yyyy-MM-dd HH:mm:ss.SSS", "yyyy-MM-dd");
+        let got = template_lines(&template, Renderer::new().locale(tag).now(now), serde_json::json!({}));
+        assert_eq!(got[0], expected, "{today}, {tag}");
+    }
+}
+
+#[test]
+fn nested_reports_keep_the_region_when_refilled_on_later_pages() {
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/73-page-reset-totals");
+    let week = r#"DATEFORMAT(DATERANGE("WEEK").getStart(), "yyyy-MM-dd")"#;
+    let template = std::fs::read_to_string(dir.join("report.jrxml")).unwrap().replace("$F{name}", week);
+    let subreport = std::fs::read_to_string(dir.join("lines.jrxml")).unwrap().replace("$F{name}", week);
+    let data: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("data.json")).unwrap()).unwrap();
+    let now = chrono::NaiveDate::from_ymd_opt(2026, 11, 23).unwrap().and_hms_opt(12, 0, 0).unwrap();
+    for (override_locale, start) in [(false, "2026-11-23"), (true, "2026-11-22")] {
+        let template = if override_locale {
+            template
+                .replace("<datasetRun subDataset=\"items\">", "<datasetRun subDataset=\"items\"><datasetParameter name=\"REPORT_LOCALE\"><datasetParameterExpression>\"fr_US\"</datasetParameterExpression></datasetParameter>")
+                .replace("<subreportExpression>", "<subreportParameter name=\"REPORT_LOCALE\"><subreportParameterExpression>\"fr_US\"</subreportParameterExpression></subreportParameter><subreportExpression>")
+        } else {
+            template.clone()
+        };
+        let mut renderer = Renderer::new().locale("en_FR").now(now).resource("lines.jrxml", subreport.as_bytes());
+        let report = renderer.parse(&template).unwrap();
+        let records = ferroreport::data::records_from_json(&report, &data).unwrap();
+        let doc = renderer.fill(&report, &records, Default::default()).unwrap();
+        assert_eq!(doc.pages.len(), 4);
+        let csv = String::from_utf8(renderer.export(&doc, Format::Csv).unwrap()).unwrap();
+        assert_eq!(csv.matches(start).count(), 60, "override={override_locale}: {csv}");
+    }
+}
+
 /// An amount with `¤`, a number, 5 September 2026 14:07:09 with a pattern, without one (the
 /// short date and time) and with `h:mm a`, and `TIME(10, 30, 15)` without a pattern.
 const FORMATS: &str = r##"<?xml version="1.0" encoding="UTF-8"?>
