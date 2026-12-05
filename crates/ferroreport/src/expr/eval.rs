@@ -192,8 +192,8 @@ pub fn eval(expr: &Expr, scope: &dyn Scope, env: &EvalEnv) -> Result<Value> {
                     Ok(Value::str(crate::format::message::message_format(&pattern, argv.get(1..).unwrap_or(&[]), env.locale)))
                 }
                 ("", "str") => resource(&argv.first().map(|v| v.to_java_string()).unwrap_or_default(), scope),
-                ("", f) => super::functions::call(f, argv, env),
-                (c, f) if super::functions::is_function_class(c) => super::functions::call(f, argv, env),
+                ("", f) => super::functions::call_with_scope(f, argv, env, Some(scope)),
+                (c, f) if super::functions::is_function_class(c) => super::functions::call_with_scope(f, argv, env, Some(scope)),
                 _ => static_call(class, name, argv, env),
             }
         }

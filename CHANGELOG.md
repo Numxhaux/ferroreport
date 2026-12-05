@@ -6,6 +6,10 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 
 ## Unreleased
 
+- `DATERANGE("WEEK")` and shifted weeks use the requested locale's region, even when its
+  formatting data comes from another locale (`en_FR`, `pt_AO`, `ja_DE`...). Other number/date
+  formats and the public `Locale` fields are unchanged (#208).
+
 - Number patterns support scientific and engineering notation (`0.###E0`, `00.##E0`,
   `##0.#####E0`), with HALF_EVEN rounding and locale exponent separators, including
   `e` for en_AU and en_SI and `×10^` for en_SE (#215).
