@@ -915,7 +915,10 @@ pub struct CrosstabCell {
 pub struct CrosstabElement {
     /// Where the rows come from: a subdataset run, or (`None`) the report's own rows.
     pub run: Option<DatasetRun>,
-    /// `<crosstabParameter>`s, evaluated in the report.
+    /// `<crosstabParameter>`s, evaluated in the report. Entries whose name starts with a NUL
+    /// character are not parameters: they keep the settings of the crosstab's `<dataset>`
+    /// (`incrementWhenExpression`, `resetType`, `resetGroup`, `isDataPreSorted`) read from
+    /// the template.
     pub parameters: Vec<(String, Expr)>,
     pub row_groups: Vec<CrosstabGroup>,
     pub column_groups: Vec<CrosstabGroup>,

@@ -1328,11 +1328,30 @@ impl Parser {
 
     /// A crosstab (`<crosstab>`, or `<element kind="crosstab">` in JRXML 7).
     fn crosstab(&mut self, n: &Node) -> Result<CrosstabElement> {
-        let dataset = n.child("crosstabDataset").and_then(|d| d.child("dataset")).or_else(|| n.child("dataset"));
+        use crate::crosstab::{DATA_PRE_SORTED, INCREMENT_WHEN, RESET_GROUP, RESET_TYPE};
+        let holder = n.child("crosstabDataset");
+        let dataset = holder.and_then(|d| d.child("dataset")).or_else(|| n.child("dataset"));
+        // The dataset's settings go with the parameters (see `crate::crosstab::dataset_settings`).
+        let mut settings: Vec<(String, Expr)> = Vec::new();
+        let text = |v: &str| Expr::Lit(crate::value::Value::Str(v.into()));
+        let pre_sorted =
+            [holder, dataset, Some(n)].into_iter().flatten().find_map(|h| attr(h, &["isDataPreSorted", "dataPreSorted"]));
+        if pre_sorted.is_some_and(parse_bool) {
+            settings.push((DATA_PRE_SORTED.into(), Expr::Lit(crate::value::Value::Bool(true))));
+        }
         let run = match dataset {
             Some(d) => {
-                if matches!(attr(d, &["resetType"]), Some(t) if t != "Report") {
-                    self.warnings.push("crosstab datasets reset by group or page use all the rows printed so far".into());
+                if let Some(e) = self.child_expr(d, &["incrementWhenExpression"])? {
+                    settings.push((INCREMENT_WHEN.into(), e));
+                }
+                if let Some(t) = attr(d, &["resetType"]).filter(|t| *t != "Report") {
+                    settings.push((RESET_TYPE.into(), text(t)));
+                    if let Some(g) = attr(d, &["resetGroup"]) {
+                        settings.push((RESET_GROUP.into(), text(g)));
+                    }
+                }
+                if matches!(attr(d, &["incrementType"]), Some(t) if t != "None") {
+                    self.warnings.push("crosstab datasets take in every row: incrementType is ignored".into());
                 }
                 match d.child("datasetRun") {
                     Some(r) => Some(self.dataset_run(Some(r), "crosstab")?),
@@ -1347,6 +1366,7 @@ impl Parser {
                 parameters.push((p.attr("name").unwrap_or_default().to_string(), e));
             }
         }
+        parameters.extend(settings);
         if n.child("parametersMapExpression").is_some() {
             self.warnings.push("crosstab parametersMapExpression is ignored".into());
         }

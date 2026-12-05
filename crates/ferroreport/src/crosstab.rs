@@ -2,7 +2,8 @@
 //! the grid laid out the way JasperReports does it: column parts as wide as the element, rows
 //! continuing on the next pages with the column headers repeated.
 
-use crate::model::{CrosstabElement, Element, TotalPosition};
+use crate::expr::Expr;
+use crate::model::{CrosstabElement, Element, ResetType, TotalPosition};
 use crate::value::Value;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -442,6 +443,48 @@ impl Filled {
             .or_else(|| find(None, column_total))
             .or_else(|| find(None, None))
             .and_then(|c| c.contents.as_ref())
+    }
+}
+
+// The settings of a crosstab's `<dataset>` are kept with its parameters, under names that no
+// template can give a parameter (XML has no NUL), so that `CrosstabElement` keeps its fields.
+pub(crate) const INCREMENT_WHEN: &str = "\0incrementWhenExpression";
+pub(crate) const RESET_TYPE: &str = "\0resetType";
+pub(crate) const RESET_GROUP: &str = "\0resetGroup";
+pub(crate) const DATA_PRE_SORTED: &str = "\0dataPreSorted";
+
+/// Whether a crosstab parameter is one of its dataset's settings rather than a parameter.
+pub(crate) fn is_setting(name: &str) -> bool {
+    name.starts_with('\0')
+}
+
+/// What the `<dataset>` of a crosstab says about the rows it takes in.
+pub(crate) struct DatasetSettings<'a> {
+    /// `incrementWhenExpression`: a row is taken in only when this is true.
+    pub increment_when: Option<&'a Expr>,
+    /// `resetType` (and `resetGroup`): when the crosstab starts over without rows.
+    pub reset: ResetType,
+    /// `isDataPreSorted`: the buckets keep the order the rows come in.
+    pub pre_sorted: bool,
+}
+
+pub(crate) fn dataset_settings(ct: &CrosstabElement) -> DatasetSettings<'_> {
+    let get = |name: &str| ct.parameters.iter().find(|(n, _)| n == name).map(|(_, e)| e);
+    let text = |name: &str| match get(name) {
+        Some(Expr::Lit(Value::Str(s))) => Some(s.to_string()),
+        _ => None,
+    };
+    let reset = match text(RESET_TYPE).as_deref() {
+        Some("None") => ResetType::None,
+        Some("Page") => ResetType::Page,
+        Some("Column") => ResetType::Column,
+        Some("Group") => text(RESET_GROUP).map_or(ResetType::Report, ResetType::Group),
+        _ => ResetType::Report,
+    };
+    DatasetSettings {
+        increment_when: get(INCREMENT_WHEN),
+        reset,
+        pre_sorted: matches!(get(DATA_PRE_SORTED), Some(Expr::Lit(Value::Bool(true)))),
     }
 }
 

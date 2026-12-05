@@ -386,7 +386,9 @@ lista), así que el JRXML convertido funciona también en JasperReports:
 - Crosstabs (tablas cruzadas): grupos de filas y columnas con totales al inicio o al final,
   varias medidas (suma, conteo, promedio, máximo, mínimo...), porcentajes del total general,
   orden por totales (`orderByExpression`), totales con `$V{medida_grupo_ALL}`,
-  parámetros, datos del reporte o de un subdataset. Si no caben a lo ancho se parten en bloques de
+  parámetros, datos del reporte (con sus variables tal como estaban en cada fila) o de un
+  subdataset, `incrementWhenExpression`, datasets que empiezan de nuevo con su grupo, página o
+  columna, `isDataPreSorted`. Si no caben a lo ancho se parten en bloques de
   columnas, y si no caben a lo alto siguen en la página siguiente con las cabeceras repetidas.
 - Exportación a Word (DOCX) como la de JasperReports: una tabla por página, cada elemento en las
   celdas que cubre, con sus fuentes, colores, bordes e imágenes.

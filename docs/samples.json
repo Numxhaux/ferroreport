@@ -2,8 +2,8 @@
  "jasperreports": "6.20.6",
  "templates": 140,
  "same": 43,
- "differs": 39,
- "not_rendered": 6,
+ "differs": 40,
+ "not_rendered": 5,
  "no_reference": 52,
  "compared": 88,
  "threshold": 0.0015,
@@ -485,8 +485,11 @@
    "rows": 809,
    "ferroreport_seconds": 0.045,
    "jasper_seconds": 3.63,
-   "result": "not rendered",
-   "reason": "error evaluating expression: variable `DeliveryDelay` cannot be used in crosstab buckets or measures"
+   "result": "differs",
+   "pages_jasper": 17,
+   "pages_ferroreport": 17,
+   "worst_page": 0.5113,
+   "reason": ""
   },
   {
    "template": "crosstabs/reports/OrdersReport.jrxml",

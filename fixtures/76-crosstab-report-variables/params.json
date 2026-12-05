@@ -1,0 +1,39 @@
+{
+ "lines": [
+  {
+   "product": "Chai",
+   "qty": 10,
+   "price": 1.5
+  },
+  {
+   "product": "Chai",
+   "qty": 20,
+   "price": 1.5
+  },
+  {
+   "product": "Tofu",
+   "qty": 5,
+   "price": 23.25
+  },
+  {
+   "product": "Tofu",
+   "qty": 1,
+   "price": 23.25
+  },
+  {
+   "product": "Ikura",
+   "qty": 12,
+   "price": 3.125
+  },
+  {
+   "product": "Ikura",
+   "qty": 2,
+   "price": 3.125
+  },
+  {
+   "product": "Chai",
+   "qty": 15,
+   "price": 1.5
+  }
+ ]
+}

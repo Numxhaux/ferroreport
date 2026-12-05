@@ -463,11 +463,10 @@
    "rows": 809,
    "ferroreport_seconds": 0.05,
    "jasper_seconds": 3.55,
-   "ferroreport_error": "error evaluating expression: variable `DeliveryDelay` cannot be used in crosstab buckets or measures",
    "result": "no reference",
    "reason": "needs Java classes that are not at hand (the sample's own, or libraries it adds)",
    "detail": "net.sf.jasperreports.engine.JRException: Errors were encountered when compiling report expressions class file:",
-   "ferroreport_renders": false
+   "ferroreport_renders": true
   },
   {
    "template": "crosstabs/reports/OrdersReport.jrxml",

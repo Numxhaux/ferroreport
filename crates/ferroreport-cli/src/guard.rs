@@ -194,7 +194,8 @@ fn kind_calls<'a>(kind: &'a ElementKind, around: &[&'a Expr], out: &mut Vec<Call
                 out.push(Call::run(run, Vec::new(), around));
             }
             let mut inner = around.to_vec();
-            inner.extend(c.parameters.iter().map(|(_, e)| e));
+            // Names starting with NUL keep the crosstab dataset's settings, not parameters.
+            inner.extend(c.parameters.iter().filter(|(name, _)| !name.starts_with('\0')).map(|(_, e)| e));
             let headers = c.row_groups.iter().chain(&c.column_groups).flat_map(|g| [&g.header, &g.total_header]).flatten();
             let contents = c.cells.iter().filter_map(|cell| cell.contents.as_ref());
             for el in headers.chain(contents).chain(&c.header_cell).chain(&c.no_data_cell) {
