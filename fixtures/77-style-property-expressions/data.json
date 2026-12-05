@@ -1,0 +1,74 @@
+[
+ {
+  "name": "Anchors",
+  "amount": 1250.5,
+  "region": "North",
+  "quarter": "Q1"
+ },
+ {
+  "name": "Bolts",
+  "amount": -320.0,
+  "region": "North",
+  "quarter": "Q2"
+ },
+ {
+  "name": "Cables",
+  "amount": 88.25,
+  "region": "South",
+  "quarter": "Q1"
+ },
+ {
+  "name": "Drills",
+  "amount": 4100.0,
+  "region": "South",
+  "quarter": "Q3"
+ },
+ {
+  "name": "Elbows",
+  "amount": -15.75,
+  "region": "East",
+  "quarter": "Q2"
+ },
+ {
+  "name": "Fuses",
+  "amount": 640.0,
+  "region": "East",
+  "quarter": "Q1"
+ },
+ {
+  "name": "Gaskets",
+  "amount": 2210.0,
+  "region": "North",
+  "quarter": "Q3"
+ },
+ {
+  "name": "Hinges",
+  "amount": -980.4,
+  "region": "South",
+  "quarter": "Q2"
+ },
+ {
+  "name": "Insulators",
+  "amount": 305.0,
+  "region": "East",
+  "quarter": "Q3"
+ },
+ {
+  "name": "Jacks",
+  "amount": 1500.0,
+  "region": "North",
+  "quarter": "Q1"
+ },
+ {
+  "name": "Knobs",
+  "amount": 72.0,
+  "region": "South",
+  "quarter": "Q3"
+ },
+ {
+  "name": "Levers",
+  "amount": -48.0,
+  "region": "East",
+  "quarter": "Q1"
+ }
+]

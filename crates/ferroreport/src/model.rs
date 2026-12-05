@@ -295,6 +295,29 @@ pub(crate) fn with_element_group(key: Option<&str>, path: &str, bottom: bool) ->
     Some(format!("{ELEMENT_GROUP}{path}{flag}\u{0}{}", own.unwrap_or("")))
 }
 
+/// How an element's `<propertyExpression>`s for `net.sf.jasperreports.style.*` are read, since
+/// [`Element`] has no place for them in 1.x: the element gets [`ConditionalStyles`] (with the
+/// one variant it has without conditions, when its style has no conditional styles), whose
+/// last condition is not a condition but an [`Expr::Method`] with this name. Its arguments are
+/// the properties in pairs, an [`Expr::Lit`] with the property name, then its expression; its
+/// target is an [`Expr::Lit`] with what the filler needs to apply them (the element's box,
+/// pens and line spacing before them, for each variant, as JSON).
+///
+/// The filler evaluates them when the element is filled (a text field evaluated later, when
+/// its value is) and applies their values over everything else that styles the element, as
+/// JasperReports does (`PropertyStyleProvider`). Fixed `<property>`s of these names are applied
+/// by the parser.
+pub const STYLE_PROPERTIES: &str = "\u{0}StyleProperties";
+
+/// The conditions of conditional styles, and the expression that holds the element's style
+/// property expressions ([`STYLE_PROPERTIES`]), if it has any.
+pub(crate) fn style_properties(c: &ConditionalStyles) -> (&[Expr], Option<&Expr>) {
+    match c.conditions.split_last() {
+        Some((last @ Expr::Method { name, .. }, rest)) if &**name == STYLE_PROPERTIES => (rest, Some(last)),
+        _ => (&c.conditions, None),
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum EvaluationTime {
     Now,
@@ -571,7 +594,8 @@ pub struct StyledParts {
 }
 
 /// Conditional styles of an element: `variants[mask]` is the element styled with the
-/// conditional styles whose bits are set in `mask` (bit i = `conditions[i]` is true).
+/// conditional styles whose bits are set in `mask` (bit i = `conditions[i]` is true). The last
+/// condition may instead hold the element's style property expressions ([`STYLE_PROPERTIES`]).
 #[derive(Debug, Clone)]
 pub struct ConditionalStyles {
     pub conditions: Vec<Expr>,

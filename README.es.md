@@ -341,6 +341,12 @@ lista), así que el JRXML convertido funciona también en JasperReports:
   desplegables, casillas y botones de opción.
 - Estilos con herencia y estilos condicionales, texto justificado, `isRemoveLineWhenBlank`,
   `isPrintRepeatedValues`, grupos, variables y tiempos de evaluación.
+- Propiedades de estilo en los elementos (`net.sf.jasperreports.style.*`), fijas o con una
+  expresión que se evalúa al llenar el elemento: negativos en rojo, filas de colores, celdas de
+  crosstab sombreadas según su valor (con `java.awt.Color` y `JRColorUtil`). Van por encima del
+  estilo y de los atributos del elemento, como en JasperReports: modo, colores (los bordes sin
+  color propio siguen al color del texto), fuente, alineación, rotación, markup, patrón, bordes,
+  rellenos, interlineado y sangrías.
 - Expresiones en Java y en Groovy: la librería de funciones de JasperReports tal como la ofrece
   Jaspersoft Studio (`IF`, `SUM`, `ROUND_HALF_UP`, `LEFT`, `SUBSTITUTE`, `DATEFORMAT`, `EDATE`,
   `WORKDAY`, `NETWORKDAYS`... 78 funciones, 272 casos comprobados contra JasperReports),
