@@ -6,6 +6,22 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 
 ## Unreleased
 
+- Crosstabs over the report's own rows take each row in as the report fills, as JasperReports
+  does: their bucket and measure expressions read the report's variables as they were on that
+  row (`$V{DeliveryDelay}`), where they used to stop the render with "variable cannot be used in
+  crosstab buckets or measures" (#111). The `incrementWhenExpression` of a crosstab's dataset
+  is applied (only rows where it is true are counted), for crosstabs over a subdataset too, whose
+  buckets, measures and `incrementWhenExpression` can read the subdataset's variables. A
+  crosstab dataset with `resetType="Group"` (or `"Page"`, `"Column"`) starts over with its group,
+  so a crosstab in a group footer shows that group's rows only, and `isDataPreSorted="true"`
+  keeps the buckets in the order the rows come in. A crosstab in a group header, the title or
+  the page header no longer counts the row that has not been reached yet. `First` measures total
+  up as JasperReports does: the first bucket in print order, not the first row read.
+  JasperReports' `crosstabs/LateOrdersReport` sample now renders, 17 pages as JasperReports
+  6.20.6 prints it, with the same crosstab (5664 hours and 37 late orders in the TOTAL row);
+  its other pages still differ in their dates (`pattern="medium,hide"`). New fixture
+  `76-crosstab-report-variables`, identical to JasperReports 6.20.6 and 7.1.1.
+
 - Number patterns support scientific and engineering notation (`0.###E0`, `00.##E0`,
   `##0.#####E0`), with HALF_EVEN rounding and locale exponent separators, including
   `e` for en_AU and en_SI and `×10^` for en_SE (#215).

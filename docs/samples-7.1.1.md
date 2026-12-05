@@ -61,7 +61,7 @@ write, which is what `fixtures/` holds (all pixel-identical). Use `ferroreport d
 | `charts/reports/XYBarChartTimeSeriesReport.jrxml` | same | 19/19 |  |
 | `charts/reports/XYLineChartReport.jrxml` | same | 19/19 |  |
 | `chartthemes/reports/AllChartsReport.jrxml` | no reference |  | JasperReports fails on it without the sample's own program; ferroreport renders it |
-| `crosstabs/reports/LateOrdersReport.jrxml` | no reference |  | needs Java classes that are not at hand (the sample's own, or libraries it adds); ferroreport: error evaluating expression: variable `DeliveryDelay` cannot be used in crosstab buckets or measures |
+| `crosstabs/reports/LateOrdersReport.jrxml` | no reference |  | needs Java classes that are not at hand (the sample's own, or libraries it adds); ferroreport renders it |
 | `crosstabs/reports/OrdersReport.jrxml` | no reference |  | needs Java classes that are not at hand (the sample's own, or libraries it adds); ferroreport renders it |
 | `crosstabs/reports/ProductsReport.jrxml` | no reference |  | needs Java classes that are not at hand (the sample's own, or libraries it adds); ferroreport renders it |
 | `crosstabs/reports/ShipmentsReport.jrxml` | no reference |  | needs Java classes that are not at hand (the sample's own, or libraries it adds); ferroreport renders it |

@@ -1,0 +1,527 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<jasperReport xmlns="http://jasperreports.sourceforge.net/jasperreports" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://jasperreports.sourceforge.net/jasperreports http://jasperreports.sourceforge.net/xsd/jasperreport.xsd" name="crosstab-report-variables" pageWidth="595" pageHeight="842" columnWidth="555" leftMargin="20" rightMargin="20" topMargin="20" bottomMargin="20">
+	<style name="Base" isDefault="true" fontName="DejaVu Sans" fontSize="8"/>
+	<style name="Head" mode="Opaque" backcolor="#E6EEF7">
+		<box><pen lineWidth="0.5" lineColor="#7A8CA5"/></box>
+	</style>
+	<style name="Data">
+		<box><pen lineWidth="0.25" lineColor="#B8C2CF"/></box>
+	</style>
+	<style name="Total" mode="Opaque" backcolor="#FFF1D6">
+		<box><pen lineWidth="0.5" lineColor="#7A8CA5"/></box>
+	</style>
+	<style name="Grand" mode="Opaque" backcolor="#F5D9A8">
+		<box><pen lineWidth="0.5" lineColor="#7A8CA5"/></box>
+	</style>
+	<subDataset name="lines">
+		<field name="product" class="java.lang.String"/>
+		<field name="qty" class="java.lang.Integer"/>
+		<field name="price" class="java.lang.Double"/>
+		<variable name="Amount" class="java.lang.Double">
+			<variableExpression><![CDATA[$F{qty} * $F{price}]]></variableExpression>
+		</variable>
+		<variable name="Running" class="java.lang.Double" calculation="Sum">
+			<variableExpression><![CDATA[$V{Amount}]]></variableExpression>
+		</variable>
+	</subDataset>
+	<parameter name="lines" class="java.util.List"/>
+	<field name="id" class="java.lang.Integer"/>
+	<field name="region" class="java.lang.String"/>
+	<field name="country" class="java.lang.String"/>
+	<field name="freight" class="java.lang.Double"/>
+	<field name="required" class="java.lang.Integer"/>
+	<field name="shipped" class="java.lang.Integer"/>
+	<variable name="Late" class="java.lang.Integer">
+		<variableExpression><![CDATA[$F{shipped} > $F{required} ? Integer.valueOf($F{shipped} - $F{required}) : null]]></variableExpression>
+	</variable>
+	<variable name="LateCount" class="java.lang.Integer" calculation="Count">
+		<variableExpression><![CDATA[$V{Late}]]></variableExpression>
+	</variable>
+	<group name="region">
+		<groupExpression><![CDATA[$F{region}]]></groupExpression>
+		<groupHeader>
+			<band height="20">
+				<textField>
+					<reportElement x="0" y="2" width="555" height="16"/>
+					<textElement verticalAlignment="Middle"><font size="10" isBold="true"/></textElement>
+					<textFieldExpression><![CDATA["Region " + $F{region}]]></textFieldExpression>
+				</textField>
+			</band>
+		</groupHeader>
+		<groupFooter>
+			<band height="70">
+				<crosstab>
+	<reportElement positionType="Float" x="0" y="0" width="555" height="60"/>
+	<crosstabDataset>
+		<dataset resetType="Group" resetGroup="region">
+			<incrementWhenExpression><![CDATA[$V{Late} != null]]></incrementWhenExpression>
+		</dataset>
+	</crosstabDataset>
+	<crosstabHeaderCell>
+		<cellContents style="Head">
+<staticText>
+	<reportElement x="0" y="0" width="90" height="24"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"><font isBold="true"/></textElement>
+	<text><![CDATA[Late in region]]></text>
+</staticText>
+</cellContents>
+	</crosstabHeaderCell>
+	<rowGroup name="CountryRow" width="90" totalPosition="End">
+		<bucket class="java.lang.String">
+			<bucketExpression><![CDATA[$F{country}]]></bucketExpression>
+		</bucket>
+		<crosstabRowHeader>
+			<cellContents style="Head">
+<textField>
+	<reportElement x="0" y="0" width="90" height="24"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"><font isBold="true"/></textElement>
+	<textFieldExpression><![CDATA[$V{CountryRow}]]></textFieldExpression>
+</textField>
+</cellContents>
+		</crosstabRowHeader>
+		<crosstabTotalRowHeader>
+			<cellContents style="Total">
+<staticText>
+	<reportElement x="0" y="0" width="90" height="24"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"><font isBold="true"/></textElement>
+	<text><![CDATA[Total]]></text>
+</staticText>
+</cellContents>
+		</crosstabTotalRowHeader>
+	</rowGroup>
+	<columnGroup name="FreightColumn" height="24" totalPosition="End">
+		<bucket class="java.lang.Integer">
+			<bucketExpression><![CDATA[$F{freight}.intValue() / 100]]></bucketExpression>
+		</bucket>
+		<crosstabColumnHeader>
+			<cellContents style="Head">
+<textField>
+	<reportElement x="0" y="0" width="70" height="24"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"><font isBold="true"/></textElement>
+	<textFieldExpression><![CDATA[($V{FreightColumn} * 100) + "-" + (($V{FreightColumn} + 1) * 100)]]></textFieldExpression>
+</textField>
+</cellContents>
+		</crosstabColumnHeader>
+		<crosstabTotalColumnHeader>
+			<cellContents style="Total">
+<staticText>
+	<reportElement x="0" y="0" width="70" height="24"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"><font isBold="true"/></textElement>
+	<text><![CDATA[Total]]></text>
+</staticText>
+</cellContents>
+		</crosstabTotalColumnHeader>
+	</columnGroup>
+	<measure name="Orders" class="java.lang.Integer" calculation="Count">
+	<measureExpression><![CDATA[$F{id}]]></measureExpression>
+</measure>
+<measure name="Hours" class="java.lang.Integer" calculation="Sum">
+	<measureExpression><![CDATA[$V{Late}]]></measureExpression>
+</measure>
+<measure name="FirstLate" class="java.lang.Integer" calculation="First">
+	<measureExpression><![CDATA[$V{LateCount}]]></measureExpression>
+</measure>
+	<crosstabCell width="70" height="24">
+<cellContents style="Data">
+<textField isBlankWhenNull="true">
+	<reportElement x="0" y="0" width="70" height="12"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"/>
+	<textFieldExpression><![CDATA[$V{Orders} + " late, " + $V{Hours} + " d"]]></textFieldExpression>
+</textField>
+<textField isBlankWhenNull="true">
+	<reportElement x="0" y="12" width="70" height="12"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"/>
+	<textFieldExpression><![CDATA["from #" + $V{FirstLate}]]></textFieldExpression>
+</textField>
+</cellContents>
+</crosstabCell><crosstabCell width="70" height="24" rowTotalGroup="CountryRow">
+<cellContents style="Total">
+<textField isBlankWhenNull="true">
+	<reportElement x="0" y="0" width="70" height="12"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"><font isBold="true"/></textElement>
+	<textFieldExpression><![CDATA[$V{Orders} + " late, " + $V{Hours} + " d"]]></textFieldExpression>
+</textField>
+<textField isBlankWhenNull="true">
+	<reportElement x="0" y="12" width="70" height="12"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"><font isBold="true"/></textElement>
+	<textFieldExpression><![CDATA["from #" + $V{FirstLate}]]></textFieldExpression>
+</textField>
+</cellContents>
+</crosstabCell><crosstabCell width="70" height="24" columnTotalGroup="FreightColumn">
+<cellContents style="Total">
+<textField isBlankWhenNull="true">
+	<reportElement x="0" y="0" width="70" height="12"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"><font isBold="true"/></textElement>
+	<textFieldExpression><![CDATA[$V{Orders} + " late, " + $V{Hours} + " d"]]></textFieldExpression>
+</textField>
+<textField isBlankWhenNull="true">
+	<reportElement x="0" y="12" width="70" height="12"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"><font isBold="true"/></textElement>
+	<textFieldExpression><![CDATA["from #" + $V{FirstLate}]]></textFieldExpression>
+</textField>
+</cellContents>
+</crosstabCell><crosstabCell width="70" height="24" rowTotalGroup="CountryRow" columnTotalGroup="FreightColumn">
+<cellContents style="Grand">
+<textField isBlankWhenNull="true">
+	<reportElement x="0" y="0" width="70" height="12"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"><font isBold="true"/></textElement>
+	<textFieldExpression><![CDATA[$V{Orders} + " late, " + $V{Hours} + " d"]]></textFieldExpression>
+</textField>
+<textField isBlankWhenNull="true">
+	<reportElement x="0" y="12" width="70" height="12"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"><font isBold="true"/></textElement>
+	<textFieldExpression><![CDATA["from #" + $V{FirstLate}]]></textFieldExpression>
+</textField>
+</cellContents>
+</crosstabCell>
+</crosstab>
+			</band>
+		</groupFooter>
+	</group>
+	<title>
+		<band height="94">
+			<staticText>
+				<reportElement x="0" y="0" width="555" height="20"/>
+				<textElement><font size="12" isBold="true"/></textElement>
+				<text><![CDATA[Late orders]]></text>
+			</staticText>
+			<crosstab>
+	<reportElement positionType="Float" x="0" y="24" width="555" height="60"/>
+	<crosstabDataset>
+		<dataset>
+			<incrementWhenExpression><![CDATA[$V{Amount} >= 20.0]]></incrementWhenExpression>
+			<datasetRun subDataset="lines">
+				<dataSourceExpression><![CDATA[new net.sf.jasperreports.engine.data.JRMapCollectionDataSource($P{lines})]]></dataSourceExpression>
+			</datasetRun>
+		</dataset>
+	</crosstabDataset>
+	<crosstabHeaderCell>
+		<cellContents style="Head">
+<staticText>
+	<reportElement x="0" y="0" width="90" height="24"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"><font isBold="true"/></textElement>
+	<text><![CDATA[Lines of 20 or more]]></text>
+</staticText>
+</cellContents>
+	</crosstabHeaderCell>
+	<rowGroup name="ProductRow" width="90" totalPosition="End">
+		<bucket class="java.lang.String">
+			<bucketExpression><![CDATA[$F{product}]]></bucketExpression>
+		</bucket>
+		<crosstabRowHeader>
+			<cellContents style="Head">
+<textField>
+	<reportElement x="0" y="0" width="90" height="24"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"><font isBold="true"/></textElement>
+	<textFieldExpression><![CDATA[$V{ProductRow}]]></textFieldExpression>
+</textField>
+</cellContents>
+		</crosstabRowHeader>
+		<crosstabTotalRowHeader>
+			<cellContents style="Total">
+<staticText>
+	<reportElement x="0" y="0" width="90" height="24"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"><font isBold="true"/></textElement>
+	<text><![CDATA[Total]]></text>
+</staticText>
+</cellContents>
+		</crosstabTotalRowHeader>
+	</rowGroup>
+	<columnGroup name="SizeColumn" height="24" totalPosition="End">
+		<bucket class="java.lang.String">
+			<bucketExpression><![CDATA[$F{qty} >= 10 ? "large" : "small"]]></bucketExpression>
+		</bucket>
+		<crosstabColumnHeader>
+			<cellContents style="Head">
+<textField>
+	<reportElement x="0" y="0" width="70" height="24"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"><font isBold="true"/></textElement>
+	<textFieldExpression><![CDATA[$V{SizeColumn}]]></textFieldExpression>
+</textField>
+</cellContents>
+		</crosstabColumnHeader>
+		<crosstabTotalColumnHeader>
+			<cellContents style="Total">
+<staticText>
+	<reportElement x="0" y="0" width="70" height="24"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"><font isBold="true"/></textElement>
+	<text><![CDATA[Total]]></text>
+</staticText>
+</cellContents>
+		</crosstabTotalColumnHeader>
+	</columnGroup>
+	<measure name="Amount" class="java.lang.Double" calculation="Sum">
+	<measureExpression><![CDATA[$V{Amount}]]></measureExpression>
+</measure>
+<measure name="Running" class="java.lang.Double" calculation="Highest">
+	<measureExpression><![CDATA[$V{Running}]]></measureExpression>
+</measure>
+	<crosstabCell width="70" height="24">
+<cellContents style="Data">
+<textField isBlankWhenNull="true">
+	<reportElement x="0" y="0" width="70" height="12"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"/>
+	<textFieldExpression><![CDATA["" + $V{Amount}]]></textFieldExpression>
+</textField>
+<textField isBlankWhenNull="true">
+	<reportElement x="0" y="12" width="70" height="12"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"/>
+	<textFieldExpression><![CDATA["run " + $V{Running}]]></textFieldExpression>
+</textField>
+</cellContents>
+</crosstabCell><crosstabCell width="70" height="24" rowTotalGroup="ProductRow">
+<cellContents style="Total">
+<textField isBlankWhenNull="true">
+	<reportElement x="0" y="0" width="70" height="12"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"><font isBold="true"/></textElement>
+	<textFieldExpression><![CDATA["" + $V{Amount}]]></textFieldExpression>
+</textField>
+<textField isBlankWhenNull="true">
+	<reportElement x="0" y="12" width="70" height="12"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"><font isBold="true"/></textElement>
+	<textFieldExpression><![CDATA["run " + $V{Running}]]></textFieldExpression>
+</textField>
+</cellContents>
+</crosstabCell><crosstabCell width="70" height="24" columnTotalGroup="SizeColumn">
+<cellContents style="Total">
+<textField isBlankWhenNull="true">
+	<reportElement x="0" y="0" width="70" height="12"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"><font isBold="true"/></textElement>
+	<textFieldExpression><![CDATA["" + $V{Amount}]]></textFieldExpression>
+</textField>
+<textField isBlankWhenNull="true">
+	<reportElement x="0" y="12" width="70" height="12"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"><font isBold="true"/></textElement>
+	<textFieldExpression><![CDATA["run " + $V{Running}]]></textFieldExpression>
+</textField>
+</cellContents>
+</crosstabCell><crosstabCell width="70" height="24" rowTotalGroup="ProductRow" columnTotalGroup="SizeColumn">
+<cellContents style="Grand">
+<textField isBlankWhenNull="true">
+	<reportElement x="0" y="0" width="70" height="12"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"><font isBold="true"/></textElement>
+	<textFieldExpression><![CDATA["" + $V{Amount}]]></textFieldExpression>
+</textField>
+<textField isBlankWhenNull="true">
+	<reportElement x="0" y="12" width="70" height="12"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"><font isBold="true"/></textElement>
+	<textFieldExpression><![CDATA["run " + $V{Running}]]></textFieldExpression>
+</textField>
+</cellContents>
+</crosstabCell>
+</crosstab>
+		</band>
+	</title>
+	<pageHeader>
+		<band height="20">
+			<staticText>
+	<reportElement style="Head" x="5" y="0" width="50" height="16"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"><font isBold="true"/></textElement>
+	<text><![CDATA[Order]]></text>
+</staticText>
+<staticText>
+	<reportElement style="Head" x="60" y="0" width="90" height="16"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"><font isBold="true"/></textElement>
+	<text><![CDATA[Country]]></text>
+</staticText>
+<staticText>
+	<reportElement style="Head" x="155" y="0" width="70" height="16"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"><font isBold="true"/></textElement>
+	<text><![CDATA[Freight]]></text>
+</staticText>
+<staticText>
+	<reportElement style="Head" x="230" y="0" width="70" height="16"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"><font isBold="true"/></textElement>
+	<text><![CDATA[Required]]></text>
+</staticText>
+<staticText>
+	<reportElement style="Head" x="305" y="0" width="70" height="16"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"><font isBold="true"/></textElement>
+	<text><![CDATA[Shipped]]></text>
+</staticText>
+<staticText>
+	<reportElement style="Head" x="380" y="0" width="80" height="16"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"><font isBold="true"/></textElement>
+	<text><![CDATA[Late (days)]]></text>
+</staticText>
+<staticText>
+	<reportElement style="Head" x="465" y="0" width="85" height="16"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"><font isBold="true"/></textElement>
+	<text><![CDATA[Late so far]]></text>
+</staticText>
+		</band>
+	</pageHeader>
+	<detail>
+		<band height="14">
+			<textField isBlankWhenNull="true">
+	<reportElement x="5" y="0" width="50" height="14"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"/>
+	<textFieldExpression><![CDATA[$F{id}]]></textFieldExpression>
+</textField>
+<textField isBlankWhenNull="true">
+	<reportElement x="60" y="0" width="90" height="14"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"/>
+	<textFieldExpression><![CDATA[$F{country}]]></textFieldExpression>
+</textField>
+<textField isBlankWhenNull="true" pattern="#,##0.00">
+	<reportElement x="155" y="0" width="70" height="14"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"/>
+	<textFieldExpression><![CDATA[$F{freight}]]></textFieldExpression>
+</textField>
+<textField isBlankWhenNull="true">
+	<reportElement x="230" y="0" width="70" height="14"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"/>
+	<textFieldExpression><![CDATA[$F{required}]]></textFieldExpression>
+</textField>
+<textField isBlankWhenNull="true">
+	<reportElement x="305" y="0" width="70" height="14"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"/>
+	<textFieldExpression><![CDATA[$F{shipped}]]></textFieldExpression>
+</textField>
+<textField isBlankWhenNull="true">
+	<reportElement x="380" y="0" width="80" height="14"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"/>
+	<textFieldExpression><![CDATA[$V{Late}]]></textFieldExpression>
+</textField>
+<textField isBlankWhenNull="true">
+	<reportElement x="465" y="0" width="85" height="14"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"/>
+	<textFieldExpression><![CDATA[$V{LateCount}]]></textFieldExpression>
+</textField>
+		</band>
+	</detail>
+	<summary>
+		<band height="90">
+			<staticText>
+				<reportElement x="0" y="4" width="555" height="18"/>
+				<textElement><font size="10" isBold="true"/></textElement>
+				<text><![CDATA[Late orders by country and freight range (days late, first late order)]]></text>
+			</staticText>
+			<crosstab>
+	<reportElement positionType="Float" x="0" y="24" width="555" height="60"/>
+	<crosstabDataset>
+		<dataset>
+			<incrementWhenExpression><![CDATA[$V{Late} != null]]></incrementWhenExpression>
+		</dataset>
+	</crosstabDataset>
+	<crosstabHeaderCell>
+		<cellContents style="Head">
+<staticText>
+	<reportElement x="0" y="0" width="90" height="24"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"><font isBold="true"/></textElement>
+	<text><![CDATA[Country / freight]]></text>
+</staticText>
+</cellContents>
+	</crosstabHeaderCell>
+	<rowGroup name="CountryRow" width="90" totalPosition="End">
+		<bucket class="java.lang.String">
+			<bucketExpression><![CDATA[$F{country}]]></bucketExpression>
+		</bucket>
+		<crosstabRowHeader>
+			<cellContents style="Head">
+<textField>
+	<reportElement x="0" y="0" width="90" height="24"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"><font isBold="true"/></textElement>
+	<textFieldExpression><![CDATA[$V{CountryRow}]]></textFieldExpression>
+</textField>
+</cellContents>
+		</crosstabRowHeader>
+		<crosstabTotalRowHeader>
+			<cellContents style="Total">
+<staticText>
+	<reportElement x="0" y="0" width="90" height="24"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"><font isBold="true"/></textElement>
+	<text><![CDATA[Total]]></text>
+</staticText>
+</cellContents>
+		</crosstabTotalRowHeader>
+	</rowGroup>
+	<columnGroup name="FreightColumn" height="24" totalPosition="End">
+		<bucket class="java.lang.Integer">
+			<bucketExpression><![CDATA[$F{freight}.intValue() / 100]]></bucketExpression>
+		</bucket>
+		<crosstabColumnHeader>
+			<cellContents style="Head">
+<textField>
+	<reportElement x="0" y="0" width="70" height="24"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"><font isBold="true"/></textElement>
+	<textFieldExpression><![CDATA[($V{FreightColumn} * 100) + "-" + (($V{FreightColumn} + 1) * 100)]]></textFieldExpression>
+</textField>
+</cellContents>
+		</crosstabColumnHeader>
+		<crosstabTotalColumnHeader>
+			<cellContents style="Total">
+<staticText>
+	<reportElement x="0" y="0" width="70" height="24"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"><font isBold="true"/></textElement>
+	<text><![CDATA[Total]]></text>
+</staticText>
+</cellContents>
+		</crosstabTotalColumnHeader>
+	</columnGroup>
+	<measure name="Orders" class="java.lang.Integer" calculation="Count">
+	<measureExpression><![CDATA[$F{id}]]></measureExpression>
+</measure>
+<measure name="Hours" class="java.lang.Integer" calculation="Sum">
+	<measureExpression><![CDATA[$V{Late}]]></measureExpression>
+</measure>
+<measure name="FirstLate" class="java.lang.Integer" calculation="First">
+	<measureExpression><![CDATA[$V{LateCount}]]></measureExpression>
+</measure>
+	<crosstabCell width="70" height="24">
+<cellContents style="Data">
+<textField isBlankWhenNull="true">
+	<reportElement x="0" y="0" width="70" height="12"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"/>
+	<textFieldExpression><![CDATA[$V{Orders} + " late, " + $V{Hours} + " d"]]></textFieldExpression>
+</textField>
+<textField isBlankWhenNull="true">
+	<reportElement x="0" y="12" width="70" height="12"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"/>
+	<textFieldExpression><![CDATA["from #" + $V{FirstLate}]]></textFieldExpression>
+</textField>
+</cellContents>
+</crosstabCell><crosstabCell width="70" height="24" rowTotalGroup="CountryRow">
+<cellContents style="Total">
+<textField isBlankWhenNull="true">
+	<reportElement x="0" y="0" width="70" height="12"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"><font isBold="true"/></textElement>
+	<textFieldExpression><![CDATA[$V{Orders} + " late, " + $V{Hours} + " d"]]></textFieldExpression>
+</textField>
+<textField isBlankWhenNull="true">
+	<reportElement x="0" y="12" width="70" height="12"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"><font isBold="true"/></textElement>
+	<textFieldExpression><![CDATA["from #" + $V{FirstLate}]]></textFieldExpression>
+</textField>
+</cellContents>
+</crosstabCell><crosstabCell width="70" height="24" columnTotalGroup="FreightColumn">
+<cellContents style="Total">
+<textField isBlankWhenNull="true">
+	<reportElement x="0" y="0" width="70" height="12"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"><font isBold="true"/></textElement>
+	<textFieldExpression><![CDATA[$V{Orders} + " late, " + $V{Hours} + " d"]]></textFieldExpression>
+</textField>
+<textField isBlankWhenNull="true">
+	<reportElement x="0" y="12" width="70" height="12"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"><font isBold="true"/></textElement>
+	<textFieldExpression><![CDATA["from #" + $V{FirstLate}]]></textFieldExpression>
+</textField>
+</cellContents>
+</crosstabCell><crosstabCell width="70" height="24" rowTotalGroup="CountryRow" columnTotalGroup="FreightColumn">
+<cellContents style="Grand">
+<textField isBlankWhenNull="true">
+	<reportElement x="0" y="0" width="70" height="12"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"><font isBold="true"/></textElement>
+	<textFieldExpression><![CDATA[$V{Orders} + " late, " + $V{Hours} + " d"]]></textFieldExpression>
+</textField>
+<textField isBlankWhenNull="true">
+	<reportElement x="0" y="12" width="70" height="12"/>
+	<textElement textAlignment="Center" verticalAlignment="Middle"><font isBold="true"/></textElement>
+	<textFieldExpression><![CDATA["from #" + $V{FirstLate}]]></textFieldExpression>
+</textField>
+</cellContents>
+</crosstabCell>
+</crosstab>
+		</band>
+	</summary>
+</jasperReport>

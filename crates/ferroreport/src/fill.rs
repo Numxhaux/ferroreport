@@ -661,6 +661,30 @@ fn translate(item: &mut PrintItem, dx: f32, dy: f32) {
     }
 }
 
+/// The rows of the report added to its crosstabs so far, with the report's variables as they
+/// were once each row was added, the way JasperReports adds each row to a crosstab's dataset
+/// while it fills the report (see [`Filler::take_row`]).
+#[derive(Default)]
+struct TakenRows {
+    /// Whether rows are kept for crosstabs (the report has one over its own rows).
+    on: bool,
+    /// The variables after each row, by `Filler::var_index`: row `i` of `Rows::seen`.
+    vars: Vec<Box<[Value]>>,
+    /// Where each group of the report (by index), the page and the column last started, as
+    /// the number of rows taken by then: a crosstab reset with one takes in the rows after.
+    groups: Vec<usize>,
+    page: usize,
+    column: usize,
+}
+
+/// What a crosstab over the report's rows reads: the rows and the variables taken so far.
+#[derive(Clone, Copy)]
+struct Taken<'a> {
+    records: &'a [Row<'a>],
+    rows: &'a TakenRows,
+    var_index: &'a HashMap<String, usize>,
+}
+
 struct LayoutEnv<'a> {
     fonts: &'a mut FontSet,
     images: &'a mut ImageStore,
@@ -674,9 +698,10 @@ struct LayoutEnv<'a> {
     scope: &'a dyn Scope,
     /// Chart datasets collected so far.
     charts: &'a HashMap<usize, crate::chart::DataState>,
-    /// The report being filled and its rows read so far (crosstabs over the report's data).
+    /// The report being filled and the rows its crosstabs have taken in so far (crosstabs over
+    /// the report's data).
     report: &'a Report,
-    records: &'a [Row<'a>],
+    records: Taken<'a>,
     /// The least height the band being laid out may end with (the row of a horizontal list
     /// it shares with taller ones). Only for that band, not for what is inside it.
     min_height: f32,
@@ -3024,6 +3049,9 @@ struct RecordScope<'a> {
     record: &'a Record,
     fields: &'a [Field],
     params: Option<&'a HashMap<String, Value>>,
+    /// The variables of the row's dataset as they were once the row was added to them, by
+    /// name (`None`: not known).
+    vars: Option<(&'a [Value], &'a HashMap<String, usize>)>,
     outer: &'a dyn Scope,
 }
 
@@ -3041,7 +3069,15 @@ impl Scope for RecordScope<'_> {
         }
     }
     fn variable(&self, name: &str) -> Result<Value> {
-        Err(Error::eval(format!("variable `{name}` cannot be used in crosstab buckets or measures")))
+        match self.vars {
+            Some((vars, index)) => match index.get(name).and_then(|&i| vars.get(i)) {
+                Some(v) => Ok(v.clone()),
+                // The report's own rows: what is not kept per row (`PAGE_NUMBER`) as it is now.
+                None if self.params.is_none() => self.outer.variable(name),
+                None => Err(Error::eval(format!("variable `{name}` is not declared in the crosstab's dataset"))),
+            },
+            None => Err(Error::eval(format!("variable `{name}` cannot be used in crosstab buckets or measures"))),
+        }
     }
 }
 
@@ -3166,13 +3202,15 @@ fn percentage(value: &Value, total: &Value, class: JavaType) -> Value {
 fn fill_crosstab(le: &mut LayoutEnv, ct: &CrosstabElement, el: &Element) -> Result<Arc<crate::crosstab::Filled>> {
     use crate::crosstab::{key, leaves, sizes, split_parts, Filled};
     let mut params = HashMap::new();
-    for (name, e) in &ct.parameters {
+    for (name, e) in ct.parameters.iter().filter(|(name, _)| !crate::crosstab::is_setting(name)) {
         params.insert(name.clone(), eval(e, le.scope, le.env)?);
     }
-    // The rows: a subdataset run's, or the report's own.
-    let mut own_records: Vec<Row> = Vec::new();
+    let settings = crate::crosstab::dataset_settings(ct);
+    // The rows: a subdataset run's, or those of the report it has taken in so far.
+    let mut run_records: Vec<Record> = Vec::new();
     let mut run_params = HashMap::new();
     let mut dataset_fields = Vec::new();
+    let mut run_vars: Option<RowVariables> = None;
     let sub = ct.run.is_some();
     if let Some(run) = &ct.run {
         let list = ListElement {
@@ -3203,11 +3241,38 @@ fn fill_crosstab(le: &mut LayoutEnv, ct: &CrosstabElement, el: &Element) -> Resu
         };
         // Read here rather than by a fill of their own: counted here.
         count_rows(le.images, records.len())?;
-        own_records = records.into_iter().map(Row::Owned).collect();
+        // The subdataset's variables, when the crosstab reads them.
+        if reads_variables(ct, &settings) {
+            run_vars = Some(run_variables(le, &report, &records, run_params.clone())?);
+        }
+        run_records = records;
         dataset_fields = report.fields.clone();
     }
-    let (records, fields): (&[Row], &[Field]) =
-        if sub { (&own_records, &dataset_fields) } else { (le.records, &le.report.fields) };
+    let own_records: Vec<Row> = run_records.iter().map(Row::Borrowed).collect();
+    let taken = le.records;
+    // Rows of the report: those taken in since the crosstab last started over.
+    let (records, fields, first): (&[Row], &[Field], usize) = if sub {
+        (&own_records, &dataset_fields, 0)
+    } else if taken.rows.on {
+        let end = taken.rows.vars.len().min(taken.records.len());
+        let start = match &settings.reset {
+            ResetType::Group(g) => le.report.groups.iter().position(|x| &x.name == g).map_or(0, |i| taken.rows.groups[i]),
+            ResetType::Page => taken.rows.page,
+            ResetType::Column => taken.rows.column,
+            ResetType::Report | ResetType::None => 0,
+        };
+        let start = start.min(end);
+        (&taken.records[start..end], &le.report.fields, start)
+    } else {
+        (taken.records, &le.report.fields, 0)
+    };
+    let vars_of = |i: usize| -> Option<(&[Value], &HashMap<String, usize>)> {
+        match &run_vars {
+            Some((vars, index)) => vars.get(i).map(|v| (&v[..], index)),
+            None if !sub && taken.rows.on => taken.rows.vars.get(first + i).map(|v| (&v[..], taken.var_index)),
+            None => None,
+        }
+    };
 
     let defs: Vec<VarDef> = ct
         .measures
@@ -3228,8 +3293,16 @@ fn fill_crosstab(le: &mut LayoutEnv, ct: &CrosstabElement, el: &Element) -> Resu
     let mut seen_rows = HashSet::new();
     let mut seen_columns = HashSet::new();
     let mut aggregates: HashMap<String, Vec<VarState>> = HashMap::new();
-    for record in records {
-        let scope = RecordScope { record, fields, params: if sub { Some(&run_params) } else { None }, outer: le.scope };
+    let mut any = false;
+    for (i, record) in records.iter().enumerate() {
+        let scope =
+            RecordScope { record, fields, params: if sub { Some(&run_params) } else { None }, vars: vars_of(i), outer: le.scope };
+        if let Some(w) = settings.increment_when {
+            if !condition(&eval(w, &scope, le.env)?, le.env)? {
+                continue;
+            }
+        }
+        any = true;
         let bucket = |g: &CrosstabGroup| -> Result<Value> {
             Ok(match &g.bucket {
                 Some(e) => g.class.coerce(eval(e, &scope, le.env)?),
@@ -3263,14 +3336,30 @@ fn fill_crosstab(le: &mut LayoutEnv, ct: &CrosstabElement, el: &Element) -> Resu
         }
     }
     let totals = |gs: &[CrosstabGroup]| gs.iter().map(|g| g.total_position).collect::<Vec<_>>();
-    let order = |gs: &[CrosstabGroup]| gs.iter().map(|g| g.descending).collect::<Vec<_>>();
+    // `isDataPreSorted`: buckets come in the order of the rows, not sorted (those with an
+    // `orderByExpression` still sort by it).
+    let pre_sorted = settings.pre_sorted;
+    let order =
+        |gs: &[CrosstabGroup]| gs.iter().map(|g| g.descending && !(pre_sorted && g.order_by.is_none())).collect::<Vec<_>>();
+    let arrival = |paths: &[Vec<Value>], gs: &[CrosstabGroup]| {
+        let mut first = HashMap::new();
+        if pre_sorted {
+            for (i, _) in gs.iter().enumerate().filter(|(_, g)| g.order_by.is_none()) {
+                for p in paths {
+                    let n = first.len() as i64;
+                    first.entry(key(&p[..=i])).or_insert(Value::Long(n));
+                }
+            }
+        }
+        first
+    };
+    let (row_arrival, column_arrival) = (arrival(&row_paths, &ct.row_groups), arrival(&column_paths, &ct.column_groups));
     // Like JasperReports, totals add up the values of the buckets below them in print order
     // (not the rows again), which decides how floating-point sums round.
     {
         use crate::crosstab::{prefixes, sorted_paths};
-        let natural = HashMap::new();
-        let rows_sorted = sorted_paths(&row_paths, &order(&ct.row_groups), &natural);
-        let columns_sorted = sorted_paths(&column_paths, &order(&ct.column_groups), &natural);
+        let rows_sorted = sorted_paths(&row_paths, &order(&ct.row_groups), &row_arrival);
+        let columns_sorted = sorted_paths(&column_paths, &order(&ct.column_groups), &column_arrival);
         let cell = |r: &[Value], c: &[Value]| format!("{}|{}", key(r), key(c));
         let merge_into = |target: String, parts: Vec<String>, aggregates: &mut HashMap<String, Vec<VarState>>| {
             let merged: Vec<Option<VarState>> = (0..defs.len())
@@ -3339,12 +3428,14 @@ fn fill_crosstab(le: &mut LayoutEnv, ct: &CrosstabElement, el: &Element) -> Resu
         parts: Vec::new(),
     };
     // `orderByExpression`: each bucket's sort value, computed on its totals.
-    let mut row_order = HashMap::new();
-    let mut column_order = HashMap::new();
-    for (row_axis, groups, paths) in [(true, &ct.row_groups, &row_paths), (false, &ct.column_groups, &column_paths)] {
+    let mut row_order = row_arrival.clone();
+    let mut column_order = column_arrival.clone();
+    for (row_axis, groups, paths, arrival) in
+        [(true, &ct.row_groups, &row_paths, &row_arrival), (false, &ct.column_groups, &column_paths, &column_arrival)]
+    {
         for (i, g) in groups.iter().enumerate() {
             let Some(e) = &g.order_by else { continue };
-            let sorted = crate::crosstab::sorted_paths(paths, &order(groups), &HashMap::new());
+            let sorted = crate::crosstab::sorted_paths(paths, &order(groups), arrival);
             for prefix in crate::crosstab::prefixes(&sorted, i + 1) {
                 let none: &[Value] = &[];
                 let (row, column) = if row_axis { (&prefix[..], none) } else { (none, &prefix[..]) };
@@ -3357,7 +3448,7 @@ fn fill_crosstab(le: &mut LayoutEnv, ct: &CrosstabElement, el: &Element) -> Resu
             }
         }
     }
-    if !records.is_empty() {
+    if any {
         filled.rows = leaves(&row_paths, &totals(&ct.row_groups), &order(&ct.row_groups), &row_order);
         filled.columns = leaves(&column_paths, &totals(&ct.column_groups), &order(&ct.column_groups), &column_order);
     }
@@ -3367,6 +3458,40 @@ fn fill_crosstab(le: &mut LayoutEnv, ct: &CrosstabElement, el: &Element) -> Resu
     let header_w: f32 = ct.row_groups.iter().map(|g| g.size).sum();
     filled.parts = split_parts(&filled.column_widths, header_w, ct.repeat_row_headers, el.width);
     Ok(Arc::new(filled))
+}
+
+/// Whether the buckets, measures or `incrementWhenExpression` of a crosstab read variables.
+fn reads_variables(ct: &CrosstabElement, settings: &crate::crosstab::DatasetSettings) -> bool {
+    let mut names = Vec::new();
+    let groups = ct.row_groups.iter().chain(&ct.column_groups).filter_map(|g| g.bucket.as_ref());
+    for e in groups.chain(ct.measures.iter().filter_map(|m| m.expr.as_ref())).chain(settings.increment_when) {
+        e.variables(&mut names);
+    }
+    !names.is_empty()
+}
+
+/// The variables of a dataset after each of its rows, and the index of each by name.
+type RowVariables = (Vec<Box<[Value]>>, HashMap<String, usize>);
+
+/// The variables of a crosstab's subdataset after each of its rows, by name: the rows run
+/// through the subdataset's variables and groups, with nothing printed.
+fn run_variables(
+    le: &mut LayoutEnv,
+    report: &Report,
+    records: &[Record],
+    params: HashMap<String, Value>,
+) -> Result<RowVariables> {
+    let env = EvalEnv { locale: le.env.locale, groovy: report.language == Language::Groovy, now: le.env.now };
+    // The rows were counted where they were read: going through them again counts nothing.
+    let read = le.images.rows_read;
+    le.images.rows_read = read.saturating_sub(records.len());
+    let mut filler = new_filler(report, Rows::from_slice(records, report), params, le.fonts, le.images, &env)?;
+    filler.taken.on = true;
+    filler.take_rows()?;
+    let taken = (std::mem::take(&mut filler.taken.vars), std::mem::take(&mut filler.var_index));
+    drop(filler);
+    le.images.rows_read = read;
+    Ok(taken)
 }
 
 /// Combines the aggregates of several buckets in order, the way JasperReports computes crosstab
@@ -3424,6 +3549,12 @@ fn merge_states(def: &VarDef, states: &[&VarState]) -> Option<VarState> {
                 if !s.value.is_null() && (out.value.is_null() || s.value.compare(&out.value) == Some(want)) {
                     out.value = s.value.clone();
                 }
+            }
+        }
+        // The first bucket in print order that took a row in (`JRFirstIncrementer.combine`).
+        Calculation::First => {
+            if let Some(s) = states.iter().find(|s| s.initialized) {
+                out.value = s.value.clone();
             }
         }
         Calculation::DistinctCount => {
@@ -3996,6 +4127,8 @@ struct Filler<'a> {
     /// Charts of the report and the data collected for each (by chart id).
     charts: Vec<&'a crate::chart::ChartElement>,
     chart_data: HashMap<usize, crate::chart::DataState>,
+    /// The rows added to crosstabs over the report's own rows, with their variables.
+    taken: TakenRows,
     /// Current column (multi-column reports) and where columns start on this page.
     column: u32,
     column_top: f32,
@@ -4211,6 +4344,16 @@ impl<'a> Filler<'a> {
         Ok(())
     }
 
+    /// Adds the current row, its variables just calculated, to the rows crosstabs over the
+    /// report's rows take in (JasperReports increments element datasets as it calculates the
+    /// variables of each row: `JRCalculator.calculateVariables`).
+    fn take_row(&mut self) {
+        if self.taken.on {
+            let vars = self.estimated.as_deref().unwrap_or(&self.committed);
+            self.taken.vars.push(vars.iter().map(|v| v.value.clone()).collect());
+        }
+    }
+
     /// A record already counted where its band began: the variables that just started again
     /// keep their new values instead of taking it in once more.
     fn carry_estimate(&mut self, pred: impl Fn(&ResetType) -> bool) {
@@ -4224,6 +4367,21 @@ impl<'a> Filler<'a> {
     }
 
     fn reset_where(&mut self, pred: impl Fn(&ResetType) -> bool) -> Result<()> {
+        if self.taken.on {
+            // Crosstabs reset with these start over: they take in the rows from here on.
+            let taken = self.taken.vars.len();
+            for (i, g) in self.report.groups.iter().enumerate() {
+                if pred(&ResetType::Group(g.name.clone())) {
+                    self.taken.groups[i] = taken;
+                }
+            }
+            if pred(&ResetType::Page) {
+                self.taken.page = taken;
+            }
+            if pred(&ResetType::Column) {
+                self.taken.column = taken;
+            }
+        }
         for ch in &self.charts {
             if pred(&ch.dataset.reset) {
                 self.chart_data.remove(&ch.id);
@@ -4335,7 +4493,7 @@ impl<'a> Filler<'a> {
             scope: &ctx,
             charts: &self.chart_data,
             report: self.report,
-            records: self.rows.seen(),
+            records: Taken { records: self.rows.seen(), rows: &self.taken, var_index: &self.var_index },
             min_height,
             split_tall: self.split_tall,
             fixed,
@@ -4369,7 +4527,7 @@ impl<'a> Filler<'a> {
             scope: &ctx,
             charts: &self.chart_data,
             report: self.report,
-            records: self.rows.seen(),
+            records: Taken { records: self.rows.seen(), rows: &self.taken, var_index: &self.var_index },
             min_height: 0.0,
             split_tall: self.split_tall,
             fixed: false,
@@ -5300,6 +5458,7 @@ impl<'a> Filler<'a> {
             }
             self.estimated = Some(self.calculate(&self.committed.clone())?);
             self.returned.clear();
+            self.take_row();
             self.increment_charts(|i| *i == crate::chart::Increment::Record, Values::Estimated)?;
             if r.horizontal {
                 self.print_detail_across()?;
@@ -5330,6 +5489,36 @@ impl<'a> Filler<'a> {
             self.group_footers(0, Values::Committed)?;
         }
         self.finish()
+    }
+
+    /// Reads every row and calculates the variables with each, as [`Filler::run`] does, but
+    /// prints nothing: the rows and variables a crosstab over a subdataset takes in.
+    fn take_rows(&mut self) -> Result<()> {
+        if !self.rows.advance(self.images)? {
+            return Ok(());
+        }
+        self.reset_where(|_| true)?;
+        let mut idx = 0usize;
+        loop {
+            if let Some(gi) = self.group_rupture()? {
+                if idx > 0 {
+                    let groups: Vec<String> = self.report.groups[gi..].iter().map(|g| g.name.clone()).collect();
+                    self.reset_where(|rt| matches!(rt, ResetType::Group(g) if groups.contains(g)))?;
+                }
+            }
+            self.estimated = Some(self.calculate(&self.committed.clone())?);
+            self.take_row();
+            if let Some(est) = self.estimated.take() {
+                self.committed = est;
+            }
+            idx += 1;
+            if idx % 256 == 0 {
+                check_time(self.images)?;
+            }
+            if !self.rows.advance(self.images)? {
+                return Ok(());
+            }
+        }
     }
 
     fn finish(&mut self) -> Result<()> {
@@ -5852,6 +6041,7 @@ fn new_filler<'a>(
             charts
         },
         chart_data: HashMap::new(),
+        taken: TakenRows { on: needs_all_rows(report), groups: vec![0; report.groups.len()], ..TakenRows::default() },
         column: 0,
         column_top: 0.0,
         in_column: false,
