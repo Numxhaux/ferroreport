@@ -29,7 +29,9 @@ editors/vscode/          VS Code extension for `.ferro`
 site/                    website, documentation and the visual designer (site/designer/)
 fixtures/<name>/         report.jrxml, data.json, params.json (optional), expected.json; fonts.txt
                          and fontsets.txt (--font, --font-set), jasper-extension/ (the same
-                         font sets for the reference run)
+                         font sets for the reference run), standard-fonts (its first line says
+                         why: the fixture prints text in a PDF standard font on purpose, so the
+                         PDF/UA check skips it)
 tools/compare.py         pixel comparison against JasperReports
 tools/compat.py          what changed since the previous release (pages, pixels, CSV)
 tools/compare_sheets.py  cell comparison of the Excel and CSV exports
