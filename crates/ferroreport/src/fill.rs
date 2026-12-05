@@ -476,6 +476,20 @@ struct DeferredText {
     auto: Option<Box<Auto>>,
     /// What the text is in a tagged PDF (a heading).
     tag: Option<Tag>,
+    /// A text field with style property expressions evaluated with its value: the element (see
+    /// [`later_style`]), whose background and borders are drawn then too, and which of the three
+    /// this item draws.
+    styled: Option<Box<(Element, StyledPart)>>,
+}
+
+/// What an item of a text field styled when its value is evaluated draws: the text field is
+/// three items, as one evaluated with its band is, so that exporters other than PDF find its
+/// text where they find the others.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum StyledPart {
+    Background,
+    Text,
+    Borders,
 }
 
 /// A text field with `evaluationTime="Auto"`: each variable of its expression is read at the
@@ -663,6 +677,9 @@ fn translate(item: &mut PrintItem, dx: f32, dy: f32) {
 
 struct LayoutEnv<'a> {
     fonts: &'a mut FontSet,
+    /// How each frame with style properties looked the first time, by its properties and
+    /// conditional-style variant (see `layout_elements`).
+    frame_styles: &'a mut HashMap<String, StyledParts>,
     images: &'a mut ImageStore,
     /// Last value printed by each element with isPrintRepeatedValues="false".
     repeated: &'a HashMap<usize, String>,
@@ -1691,6 +1708,59 @@ fn group_growth(
     }
 }
 
+/// Whether `el` is a text field whose value is evaluated after its band is laid out.
+fn evaluated_later(el: &Element) -> bool {
+    matches!(&el.kind, ElementKind::Text(TextElement { content: TextContent::Expression { evaluation_time, .. }, .. })
+        if !matches!(evaluation_time, EvaluationTime::Now | EvaluationTime::Band))
+}
+
+/// The style property expressions of `el` left for when its value is evaluated (see
+/// [`evaluated_later`]), already for its conditional-style variant.
+fn later_style(el: &Element) -> Option<&Expr> {
+    el.conditional.as_ref().filter(|c| c.variants.is_empty()).and_then(|c| crate::model::style_properties(c).1)
+}
+
+/// The expression with an element's style property expressions ([`crate::model::STYLE_PROPERTIES`])
+/// for conditional-style variant `variant` only (which is then variant 0).
+fn one_variant(styled: &Expr, variant: usize) -> Expr {
+    let mut out = styled.clone();
+    if let Expr::Method { target, .. } = &mut out {
+        if let Expr::Lit(Value::Json(info)) = target.as_ref() {
+            let mut info = (**info).clone();
+            info["layered"] = serde_json::Value::Array(vec![info["layered"][variant].clone()]);
+            **target = Expr::Lit(Value::Json(Arc::new(info)));
+        }
+    }
+    out
+}
+
+/// Evaluates the style property expressions of an element ([`crate::model::STYLE_PROPERTIES`])
+/// and applies their values to it, styled as its conditional-style variant `variant`. One that
+/// gives null, or that cannot be evaluated, sets nothing (the element keeps its style).
+fn apply_style_properties(
+    el: &mut Element,
+    styled: &Expr,
+    variant: usize,
+    scope: &dyn Scope,
+    env: &EvalEnv,
+    fonts: &mut FontSet,
+) {
+    let Expr::Method { target, args, .. } = styled else { return };
+    let Expr::Lit(Value::Json(info)) = target.as_ref() else { return };
+    let mut values = Vec::new();
+    for pair in args.chunks(2) {
+        if let [Expr::Lit(name), e] = pair {
+            match eval(e, scope, env) {
+                Ok(Value::Null) | Err(_) => {}
+                Ok(v) => values.push((name.to_java_string(), v.to_java_string())),
+            }
+        }
+    }
+    if !values.is_empty() {
+        crate::jrxml::apply_style_properties(el, info, variant, &values, fonts);
+    }
+}
+
 /// Moves down what floats below element `i` after it stretched, and what floats below those
 /// (JRFillElement.moveDependantElements): each keeps its designed distance to the bottom of the
 /// element above it, less what blank elements between them gave back.
@@ -1724,8 +1794,9 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
     for el in original {
         resolved.push(match &el.conditional {
             Some(c) => {
+                let (conditions, styled) = crate::model::style_properties(c);
                 let mut mask = 0;
-                for (i, cond) in c.conditions.iter().enumerate() {
+                for (i, cond) in conditions.iter().enumerate() {
                     if condition(&eval(cond, le.scope, le.env)?, le.env)? {
                         mask |= 1 << i;
                     }
@@ -1737,6 +1808,37 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                 e.forecolor = v.forecolor;
                 e.backcolor = v.backcolor;
                 e.kind = v.kind.clone();
+                // Style properties: evaluated now, or with the value of a text field evaluated
+                // later (PropertyStyleProvider: an element whose evaluation time is not Now).
+                if let Some(styled) = styled {
+                    if evaluated_later(&e) {
+                        let later = one_variant(styled, mask);
+                        e.conditional = Some(Box::new(ConditionalStyles { conditions: vec![later], variants: Vec::new() }));
+                    } else if let ElementKind::Frame { .. } = e.kind {
+                        // JasperReports keeps the first look of a frame for each style it
+                        // takes (JRFillFrame.getTemplate caches it by style, whatever its style
+                        // properties give later), in 6.20.6 and 7.1.1 alike.
+                        let key = format!("{mask}{styled:?}");
+                        match le.frame_styles.get(&key) {
+                            Some(look) => {
+                                (e.mode, e.forecolor, e.backcolor) = (look.mode, look.forecolor, look.backcolor);
+                                e.kind = look.kind.clone();
+                            }
+                            None => {
+                                apply_style_properties(&mut e, styled, mask, le.scope, le.env, le.fonts);
+                                let look = StyledParts {
+                                    mode: e.mode,
+                                    forecolor: e.forecolor,
+                                    backcolor: e.backcolor,
+                                    kind: e.kind.clone(),
+                                };
+                                le.frame_styles.insert(key, look);
+                            }
+                        }
+                    } else {
+                        apply_style_properties(&mut e, styled, mask, le.scope, le.env, le.fonts);
+                    }
+                }
                 std::borrow::Cow::Owned(e)
             }
             None => std::borrow::Cow::Borrowed(el),
@@ -2325,7 +2427,32 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
         }
         match &el.kind {
             ElementKind::Text(te) => {
-                if el.mode == Mode::Opaque {
+                // Styled when its value is evaluated: its background and borders are drawn then.
+                let later = later_style(el).is_some();
+                let styled_later = |part: StyledPart| DeferredText {
+                    what: Deferred::Text(Box::new(te.clone())),
+                    forecolor: el.forecolor,
+                    back: None,
+                    x,
+                    y,
+                    w,
+                    h,
+                    time: EvaluationTime::Now,
+                    group: None,
+                    auto: None,
+                    tag: el.tag,
+                    styled: Some(Box::new(((**el).clone(), part))),
+                };
+                let (time, group) = match &te.content {
+                    TextContent::Expression { evaluation_time, evaluation_group, .. } => {
+                        (*evaluation_time, evaluation_group.clone())
+                    }
+                    _ => (EvaluationTime::Now, None),
+                };
+                if later {
+                    let deferred = DeferredText { time, group: group.clone(), ..styled_later(StyledPart::Background) };
+                    out.items.push(Laid { item: PrintItem::Group(Vec::new()), deferred: Some(deferred) });
+                } else if el.mode == Mode::Opaque {
                     out.items.push(Laid {
                         item: PrintItem::Rect { x, y, w, h, fill: Some(el.backcolor), stroke: None, radius: 0.0, path: false },
                         deferred: None,
@@ -2344,12 +2471,6 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                         out.items.push(Laid { item, deferred: None });
                     }
                     None => {
-                        let (time, group) = match &te.content {
-                            TextContent::Expression { evaluation_time, evaluation_group, .. } => {
-                                (*evaluation_time, evaluation_group.clone())
-                            }
-                            _ => (EvaluationTime::Now, None),
-                        };
                         let placeholder = PrintText {
                             face: le.fonts.resolve(&te.style.font),
                             size: te.style.font.size,
@@ -2371,14 +2492,20 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                                 w,
                                 h,
                                 time,
-                                group,
+                                group: group.clone(),
                                 auto: None,
                                 tag: el.tag,
+                                styled: later.then(|| Box::new(((**el).clone(), StyledPart::Text))),
                             }),
                         });
                     }
                 }
-                box_items(&te.boxed, x, y, w, h, &mut out.items);
+                if later {
+                    let deferred = DeferredText { time, group, ..styled_later(StyledPart::Borders) };
+                    out.items.push(Laid { item: PrintItem::Group(Vec::new()), deferred: Some(deferred) });
+                } else {
+                    box_items(&te.boxed, x, y, w, h, &mut out.items);
+                }
             }
             ElementKind::Line { direction, pen } => {
                 let mark = open_mark(
@@ -2587,6 +2714,7 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                             group: ch.evaluation_group.clone(),
                             auto: None,
                             tag: None,
+                            styled: None,
                         }),
                     });
                 }
@@ -3541,6 +3669,7 @@ fn place_cell(
     }
     let mut cell_le = LayoutEnv {
         fonts: &mut *le.fonts,
+        frame_styles: &mut *le.frame_styles,
         images: &mut *le.images,
         repeated: le.repeated,
         first_on_page: le.first_on_page,
@@ -3941,6 +4070,8 @@ struct Pending {
 
 struct Filler<'a> {
     report: &'a Report,
+    /// See [`LayoutEnv::frame_styles`].
+    frame_styles: HashMap<String, StyledParts>,
     rows: Rows<'a>,
     params: HashMap<String, Value>,
     fonts: &'a mut FontSet,
@@ -4327,6 +4458,7 @@ impl<'a> Filler<'a> {
         }
         let mut le = LayoutEnv {
             fonts: self.fonts,
+            frame_styles: &mut self.frame_styles,
             images: self.images,
             repeated: &self.repeated,
             first_on_page: !self.page_has_content,
@@ -4361,6 +4493,7 @@ impl<'a> Filler<'a> {
         };
         let mut le = LayoutEnv {
             fonts: self.fonts,
+            frame_styles: &mut self.frame_styles,
             images: self.images,
             repeated: &self.repeated,
             first_on_page: !self.page_has_content,
@@ -4408,6 +4541,10 @@ impl<'a> Filler<'a> {
             if let TextContent::Expression { expr, pattern_expr, .. } = &te.content {
                 expr.iter().chain(pattern_expr.iter()).for_each(|e| e.variables(&mut names));
             }
+        }
+        // And what its style property expressions read.
+        if let Some(Expr::Method { args, .. }) = d.styled.as_deref().and_then(|(el, _)| later_style(el)) {
+            args.iter().for_each(|e| e.variables(&mut names));
         }
         let mut waits: Vec<(EvaluationTime, Option<String>, Vec<usize>)> = Vec::new();
         for name in names {
@@ -5102,6 +5239,47 @@ impl<'a> Filler<'a> {
             };
             let d = &p.text;
             let item = match &d.what {
+                Deferred::Text(_) if d.styled.is_some() => {
+                    let (mut el, part) = d.styled.as_deref().cloned().unwrap_or_else(|| unreachable!());
+                    if let Some(styled) = later_style(&el).cloned() {
+                        apply_style_properties(&mut el, &styled, 0, &ctx, self.env, self.fonts);
+                    }
+                    let ElementKind::Text(te) = &el.kind else { unreachable!("a deferred text is a text element") };
+                    let back = (el.mode == Mode::Opaque).then_some(el.backcolor);
+                    match part {
+                        StyledPart::Background => match back {
+                            Some(fill) => PrintItem::Rect {
+                                x: d.x,
+                                y: d.y,
+                                w: d.w,
+                                h: d.h,
+                                fill: Some(fill),
+                                stroke: None,
+                                radius: 0.0,
+                                path: false,
+                            },
+                            None => PrintItem::Group(Vec::new()),
+                        },
+                        StyledPart::Text => {
+                            let value = text_value_full(&te.content, &ctx, self.env)?;
+                            if self.images.skip_cells && te.field.is_none() {
+                                text_item(self.fonts, te, el.forecolor, d.x, d.y, d.w, d.h, &value.text, true).0
+                            } else {
+                                let (item, printed) =
+                                    text_item_with_cell(self.fonts, te, el.forecolor, d.x, d.y, d.w, d.h, &value.text);
+                                tagged(
+                                    cell_item(self.fonts, te, el.forecolor, back, d.x, d.y, d.w, d.h, &value, item, printed),
+                                    d.tag,
+                                )
+                            }
+                        }
+                        StyledPart::Borders => {
+                            let mut lines = Vec::new();
+                            box_items(&te.boxed, d.x, d.y, d.w, d.h, &mut lines);
+                            PrintItem::Group(lines.into_iter().map(|l| l.item).collect())
+                        }
+                    }
+                }
                 Deferred::Text(te) => {
                     let value = text_value_full(&te.content, &ctx, self.env)?;
                     if self.images.skip_cells && te.field.is_none() {
@@ -5788,6 +5966,7 @@ fn new_filler<'a>(
     let committed = vec![VarState::default(); defs.len()];
     Ok(Filler {
         report,
+        frame_styles: HashMap::new(),
         rows,
         params,
         fonts,

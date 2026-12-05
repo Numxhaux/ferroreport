@@ -6,6 +6,35 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 
 ## Unreleased
 
+- Style properties (`net.sf.jasperreports.style.*`) on elements, fixed (`<property>`) and with
+  an expression (`<propertyExpression>`, inside `<reportElement>` in JRXML 6, in `<element>` in
+  JRXML 7 and `.ferro`), style the printed element over its own attributes, its style and its
+  conditional styles, as JasperReports' `PropertyStyleProvider` does: `mode`, `backcolor`,
+  `forecolor` (borders and pens without a color of their own follow it), `radius`,
+  `scaleImage`, `hTextAlign`, `vTextAlign`, `hImageAlign`, `vImageAlign` (and `hAlign`,
+  `vAlign` in JRXML 6, which 7 no longer reads), `rotation`, `markup`, `pattern`,
+  `isBlankWhenNull`, the font (`fontName`, `fontSize`, `isBold`, `isItalic`, `isUnderline`,
+  `isStrikeThrough`, `pdfFontName`), `pen.*`, `box.padding` and the side paddings, `box.pen.*`
+  and the side pens, and `paragraph.lineSpacing`, `lineSpacingSize`, `firstLineIndent`,
+  `leftIndent`, `rightIndent` and `tabStopWidth`. An expression is evaluated when the element is
+  filled, with the value of a text field whose `evaluationTime` is not `Now` (background and
+  borders included); a frame keeps the look it had the first time, as in JasperReports 6.20.6
+  and 7.1.1. Not applied: `fill`, `pdfEncoding`, `isPdfEmbedded`, `paragraph.spacingBefore` and
+  `spacingAfter`, which change nothing ferroreport draws. JasperReports' `crosstabs/OrdersReport`
+  sample, whose cells color themselves by their number of orders, now comes out the same as in
+  JasperReports 6.20.6 (it differed in 19.2% of its page). Fixture 77 (#113).
+- Expressions: `new java.awt.Color(r, g, b)` (and with alpha, an RGB number or float
+  components), `Color.RED` and the other named colors, and `JRColorUtil.getColorHexa`,
+  `getCssColor` and `getColor`; a color is its `#RRGGBB` text.
+- `doctor` names an element `<propertyExpression>` whose value is not used: one for a property
+  ferroreport reads only when fixed (`net.sf.jasperreports.export.pdf.field.*`,
+  `text.truncate.*`, `print.keep.full.text`, `export.accessibility.tag`), and a style property
+  expression it cannot read (left out, where before any element property expression was
+  ignored without a word).
+- `.ferro` templates write an element's properties before its pen and paragraph, as JRXML 7
+  does, so a rectangle with properties and a pen reads back the same after a round trip through
+  JRXML.
+
 - Number patterns support scientific and engineering notation (`0.###E0`, `00.##E0`,
   `##0.#####E0`), with HALF_EVEN rounding and locale exponent separators, including
   `e` for en_AU and en_SI and `×10^` for en_SE (#215).

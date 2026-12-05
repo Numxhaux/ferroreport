@@ -226,6 +226,18 @@ impl PenProps {
     fn over(&self, base: &PenProps) -> PenProps {
         PenProps { width: self.width.or(base.width), color: self.color.or(base.color), style: self.style.or(base.style) }
     }
+    /// Sets `lineWidth`, `lineStyle` or `lineColor` from a style property's value.
+    fn set(&mut self, attr: &str, value: &str) {
+        match attr {
+            "lineWidth" => self.width = property_float(value).or(self.width),
+            "lineStyle" => self.style = line_style(value).or(self.style),
+            "lineColor" => self.color = property_color(value).or(self.color),
+            _ => {}
+        }
+    }
+    fn is_set(&self) -> bool {
+        self.width.is_some() || self.color.is_some() || self.style.is_some()
+    }
     fn resolve(&self, default_width: f32, default_color: Color) -> Pen {
         Pen {
             width: self.width.unwrap_or(default_width),
@@ -267,6 +279,63 @@ struct StyleProps {
     /// box pen, top, left, bottom, right
     box_pens: [PenProps; 5],
     graphic_pen: PenProps,
+    /// Set only by style properties (`net.sf.jasperreports.style.*`), which take precedence over
+    /// the element's own attributes for them.
+    rotation: Option<Rotation>,
+    markup: Option<String>,
+    scale_image: Option<String>,
+    image_halign: Option<HAlign>,
+    image_valign: Option<VAlign>,
+}
+
+/// The prefix of the element properties that style it (`PropertyStyleProvider`).
+const STYLE_PROPERTY_PREFIX: &str = "net.sf.jasperreports.style.";
+
+/// Element properties ferroreport reads only as fixed `<property>`s: a `<propertyExpression>` of
+/// one of these names is reported, since its value is not used.
+const FIXED_ELEMENT_PROPERTIES: &[&str] = &[
+    "net.sf.jasperreports.export.accessibility.tag",
+    "net.sf.jasperreports.text.truncate.at.char",
+    "net.sf.jasperreports.text.truncate.suffix",
+    "net.sf.jasperreports.print.keep.full.text",
+    "net.sf.jasperreports.export.pdf.field.",
+];
+
+/// A color as `JRColorUtil.getColor` reads a style property: `#` and hexadecimal digits, a
+/// decimal number, `rgb(...)`/`rgba(...)` or a color name.
+pub(crate) fn property_color(v: &str) -> Option<Color> {
+    if v.trim().is_empty() {
+        return None;
+    }
+    let rgb = |n: u32| Color { r: (n >> 16) as u8, g: (n >> 8) as u8, b: n as u8 };
+    if let Some(hex) = v.strip_prefix('#') {
+        // Integer.parseInt(hex, 16): the low 24 bits are the color.
+        return i32::from_str_radix(hex, 16).ok().map(|n| rgb(n as u32));
+    }
+    if v.starts_with(|c: char| c.is_ascii_digit()) {
+        return v.parse::<i32>().ok().map(|n| rgb(n as u32));
+    }
+    parse_color(v)
+}
+
+/// `Float.valueOf`: surrounding spaces and a type suffix are allowed.
+fn property_float(v: &str) -> Option<f32> {
+    v.trim().trim_end_matches(['f', 'F', 'd', 'D']).parse::<f32>().ok().filter(|f| f.is_finite())
+}
+
+/// `Integer.valueOf`.
+fn property_int(v: &str) -> Option<i32> {
+    v.parse::<i32>().ok()
+}
+
+fn line_style(v: &str) -> Option<LineStyle> {
+    Some(match v {
+        "Solid" => LineStyle::Solid,
+        "Dashed" => LineStyle::Dashed,
+        "Dotted" => LineStyle::Dotted,
+        "Double" => LineStyle::Double,
+        _ => return None,
+    })
 }
 
 macro_rules! layer {
@@ -302,13 +371,194 @@ impl StyleProps {
             tab_stops,
             pattern,
             blank_when_null,
-            radius
+            radius,
+            rotation,
+            markup,
+            scale_image,
+            image_halign,
+            image_valign
         );
         for i in 0..5 {
             out.padding[i] = self.padding[i].or(base.padding[i]);
             out.box_pens[i] = self.box_pens[i].over(&base.box_pens[i]);
         }
         out.graphic_pen = self.graphic_pen.over(&base.graphic_pen);
+        out
+    }
+
+    /// Sets what the style property `net.sf.jasperreports.style.<name>` with `value` sets, as
+    /// JasperReports' `PropertyStyleProvider` reads it (6.20.6 and 7.1.1): enumeration values
+    /// by their exact names, numbers as `Integer.valueOf` or `Float.valueOf` take them. A value
+    /// JasperReports would not take changes nothing. `hAlign` and `vAlign`, which set both the
+    /// text and the image alignment, are read in JRXML 6 (`v6`) only: 7 dropped them.
+    /// `fill`, `pdfEncoding`, `isPdfEmbedded`, `paragraph.spacingBefore` and
+    /// `paragraph.spacingAfter` change nothing in ferroreport's output.
+    fn style_property(&mut self, name: &str, value: &str, v6: bool) {
+        let halign = |v: &str| match v {
+            "Left" => Some(HAlign::Left),
+            "Center" => Some(HAlign::Center),
+            "Right" => Some(HAlign::Right),
+            "Justified" => Some(HAlign::Justified),
+            _ => None,
+        };
+        let valign = |v: &str| match v {
+            "Top" => Some(VAlign::Top),
+            "Middle" => Some(VAlign::Middle),
+            "Bottom" => Some(VAlign::Bottom),
+            // A justified vertical text alignment is drawn at the top.
+            "Justified" => Some(VAlign::Top),
+            _ => None,
+        };
+        let image_h = |v: &str| halign(v).filter(|a| *a != HAlign::Justified);
+        let image_v = |v: &str| valign(v).filter(|_| v != "Justified");
+        fn set<T>(slot: &mut Option<T>, v: Option<T>) {
+            if v.is_some() {
+                *slot = v;
+            }
+        }
+        // box.pen.lineWidth, box.left.pen.lineColor...
+        if let Some(rest) = name.strip_prefix("box.") {
+            if let Some((side, attr)) = rest.split_once(".pen.").or_else(|| rest.strip_prefix("pen.").map(|a| ("", a))) {
+                let i = match side {
+                    "" => 0,
+                    "top" => 1,
+                    "left" => 2,
+                    "bottom" => 3,
+                    "right" => 4,
+                    _ => return,
+                };
+                self.box_pens[i].set(attr, value);
+                return;
+            }
+        }
+        match name {
+            "mode" => {
+                set(
+                    &mut self.mode,
+                    match value {
+                        "Opaque" => Some(Mode::Opaque),
+                        "Transparent" => Some(Mode::Transparent),
+                        _ => None,
+                    },
+                );
+            }
+            "backcolor" => set(&mut self.backcolor, property_color(value)),
+            "forecolor" => set(&mut self.forecolor, property_color(value)),
+            "radius" => set(&mut self.radius, property_int(value).map(|r| r as f32)),
+            "scaleImage" if matches!(value, "Clip" | "FillFrame" | "RetainShape" | "RealHeight" | "RealSize") => {
+                self.scale_image = Some(value.to_string());
+            }
+            "hAlign" if v6 => {
+                set(&mut self.halign, halign(value));
+                set(&mut self.image_halign, image_h(value));
+            }
+            "hTextAlign" => set(&mut self.halign, halign(value)),
+            "hImageAlign" => set(&mut self.image_halign, image_h(value)),
+            "vAlign" if v6 => {
+                set(&mut self.valign, valign(value));
+                set(&mut self.image_valign, image_v(value));
+            }
+            "vTextAlign" => set(&mut self.valign, valign(value)),
+            "vImageAlign" => set(&mut self.image_valign, image_v(value)),
+            "rotation" => set(
+                &mut self.rotation,
+                match value {
+                    "None" => Some(Rotation::None),
+                    "Left" => Some(Rotation::Left),
+                    "Right" => Some(Rotation::Right),
+                    "UpsideDown" => Some(Rotation::UpsideDown),
+                    _ => None,
+                },
+            ),
+            "markup" => self.markup = Some(value.to_string()),
+            "pattern" => self.pattern = Some(value.to_string()),
+            "isBlankWhenNull" => self.blank_when_null = Some(value.eq_ignore_ascii_case("true")),
+            "fontName" => self.font_name = Some(value.to_string()),
+            "fontSize" => set(&mut self.font_size, property_float(value)),
+            "isBold" => self.bold = Some(value.eq_ignore_ascii_case("true")),
+            "isItalic" => self.italic = Some(value.eq_ignore_ascii_case("true")),
+            "isUnderline" => self.underline = Some(value.eq_ignore_ascii_case("true")),
+            "isStrikeThrough" => self.strike = Some(value.eq_ignore_ascii_case("true")),
+            "pdfFontName" => self.pdf_font_name = Some(value.to_string()),
+            "pen.lineWidth" | "pen.lineStyle" | "pen.lineColor" => self.graphic_pen.set(&name[4..], value),
+            "box.padding" => set(&mut self.padding[0], property_int(value).map(|p| p as f32)),
+            "box.topPadding" => set(&mut self.padding[1], property_int(value).map(|p| p as f32)),
+            "box.leftPadding" => set(&mut self.padding[2], property_int(value).map(|p| p as f32)),
+            "box.bottomPadding" => set(&mut self.padding[3], property_int(value).map(|p| p as f32)),
+            "box.rightPadding" => set(&mut self.padding[4], property_int(value).map(|p| p as f32)),
+            "paragraph.lineSpacing" if matches!(value, "Single" | "1_1_2" | "Double" | "AtLeast" | "Fixed" | "Proportional") => {
+                self.line_spacing = Some(value.to_string());
+            }
+            "paragraph.lineSpacingSize" => set(&mut self.line_spacing_size, property_float(value)),
+            "paragraph.firstLineIndent" => set(&mut self.first_line_indent, property_int(value)),
+            "paragraph.leftIndent" => set(&mut self.left_indent, property_int(value)),
+            "paragraph.rightIndent" => set(&mut self.right_indent, property_int(value)),
+            _ => {}
+        }
+    }
+
+    /// The style properties among `properties` (full names, values), in the order given: a
+    /// later one of the same name wins. `tabStopWidth` takes the value of `spacingAfter`, as
+    /// JasperReports 6.20.6 and 7.1.1 do (and is not set without one).
+    fn from_style_properties<'a>(properties: impl IntoIterator<Item = (&'a str, &'a str)>, v6: bool) -> StyleProps {
+        let mut out = StyleProps::default();
+        let mut tab_stop_width = false;
+        let mut spacing_after = None;
+        for (name, value) in properties {
+            let Some(name) = name.strip_prefix(STYLE_PROPERTY_PREFIX) else { continue };
+            match name {
+                "paragraph.tabStopWidth" => tab_stop_width = true,
+                "paragraph.spacingAfter" => spacing_after = Some(value),
+                _ => out.style_property(name, value, v6),
+            }
+        }
+        if tab_stop_width {
+            if let Some(w) = spacing_after.and_then(property_int) {
+                out.tab_stop_width = Some(w);
+            }
+        }
+        out
+    }
+
+    /// Whether these properties set anything of the box (padding, borders).
+    fn sets_box(&self) -> bool {
+        self.padding.iter().any(Option::is_some) || self.box_pens.iter().any(PenProps::is_set)
+    }
+
+    /// The parts of the properties that style properties set over without replacing them all:
+    /// the box, the pen of a graphic element and the line spacing (as JSON).
+    fn layered_json(&self) -> serde_json::Value {
+        let pen = |p: &PenProps| {
+            serde_json::json!([
+                p.width,
+                p.color.map(|c| format!("#{:02X}{:02X}{:02X}", c.r, c.g, c.b)),
+                p.style.map(|s| format!("{s:?}"))
+            ])
+        };
+        serde_json::json!({
+            "padding": self.padding,
+            "pens": self.box_pens.iter().map(pen).collect::<Vec<_>>(),
+            "pen": pen(&self.graphic_pen),
+            "lineSpacing": self.line_spacing,
+            "lineSpacingSize": self.line_spacing_size,
+        })
+    }
+
+    /// The properties [`Self::layered_json`] wrote.
+    fn from_layered_json(v: &serde_json::Value) -> StyleProps {
+        let pen = |p: &serde_json::Value| PenProps {
+            width: p.get(0).and_then(serde_json::Value::as_f64).map(|w| w as f32),
+            color: p.get(1).and_then(serde_json::Value::as_str).and_then(parse_color),
+            style: p.get(2).and_then(serde_json::Value::as_str).and_then(line_style),
+        };
+        let mut out = StyleProps::default();
+        for i in 0..5 {
+            out.padding[i] = v["padding"].get(i).and_then(serde_json::Value::as_f64).map(|p| p as f32);
+            out.box_pens[i] = pen(&v["pens"][i]);
+        }
+        out.graphic_pen = pen(&v["pen"]);
+        out.line_spacing = v["lineSpacing"].as_str().map(str::to_string);
+        out.line_spacing_size = v["lineSpacingSize"].as_f64().map(|s| s as f32);
         out
     }
 
@@ -472,6 +722,156 @@ impl StyleProps {
             bottom: side(3),
             right: side(4),
         }
+    }
+}
+
+/// The expression that carries an element's style property expressions (see
+/// [`STYLE_PROPERTIES`]): `layered` holds, for each conditional-style variant, what they set over
+/// ([`StyleProps::layered_json`]).
+fn style_properties_expr(v6: bool, layered: Vec<serde_json::Value>, dynamic: Vec<(String, Expr)>) -> Expr {
+    // Whether the template is JRXML 6 only matters for hAlign and vAlign: a template and its
+    // JRXML 7 conversion read the same otherwise.
+    let aligns = dynamic.iter().any(|(name, _)| name.ends_with(".hAlign") || name.ends_with(".vAlign"));
+    let info = if v6 && aligns {
+        serde_json::json!({ "v6": true, "layered": layered })
+    } else {
+        serde_json::json!({ "layered": layered })
+    };
+    Expr::Method {
+        target: Box::new(Expr::Lit(crate::value::Value::Json(std::sync::Arc::new(info)))),
+        name: STYLE_PROPERTIES.into(),
+        args: dynamic.into_iter().flat_map(|(name, e)| [Expr::Lit(crate::value::Value::str(name)), e]).collect(),
+        safe: false,
+        property: false,
+    }
+}
+
+/// Applies the values of an element's style property expressions (name, value: those that are
+/// not null) to `el`, the element styled as its conditional-style variant `variant`; `info` is
+/// what [`style_properties_expr`] put in their expression. They go over everything else, as
+/// fixed style properties do in the parser.
+pub(crate) fn apply_style_properties(
+    el: &mut Element,
+    info: &serde_json::Value,
+    variant: usize,
+    values: &[(String, String)],
+    fonts: &mut crate::fonts::FontSet,
+) {
+    let v6 = info["v6"].as_bool().unwrap_or(false);
+    let p = StyleProps::from_style_properties(values.iter().map(|(n, v)| (n.as_str(), v.as_str())), v6);
+    let under = StyleProps::from_layered_json(&info["layered"][variant]);
+    if let Some(m) = p.mode {
+        el.mode = m;
+    }
+    if let Some(c) = p.backcolor {
+        el.backcolor = c;
+    }
+    if let Some(c) = p.forecolor {
+        el.forecolor = c;
+    }
+    let merged = p.over(&under);
+    let forecolor = el.forecolor;
+    // Pens without a color of their own take the forecolor.
+    let boxed = (p.forecolor.is_some() || p.sets_box()).then(|| merged.box_style(forecolor));
+    let pen = (p.forecolor.is_some() || p.graphic_pen.is_set()).then(|| merged.graphic_pen.resolve(1.0, forecolor));
+    match &mut el.kind {
+        ElementKind::Text(te) => {
+            let fingerprint = crate::paragraph::fingerprint(te);
+            let paragraph = fonts.paragraph(te);
+            let font = &mut te.style.font;
+            if let Some(v) = &p.font_name {
+                font.name = v.clone();
+            }
+            if let Some(v) = &p.pdf_font_name {
+                font.pdf_font = Some(v.clone());
+            }
+            if let Some(v) = p.font_size {
+                font.size = v;
+            }
+            font.bold = p.bold.unwrap_or(font.bold);
+            font.italic = p.italic.unwrap_or(font.italic);
+            font.underline = p.underline.unwrap_or(font.underline);
+            font.strike = p.strike.unwrap_or(font.strike);
+            te.style.halign = p.halign.unwrap_or(te.style.halign);
+            te.style.valign = p.valign.unwrap_or(te.style.valign);
+            te.style.rotation = p.rotation.unwrap_or(te.style.rotation);
+            if p.line_spacing.is_some() || p.line_spacing_size.is_some() {
+                te.style.line_spacing = merged.line_spacing();
+            }
+            if let Some(m) = &p.markup {
+                te.markup = match m.as_str() {
+                    "styled" => crate::rich::Markup::Styled,
+                    "html" => crate::rich::Markup::Html,
+                    "rtf" => crate::rich::Markup::Rtf,
+                    _ => crate::rich::Markup::None,
+                };
+            }
+            if let TextContent::Expression { pattern, blank_when_null, .. } = &mut te.content {
+                if let Some(v) = &p.pattern {
+                    *pattern = Some(v.clone());
+                }
+                *blank_when_null = p.blank_when_null.unwrap_or(*blank_when_null);
+            }
+            if let Some(b) = boxed {
+                te.boxed = b;
+            }
+            // The paragraph settings are found by the text element's fingerprint, which the
+            // changes above may have changed.
+            if p.first_line_indent.is_some() || p.left_indent.is_some() || p.right_indent.is_some() || p.tab_stop_width.is_some()
+            {
+                let mut par = paragraph.map(|a| (*a).clone()).unwrap_or_default();
+                par.first_line_indent = p.first_line_indent.unwrap_or(par.first_line_indent);
+                par.left_indent = p.left_indent.unwrap_or(par.left_indent);
+                par.right_indent = p.right_indent.unwrap_or(par.right_indent);
+                par.tab_stop_width = p.tab_stop_width.filter(|w| *w > 0).unwrap_or(par.tab_stop_width);
+                fonts.set_paragraph(te, std::sync::Arc::new(par));
+            } else if let Some(par) = paragraph.filter(|_| crate::paragraph::fingerprint(te) != fingerprint) {
+                fonts.set_paragraph(te, par);
+            }
+        }
+        ElementKind::Frame { boxed: b, .. } => {
+            if let Some(boxed) = boxed {
+                *b = boxed;
+            }
+        }
+        ElementKind::Image(img) => {
+            if let Some(s) = &p.scale_image {
+                img.real = match s.as_str() {
+                    "RealHeight" => Some(RealImage::Height),
+                    "RealSize" => Some(RealImage::Size),
+                    _ => None,
+                };
+                img.scale = match s.as_str() {
+                    "Clip" => ScaleImage::Clip,
+                    "FillFrame" => ScaleImage::FillFrame,
+                    _ => ScaleImage::RetainShape,
+                };
+            }
+            img.halign = p.image_halign.unwrap_or(img.halign);
+            img.valign = p.image_valign.unwrap_or(img.valign);
+            if let Some(boxed) = boxed {
+                img.boxed = boxed;
+            }
+        }
+        ElementKind::Barcode(b) => {
+            if let Some(boxed) = boxed {
+                b.boxed = boxed;
+            }
+        }
+        ElementKind::Line { pen: old, .. } | ElementKind::Ellipse { pen: old } => {
+            if let Some(pen) = pen {
+                *old = pen;
+            }
+        }
+        ElementKind::Rectangle { radius, pen: old } => {
+            if let Some(r) = p.radius {
+                *radius = r;
+            }
+            if let Some(pen) = pen {
+                *old = pen;
+            }
+        }
+        _ => {}
     }
 }
 
@@ -2009,6 +2409,11 @@ impl Parser {
         if let Some(pen) = n.child("graphicElement").and_then(|g| g.child("pen")).or_else(|| n.child("pen")) {
             own.graphic_pen = PenProps::read(pen);
         }
+        // Style properties (`net.sf.jasperreports.style.*`) go over everything else that styles
+        // the element: fixed ones here, those with an expression when it is filled.
+        let v6 = n.name != "element";
+        let (fixed, dynamic) = self.style_properties(re, v6);
+        let own = fixed.over(&own);
         let parts = self.styled_parts(n, kind, &own.over(&base))?;
 
         // Conditional styles of the element's style (or of the default style): one variant per
@@ -2020,10 +2425,11 @@ impl Parser {
             .into_iter()
             .take(MAX_CONDITIONAL_STYLES)
             .collect();
-        let conditional = if conds.is_empty() {
-            None
-        } else {
-            let mut variants = Vec::with_capacity(1 << conds.len());
+        let mut variants = Vec::new();
+        // What the style property expressions set over, for each variant.
+        let mut layered = Vec::new();
+        if !conds.is_empty() {
+            variants.reserve(1 << conds.len());
             for mask in 0..(1usize << conds.len()) {
                 let mut props = base.clone();
                 for (i, (_, cprops)) in conds.iter().enumerate() {
@@ -2031,10 +2437,21 @@ impl Parser {
                         props = cprops.over(&props);
                     }
                 }
-                variants.push(self.styled_parts(n, kind, &own.over(&props))?);
+                let props = own.over(&props);
+                if !dynamic.is_empty() {
+                    layered.push(props.layered_json());
+                }
+                variants.push(self.styled_parts(n, kind, &props)?);
             }
-            Some(Box::new(ConditionalStyles { conditions: conds.into_iter().map(|(e, _)| e).collect(), variants }))
-        };
+        } else if !dynamic.is_empty() {
+            layered.push(own.over(&base).layered_json());
+            variants.push(parts.clone());
+        }
+        let mut conditions: Vec<Expr> = conds.into_iter().map(|(e, _)| e).collect();
+        if !dynamic.is_empty() {
+            conditions.push(style_properties_expr(v6, layered, dynamic));
+        }
+        let conditional = (!variants.is_empty()).then(|| Box::new(ConditionalStyles { conditions, variants }));
 
         Ok(Element {
             tag: re
@@ -2078,6 +2495,48 @@ impl Parser {
             link: self.hyperlink(n)?,
             kind: parts.kind,
         })
+    }
+
+    /// The style properties of an element (`net.sf.jasperreports.style.*`, on `<reportElement>`
+    /// in JRXML 6, on `<element>` in 7): the fixed ones, read, and those with an expression,
+    /// which win over a fixed one of the same name. An expression that cannot be read is
+    /// reported and left out, as is an expression for a property ferroreport reads only as a
+    /// fixed one.
+    fn style_properties(&mut self, re: &Node, v6: bool) -> (StyleProps, Vec<(String, Expr)>) {
+        let mut dynamic: Vec<(String, Expr)> = Vec::new();
+        let mut expressions = Vec::new();
+        for p in re.children_named("propertyExpression") {
+            let Some(name) = p.attr("name") else { continue };
+            if name.starts_with(STYLE_PROPERTY_PREFIX) {
+                expressions.push(name.to_string());
+                match self.expr(&p.text) {
+                    Ok(Some(e)) => dynamic.push((name.to_string(), e)),
+                    // No expression: the property is null, which sets nothing.
+                    Ok(None) => {}
+                    Err(e) => self.warn(format!("property expression `{name}` is left out: {e}")),
+                }
+            } else if FIXED_ELEMENT_PROPERTIES.iter().any(|f| if f.ends_with('.') { name.starts_with(f) } else { name == *f }) {
+                self.warn(format!(
+                    "property expression `{name}` is not evaluated: ferroreport reads this property only from a fixed <property>"
+                ));
+            }
+        }
+        let fixed: Vec<(&str, String)> = re
+            .children_named("property")
+            .filter_map(|p| {
+                let name = p.attr("name")?;
+                let value = p.attr("value").map(str::to_string).unwrap_or_else(|| p.text.clone());
+                (name.starts_with(STYLE_PROPERTY_PREFIX) && !expressions.iter().any(|e| e == name)).then_some((name, value))
+            })
+            .collect();
+        (StyleProps::from_style_properties(fixed.iter().map(|(n, v)| (*n, v.as_str())), v6), dynamic)
+    }
+
+    /// Adds a warning once.
+    fn warn(&mut self, warning: String) {
+        if !self.warnings.contains(&warning) {
+            self.warnings.push(warning);
+        }
     }
 
     /// The link, anchor and bookmark of an element: attributes and expressions of the element
@@ -2125,12 +2584,14 @@ impl Parser {
                     strike: props.strike.unwrap_or(false),
                     pdf_font: props.pdf_font_name.clone(),
                 };
-                let rotation = match n.child("textElement").and_then(|t| t.attr("rotation")).or_else(|| n.attr("rotation")) {
-                    Some("Left") => Rotation::Left,
-                    Some("Right") => Rotation::Right,
-                    Some("UpsideDown") => Rotation::UpsideDown,
-                    _ => Rotation::None,
-                };
+                let rotation = props.rotation.unwrap_or_else(|| {
+                    match n.child("textElement").and_then(|t| t.attr("rotation")).or_else(|| n.attr("rotation")) {
+                        Some("Left") => Rotation::Left,
+                        Some("Right") => Rotation::Right,
+                        Some("UpsideDown") => Rotation::UpsideDown,
+                        _ => Rotation::None,
+                    }
+                });
                 let style = TextStyle {
                     font,
                     halign: props.halign.unwrap_or(HAlign::Left),
@@ -2139,7 +2600,11 @@ impl Parser {
                     rotation,
                 };
                 let te_node = n.child("textElement");
-                let markup = match attr(n, &["markup"]).or_else(|| te_node.and_then(|t| t.attr("markup"))) {
+                let markup = match props
+                    .markup
+                    .as_deref()
+                    .or_else(|| attr(n, &["markup"]).or_else(|| te_node.and_then(|t| t.attr("markup"))))
+                {
                     Some("styled") => crate::rich::Markup::Styled,
                     Some("html") => crate::rich::Markup::Html,
                     Some("rtf") => crate::rich::Markup::Rtf,
@@ -2315,12 +2780,13 @@ impl Parser {
                 // RealHeight and RealSize print as RetainShape in an element sized from the
                 // picture (not for lazy images, which JasperReports does not load to fill).
                 let lazy = attr(n, &["isLazy", "lazy"]).is_some_and(|v| v == "true");
-                let real = match attr(n, &["scaleImage"]) {
+                let scale_image = props.scale_image.as_deref().or_else(|| attr(n, &["scaleImage"]));
+                let real = match scale_image {
                     Some("RealHeight") if !lazy => Some(crate::model::RealImage::Height),
                     Some("RealSize") if !lazy => Some(crate::model::RealImage::Size),
                     _ => None,
                 };
-                let scale = match attr(n, &["scaleImage"]) {
+                let scale = match scale_image {
                     Some("Clip") => ScaleImage::Clip,
                     Some("FillFrame") => ScaleImage::FillFrame,
                     Some("RetainShape" | "RealHeight" | "RealSize") | None => ScaleImage::RetainShape,
@@ -2329,16 +2795,20 @@ impl Parser {
                         ScaleImage::RetainShape
                     }
                 };
-                let halign = match attr(n, &["hImageAlign", "hAlign", "horizontalImageAlign", "horizontalAlignment"]) {
-                    Some("Center") => HAlign::Center,
-                    Some("Right") => HAlign::Right,
-                    _ => HAlign::Left,
-                };
-                let valign = match attr(n, &["vImageAlign", "vAlign", "verticalImageAlign", "verticalAlignment"]) {
-                    Some("Middle") => VAlign::Middle,
-                    Some("Bottom") => VAlign::Bottom,
-                    _ => VAlign::Top,
-                };
+                let halign = props.image_halign.unwrap_or_else(|| {
+                    match attr(n, &["hImageAlign", "hAlign", "horizontalImageAlign", "horizontalAlignment"]) {
+                        Some("Center") => HAlign::Center,
+                        Some("Right") => HAlign::Right,
+                        _ => HAlign::Left,
+                    }
+                });
+                let valign = props.image_valign.unwrap_or_else(|| {
+                    match attr(n, &["vImageAlign", "vAlign", "verticalImageAlign", "verticalAlignment"]) {
+                        Some("Middle") => VAlign::Middle,
+                        Some("Bottom") => VAlign::Bottom,
+                        _ => VAlign::Top,
+                    }
+                });
                 let on_error = match attr(n, &["onErrorType"]) {
                     Some("Blank") => OnErrorType::Blank,
                     Some("Icon") => OnErrorType::Icon,
