@@ -6,6 +6,10 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 
 ## Unreleased
 
+- Date patterns use Java 21's localized BC/AD names for `G`, including Spanish regional
+  differences, instead of always writing `AD`. Other date fields and the public `Locale`
+  fields are unchanged (#209).
+
 - `DATERANGE("WEEK")` and shifted weeks use the requested locale's region, even when its
   formatting data comes from another locale (`en_FR`, `pt_AO`, `ja_DE`...). Other number/date
   formats and the public `Locale` fields are unchanged (#208).

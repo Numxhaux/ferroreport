@@ -79,7 +79,11 @@ pub fn format_date(pattern: &str, dt: &NaiveDateTime, locale: &Locale) -> Option
             'z' => out.push_str(if n >= 4 { "Coordinated Universal Time" } else { "UTC" }),
             'Z' => out.push_str("+0000"),
             'X' => out.push('Z'),
-            'G' => out.push_str("AD"),
+            'G' => {
+                // Java's default GregorianCalendar starts AD at Julian 0001-01-01,
+                // which is proleptic Gregorian 0000-12-30 (Chrono day -1).
+                out.push_str(locale.eras()[(dt.num_days_from_ce() >= -1) as usize]);
+            }
             _ => return None,
         }
     }
@@ -133,6 +137,74 @@ mod tests {
         assert_eq!(format_date("'Q''s' yyyy", &dt, &EN_US).unwrap(), "Q's 2026");
         // Values printed by Java 21.0.13 for es-DO.
         assert_eq!(format_date("EEE MMM hh:mm a", &dt, &ES_DO).unwrap(), "jue mar 02:07 p.\u{A0}m.");
+    }
+
+    #[test]
+    fn era_names_are_javas() {
+        // DateFormatSymbols and SimpleDateFormat on Java 21.0.2 (CLDR), including regional differences.
+        for (tag, [bc, ad]) in [
+            ("en_US", ["BC", "AD"]),
+            ("en_GB", ["BC", "AD"]),
+            ("es", ["a. C.", "d. C."]),
+            ("es_ES", ["a. C.", "d. C."]),
+            ("es_EA", ["a. C.", "d. C."]),
+            ("es_IC", ["a. C.", "d. C."]),
+            ("es_GQ", ["a. C.", "d. C."]),
+            ("es_PH", ["a. C.", "d. C."]),
+            ("es_MX", ["a.C.", "d.C."]),
+            ("es_DO", ["a.C.", "d.C."]),
+            ("es_419", ["a.C.", "d.C."]),
+            ("es_AR", ["a.C.", "d.C."]),
+            ("es_XX", ["a. C.", "d. C."]),
+            ("fr", ["av. J.-C.", "ap. J.-C."]),
+            ("fr_CA", ["av. J.-C.", "ap. J.-C."]),
+            ("fr_MC", ["av. J.-C.", "ap. J.-C."]),
+            ("pt", ["a.C.", "d.C."]),
+            ("pt_PT", ["a.C.", "d.C."]),
+            ("pt_AO", ["a.C.", "d.C."]),
+            ("it", ["a.C.", "d.C."]),
+            ("it_CH", ["a.C.", "d.C."]),
+            ("de", ["v. Chr.", "n. Chr."]),
+            ("de_AT", ["v. Chr.", "n. Chr."]),
+            ("de_LI", ["v. Chr.", "n. Chr."]),
+            ("ja", ["紀元前", "西暦"]),
+            ("ja_JP", ["紀元前", "西暦"]),
+            ("ja_DE", ["紀元前", "西暦"]),
+        ] {
+            for alias in [tag.to_string(), tag.to_lowercase().replace('_', "-")] {
+                let locale = Locale::from_tag(&alias);
+                for (year, era) in [(-44, bc), (0, bc), (1, ad), (2026, ad)] {
+                    let dt = NaiveDate::from_ymd_opt(year, 7, 5).unwrap().and_hms_opt(0, 0, 0).unwrap();
+                    for width in 1..=6 {
+                        let pattern = "G".repeat(width);
+                        assert_eq!(format_date(&pattern, &dt, locale).as_deref(), Some(era), "{alias} {year} {pattern}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn era_patterns_keep_literals_and_other_fields() {
+        let dt = NaiveDate::from_ymd_opt(2026, 7, 5).unwrap().and_hms_opt(14, 7, 9).unwrap();
+        let locale = Locale::from_tag("ja_JP");
+        assert_eq!(format_date("G yyyy-MM-dd HH:mm:ss", &dt, locale).unwrap(), "西暦 2026-07-05 14:07:09");
+        assert_eq!(format_date("'G' yyyy-MM-dd", &dt, locale).unwrap(), "G 2026-07-05");
+        assert_eq!(format_date("''G 'G''G'", &dt, locale).unwrap(), "'西暦 G'G");
+        assert_eq!(format_date("G q", &dt, locale), None);
+        assert_eq!(format_date("G", &dt, Locale::from_tag("ko_KR")).unwrap(), "AD");
+        assert_eq!(format_date("G", &dt, Locale::from_tag("invalid")).unwrap(), "AD");
+        // Java's default calendar era boundary; existing proleptic Gregorian date fields stay unchanged.
+        for (millis, era, date) in [
+            (-62135769600001, "BC", "0000-12-29"),
+            (-62135769600000, "AD", "0000-12-30"),
+            (-62135683200000, "AD", "0000-12-31"),
+            (-62135596800000, "AD", "0001-01-01"),
+        ] {
+            let dt = chrono::DateTime::from_timestamp_millis(millis).unwrap().naive_utc();
+            assert_eq!(format_date("G", &dt, &EN_US).unwrap(), era);
+            assert_eq!(format_date("yyyy-MM-dd", &dt, &EN_US).unwrap(), date);
+        }
     }
 
     fn at(month: u32) -> NaiveDateTime {
