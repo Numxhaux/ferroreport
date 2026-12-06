@@ -135,6 +135,9 @@ fn broken_tiffs_are_refused() {
         "ycbcr-jpeg",
         "tiled-planar",
         "tiled-planar-overhang",
+        "lzw-tiled-gray16",
+        "lzw-tiled-planar-predictor",
+        "lzw-tiled-float-predictor",
         "palette-bigtiff",
         "ccitt-rle",
         "g3-2d-strips",
@@ -173,6 +176,36 @@ fn planar_tiles_that_overhang_the_image() {
         let (w, h, ours) = rgba(&read(&format!("{name}.tif")));
         assert_eq!((w, h), (24, 20), "{name}");
         assert_eq!(ours, read(&format!("{name}.rgba")), "{name}");
+    }
+}
+
+#[test]
+fn lzw_tiles_decode_to_the_pixels_jasperreports_draws() {
+    // 24×20 pixels in LZW tiles of 16×16 that overhang the image's right and bottom edges. The
+    // tiff crate (0.11.3) decompresses such tiles a row at a time, and its LZW decoder (weezl
+    // 0.1.12) stopped in the middle of some of them: every file here was refused with "no lzw
+    // end code found".
+    let names = [
+        // 16-bit gray; with the predictor of horizontal differences (JasperReports refuses
+        // 16-bit samples with it: the reference is that of the same samples without one).
+        "lzw-tiled-gray16",
+        "lzw-tiled-gray16-predictor",
+        // 8-bit gray with the predictor; 2-bit gray; a palette of 4 bits.
+        "lzw-tiled-gray-predictor",
+        "lzw-tiled-gray2",
+        "lzw-tiled-palette4",
+        // 8-bit RGB with alpha, each in its own plane, with the predictor.
+        "lzw-tiled-planar-predictor",
+        // 16-bit RGB, big-endian.
+        "lzw-tiled-rgb16-msb",
+        // 32-bit floating-point RGB in planes, with the floating-point predictor (which
+        // JasperReports refuses: the reference is that of the same samples without it).
+        "lzw-tiled-float-predictor",
+    ];
+    for name in names {
+        let (w, h, ours) = rgba(&read(&format!("{name}.tif")));
+        assert_eq!((w, h), (24, 20), "{name}");
+        assert!(ours == read(&format!("{name}.rgba")), "{name}: other pixels than JasperReports draws");
     }
 }
 

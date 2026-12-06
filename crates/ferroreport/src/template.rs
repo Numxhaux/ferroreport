@@ -1260,7 +1260,12 @@ fn desugar(item: &Item, parent: &str, parent_kind: Option<&str>) -> Result<Node>
             let at = all.iter().position(|c| c.name == "box").unwrap_or(all.len());
             all.splice(at..at, tip);
         }
-        let at = all.iter().position(|c| c.name == "box").unwrap_or(all.len());
+        // Before the element's pen, paragraph and box, as JasperReports 7 writes them (and as
+        // `convert` writes JRXML 6 as 7), so that a template reads back the same.
+        let at = all
+            .iter()
+            .position(|c| matches!(c.name.as_str(), "box" | "pen" | "paragraph" | "borderSplitType"))
+            .unwrap_or(all.len());
         all.splice(at..at, first.into_iter().chain(props));
         out.children = all;
     } else {

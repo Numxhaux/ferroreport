@@ -6,10 +6,69 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 
 ## Unreleased
 
+- Faster: a table, list or subreport that goes on over many pages no longer copies what it still
+  has to print on every page, nor lays all of it out once a page only to measure it, so the time
+  grows with the rows instead of with their square. On a 2-core machine, a 20,000-row table over
+  1,177 pages renders in 0.7 s instead of 20 s, with column footers that change from page to page
+  in 1.3 s instead of 45 s, and with variables reset on each page in 3.8 s instead of 84 s; a
+  subreport of 20,000 rows in 0.6 s, 1.5 s and 2.6 s instead of 17 s, 38 s and 67 s. The output
+  is the same, byte for byte. `tools/bench_split.py` times these cases at 1,000, 5,000 and 20,000
+  rows (#199).
 - `DATERANGE("WEEK")` and shifted weeks use the requested locale's region, even when its
   formatting data comes from another locale (`en_FR`, `pt_AO`, `ja_DE`...). Other number/date
   formats and the public `Locale` fields are unchanged (#208).
-
+- Style properties (`net.sf.jasperreports.style.*`) on elements, fixed (`<property>`) and with
+  an expression (`<propertyExpression>`, inside `<reportElement>` in JRXML 6, in `<element>` in
+  JRXML 7 and `.ferro`), style the printed element over its own attributes, its style and its
+  conditional styles, as JasperReports' `PropertyStyleProvider` does: `mode`, `backcolor`,
+  `forecolor` (borders and pens without a color of their own follow it), `radius`,
+  `scaleImage`, `hTextAlign`, `vTextAlign`, `hImageAlign`, `vImageAlign` (and `hAlign`,
+  `vAlign` in JRXML 6, which 7 no longer reads), `rotation`, `markup`, `pattern`,
+  `isBlankWhenNull`, the font (`fontName`, `fontSize`, `isBold`, `isItalic`, `isUnderline`,
+  `isStrikeThrough`, `pdfFontName`), `pen.*`, `box.padding` and the side paddings, `box.pen.*`
+  and the side pens, and `paragraph.lineSpacing`, `lineSpacingSize`, `firstLineIndent`,
+  `leftIndent`, `rightIndent` and `tabStopWidth`. An expression is evaluated when the element is
+  filled, with the value of a text field whose `evaluationTime` is not `Now` (background and
+  borders included); a frame keeps the look it had the first time, as in JasperReports 6.20.6
+  and 7.1.1. Not applied: `fill`, `pdfEncoding`, `isPdfEmbedded`, `paragraph.spacingBefore` and
+  `spacingAfter`, which change nothing ferroreport draws. JasperReports' `crosstabs/OrdersReport`
+  sample, whose cells color themselves by their number of orders, now comes out the same as in
+  JasperReports 6.20.6 (it differed in 19.2% of its page). Fixture 77 (#113).
+- Expressions: `new java.awt.Color(r, g, b)` (and with alpha, an RGB number or float
+  components), `Color.RED` and the other named colors, and `JRColorUtil.getColorHexa`,
+  `getCssColor` and `getColor`; a color is its `#RRGGBB` text.
+- `doctor` names an element `<propertyExpression>` whose value is not used: one for a property
+  ferroreport reads only when fixed (`net.sf.jasperreports.export.pdf.field.*`,
+  `text.truncate.*`, `print.keep.full.text`, `export.accessibility.tag`), and a style property
+  expression it cannot read (left out, where before any element property expression was
+  ignored without a word).
+- `.ferro` templates write an element's properties before its pen and paragraph, as JRXML 7
+  does, so a rectangle with properties and a pen reads back the same after a round trip through
+  JRXML.
+- Crosstabs over the report's own rows take each row in as the report fills, as JasperReports
+  does: their bucket and measure expressions read the report's variables as they were on that
+  row (`$V{DeliveryDelay}`), where they used to stop the render with "variable cannot be used in
+  crosstab buckets or measures" (#111). The `incrementWhenExpression` of a crosstab's dataset
+  is applied (only rows where it is true are counted), for crosstabs over a subdataset too, whose
+  buckets, measures and `incrementWhenExpression` can read the subdataset's variables. A
+  crosstab dataset with `resetType="Group"` (or `"Page"`, `"Column"`) starts over with its group,
+  so a crosstab in a group footer shows that group's rows only, and `isDataPreSorted="true"`
+  keeps the buckets in the order the rows come in. A crosstab in a group header, the title or
+  the page header no longer counts the row that has not been reached yet. `First` measures total
+  up as JasperReports does: the first bucket in print order, not the first row read.
+  JasperReports' `crosstabs/LateOrdersReport` sample now renders, 17 pages as JasperReports
+  6.20.6 prints it, with the same crosstab (5664 hours and 37 late orders in the TOTAL row);
+  its other pages still differ in their dates (`pattern="medium,hide"`). New fixture
+  `76-crosstab-report-variables`, identical to JasperReports 6.20.6 and 7.1.1.
+- Middle and bottom aligned text sits where JasperReports puts it when the lines it measures
+  while filling are not the lines it prints: the printed lines are aligned (and spaced) in the
+  height of the fill-time lines, as JasperReports' PDF exporter does. Text without a font name is
+  measured in DejaVu Sans and written in Helvetica, so `entire workbook` in 94 points is two lines
+  when measured and one when printed, and sat half a line lower than in JasperReports; a word cut
+  between characters can leave a closing quote alone on a fill-time line (`"UpsideDown"` in 90
+  points of DejaVu Sans 14). JasperReports 7.1.1's `xlsfeatures/ExcelNames` (8.0% of its page
+  differed) and `rotation/RotationReport` (1.3%) samples now come out the same, and the new
+  fixture `78-fill-measured-valign` is identical to 6.20.6 and 7.1.1 (#117).
 - Number patterns support scientific and engineering notation (`0.###E0`, `00.##E0`,
   `##0.#####E0`), with HALF_EVEN rounding and locale exponent separators, including
   `e` for en_AU and en_SI and `×10^` for en_SE (#215).
@@ -70,6 +129,19 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
   the tiles overhang the image's edge; 1.5.0 refused them, since the `tiff` crate (0.11) stops
   on an assertion reading them. They are read tile by tile, and their pixels match those
   JasperReports 7.1.1 draws for 8-bit RGB and 16-bit RGB with alpha test files (#174).
+- Images: LZW-compressed TIFF tiles are always read. 1.5.0 refused some tiled files with "no lzw
+  end code found" (a 24×20 16-bit gray image in 16×16 tiles, for one), depending on their
+  pixels: the `tiff` crate (0.11.3) decompresses tiles a row at a time where they overhang the
+  image or the image is more than one tile wide, and its LZW decoder (`weezl` 0.1.12) can stop
+  near the end of a tile. ferroreport now decompresses every LZW strip and tile in one piece
+  before the crate reads it, with any predictor (horizontal differences or floating point), at
+  every bit depth, in one plane or separate planes. Of 7,020 generated test files (LZW with
+  each predictor and bit depth, tiles and strips, overhanging or not), 654 tiled ones were
+  refused and now all are read with the same pixels as the same images stored uncompressed.
+  Eight small ones are kept as tests: six match what JasperReports 7.1.1 draws, and two that
+  JasperReports refuses (16-bit samples with the predictor of differences, and the
+  floating-point predictor) match what it draws for the same samples without the predictor.
+  `weezl`, already used by `tiff`, is now a direct dependency (MIT or Apache-2.0) (#210).
 - Page footers keep their designed height, as in JasperReports 6.20.6 and 7.1.1 (#191). A text
   with `StretchHeight` in a page footer or last page footer made the band grow into the page's
   bottom margin, and what stretches with the band grew with it (a 16 pt `ContainerHeight`
@@ -83,6 +155,29 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
   last row print in a group footer, which grows, as before. Footers whose content fits render as
   before; no other fixture or example changed. New fixture `72-page-footer-no-stretch`: the same
   pixels as 6.20.6 and 7.1.1.
+- Column footers keep their designed height too, as in JasperReports 6.20.6 and 7.1.1, which
+  fill them as they fill page footers (#211). A text with `StretchHeight` in a column footer made
+  the band grow, over the page footer when the column footer sits at the column's bottom, and
+  what stretches with the band grew with it. Now a stretching text keeps the lines that fit above
+  the band's bottom, elements that stretch with the band keep their size, and an element pushed
+  below the bottom (a floating one) is not printed: in every column of a multi-column report,
+  with `isFloatColumnFooter` (right below the column's last row) or without, and in subreports.
+  The template of `72-page-footer-no-stretch` with its page footer as a column footer was 31% of
+  ink off and is now the same pixels as 6.20.6 and 7.1.1. Column footers whose content fits
+  render as before; no other fixture or example changed. New fixture
+  `74-column-footer-no-stretch`: the same pixels as 6.20.6 and 7.1.1.
+- Reports with `printOrder="Horizontal"`: detail bands are laid out by the rules JasperReports
+  6.20.6 and 7.1.1 use for them, those of the page footer (`fillFixedBand`), not those of a band
+  split at a page break (#212). They did not grow before either, but a text that did not fit took
+  the band's room down to its bottom, so an element floating below it was left out and a
+  `ContainerBottom` rectangle stretched down to the bottom; and a band whose blank lines were
+  removed (`isRemoveLineWhenBlank`) made its row shorter. Now a stretching text keeps the lines
+  that fit and is as tall as they are, what floats below it moves down by that much and prints
+  when it fits, what stretches with the band keeps its size, and each band takes its designed
+  height in the row. Reports whose detail texts fit render as before; no other fixture or
+  example changed. New fixture `75-horizontal-detail-no-stretch`: the same pixels as 6.20.6 and
+  7.1.1 (57% of ink off before). Subreports with `printOrder="Horizontal"` are not filled this
+  way yet.
 - Tables and subreports: variables with `resetType="Page"` or `resetType="Column"` start again
   where the report they are in breaks the page or the column, in their detail rows, column
   footers, page footers and summaries alike, as JasperReports 6.20.6 and 7.1.1 print them. A

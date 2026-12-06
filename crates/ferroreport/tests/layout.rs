@@ -298,6 +298,57 @@ fn a_padded_frame_keeps_its_padding_on_every_page_it_is_split_over() {
 }
 
 #[test]
+fn texts_are_aligned_in_the_height_measured_when_filling() {
+    // fixtures/78-fill-measured-valign: middle and bottom aligned texts whose fill-time lines
+    // (Java's line breaking, AWT widths) are more than the lines printed. JasperReports centres
+    // or bottom-aligns the printed lines in the height of the fill-time ones: where it puts the
+    // top of each line's glyphs (pdftotext -bbox, the same in 6.20.6 and 7.1.1), by column.
+    let all = fixture_lines("78-fill-measured-valign");
+    let column = |x0: f32, x1: f32, top0: f32, top1: f32| -> Vec<(f32, String)> {
+        all.iter().filter(|l| l.1 >= x0 && l.1 < x1 && l.2 >= top0 && l.2 < top1).map(|l| (l.2, l.3.clone())).collect()
+    };
+    // Each line's baseline is the same distance below the top of its glyphs in one font and size.
+    let check = |lines: Vec<(f32, String)>, jasper: &[(&str, f32)]| {
+        assert_eq!(lines.len(), jasper.len(), "{lines:?}");
+        let d = lines[0].0 - jasper[0].1;
+        for ((baseline, text), (want, top)) in lines.iter().zip(jasper) {
+            assert_eq!(text, want);
+            assert!((baseline - top - d).abs() < 0.05, "{text}: baseline {baseline}, not {d} below {top}");
+        }
+    };
+    // Helvetica 12 (no font name): measured in DejaVu Sans as two lines, printed as one; below,
+    // three lines measured, two printed, with one and a half and proportional (1.3) spacing.
+    let mut helvetica = column(0.0, 130.0, 0.0, 320.0);
+    helvetica.extend(column(130.0, 150.0, 380.0, 520.0));
+    helvetica.extend(column(250.0, 260.0, 380.0, 520.0));
+    check(
+        helvetica,
+        &[
+            ("entire workbook", 58.554),
+            ("entire workbook", 201.584),
+            ("entire workbook,", 256.574),
+            ("first sheet", 270.534),
+            ("entire workbook,", 411.004),
+            ("first sheet", 428.684),
+            ("entire workbook,", 440.934),
+            ("first sheet", 457.134),
+        ],
+    );
+    check(column(0.0, 130.0, 320.0, 400.0), &[("entire", 328.062), ("workbook", 342.032)]);
+    // DejaVu Sans 14, 90 wide: `"UpsideDown"` is measured as `UpsideDown` and `"` on lines of
+    // their own.
+    let printed = ["rotation=\"U", "psideDown\"", "textAlignme", "nt=\"Left\"", "verticalAlign", "ment=\"Midd", "le\""];
+    let tops = [132.184, 148.474, 164.774, 181.074, 197.374, 213.664, 229.964];
+    let mut dejavu = column(130.0, 150.0, 0.0, 380.0);
+    let mut jasper: Vec<(&str, f32)> = printed.into_iter().zip(tops).collect();
+    dejavu.extend(column(330.0, 350.0, 0.0, 380.0));
+    jasper.extend(printed[..4].iter().copied().zip([290.884, 307.184, 323.474, 339.774]));
+    dejavu.extend(column(430.0, 450.0, 0.0, 380.0));
+    jasper.extend(printed[2..].iter().copied().zip([156.624, 172.924, 189.224, 205.514, 221.814]));
+    check(dejavu, &jasper);
+}
+
+#[test]
 fn table_and_crosstab_cells_place_their_contents_inside_their_padding() {
     // fixtures/68-cell-padding: table and crosstab cells are printed as frames.
     let all = fixture_lines("68-cell-padding");

@@ -592,6 +592,11 @@ impl FontSet {
 
     /// `to`, made from `from` while filling (the rest of a text continuing on the next page),
     /// has its paragraph settings.
+    /// `te`, restyled while filling (by style properties), has the paragraph settings `p`.
+    pub(crate) fn set_paragraph(&mut self, te: &crate::model::TextElement, p: Arc<crate::paragraph::Paragraph>) {
+        self.paragraphs.insert(crate::paragraph::fingerprint(te), p);
+    }
+
     pub(crate) fn carry_paragraph(&mut self, from: &crate::model::TextElement, to: &crate::model::TextElement) {
         if let Some(p) = self.paragraph(from) {
             self.paragraphs.insert(crate::paragraph::fingerprint(to), p);

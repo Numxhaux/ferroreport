@@ -64,6 +64,9 @@ pub struct ImageStore {
     /// Filled subreport and table content that is filled again where it is cut (its
     /// page and column variables start over), while it is in use.
     pub(crate) refills: Vec<(std::sync::Weak<Vec<crate::print::Segment>>, crate::fill::Refillable)>,
+    /// What is left of filled content cut on a page, by the stand-in an element holds for it,
+    /// while it is in use.
+    pub(crate) rests: Vec<(std::sync::Weak<Vec<crate::print::Segment>>, crate::fill::ContentRest)>,
 }
 
 impl ImageStore {
@@ -606,6 +609,10 @@ fn read_tiff(bytes: &[u8], id: usize) -> Result<ImageData> {
     if let Some(copy) = &copy {
         decoder = tiff_decoder(copy)?;
     }
+    let unpacked = lzw_unpacked(&mut decoder, copy.as_deref().unwrap_or(bytes))?;
+    if let Some(unpacked) = &unpacked {
+        decoder = tiff_decoder(unpacked)?;
+    }
     let (width, height) = decoder.dimensions().map_err(tiff_error)?;
     if width == 0 || height == 0 || width as u64 * height as u64 > MAX_PIXELS {
         return Err(Error::Data(format!("TIFF: {width}×{height} pixels is not an image size that is allowed")));
@@ -731,6 +738,95 @@ fn read_tiff(bytes: &[u8], id: usize) -> Result<ImageData> {
         }
     }
     Ok(ImageData { id, width, height, pixels: Pixels::Raw { samples, gray, alpha } })
+}
+
+/// A copy of an LZW-compressed TIFF file whose strips or tiles are decompressed here, each in
+/// one piece, and stored uncompressed (the decoder still undoes the predictor, of differences
+/// or of floating point). The decoder (tiff 0.11.3) decompresses LZW data in pieces as it reads
+/// it: a row at a time where tiles overhang the image's right edge or the image is more than
+/// one tile wide. Near the end of a strip or tile, where the codes left are all read already,
+/// its LZW decoder (weezl 0.1.12) can answer a call for such a piece that it made no progress
+/// even when it decoded some, and the crate gives up: the file was refused with "no lzw end
+/// code found". None when the image is not LZW-compressed, or when a strip or tile is not where
+/// the directory says, would take more than the decoder's buffer limit decompressed, or does
+/// not decompress to the size it should have: the decoder then reads the file itself, as before
+/// (and refuses what is broken with its own error).
+fn lzw_unpacked(decoder: &mut TiffDecoder<'_>, bytes: &[u8]) -> Result<Option<Vec<u8>>> {
+    use tiff::decoder::ChunkType;
+    use tiff::tags::Tag;
+    if decoder.find_tag_unsigned::<u16>(Tag::Compression).map_err(tiff_error)? != Some(5) {
+        return Ok(None);
+    }
+    let tiled = decoder.get_chunk_type() == ChunkType::Tile;
+    let (offsets_tag, counts_tag) =
+        if tiled { (Tag::TileOffsets, Tag::TileByteCounts) } else { (Tag::StripOffsets, Tag::StripByteCounts) };
+    // The decoder checked that there are as many offsets and counts as strips or tiles.
+    let offsets = decoder.get_tag_u64_vec(offsets_tag).map_err(tiff_error)?;
+    let counts = decoder.get_tag_u64_vec(counts_tag).map_err(tiff_error)?;
+    let bits = decoder.find_tag_unsigned_vec::<u16>(Tag::BitsPerSample).map_err(tiff_error)?;
+    let bits = bits.and_then(|b| b.first().copied()).unwrap_or(1) as u64;
+    let samples = decoder.find_tag_unsigned::<u16>(Tag::SamplesPerPixel).map_err(tiff_error)?.unwrap_or(1) as u64;
+    let planar = decoder.find_tag_unsigned::<u16>(Tag::PlanarConfiguration).map_err(tiff_error)? == Some(2);
+    let (width, height) = decoder.dimensions().map_err(tiff_error)?;
+    let (cw, ch) = decoder.chunk_dimensions();
+    if cw == 0 || ch == 0 {
+        return Ok(None);
+    }
+    // A row of a strip or tile holds a whole number of bytes; a tile holds all its rows, even
+    // those below the image, and the bottom strip only the image's.
+    let row = (cw as u64 * if planar { 1 } else { samples } * bits).div_ceil(8);
+    let per_plane = if tiled { width.div_ceil(cw) as u64 * height.div_ceil(ch) as u64 } else { height.div_ceil(ch) as u64 };
+    let rows = |i: usize| if tiled { ch as u64 } else { (ch as u64).min(height as u64 - i as u64 % per_plane * ch as u64) };
+    let sizes: Vec<u64> = (0..offsets.len()).map(|i| row * rows(i)).collect();
+    let total = sizes.iter().try_fold(0u64, |sum, &s| sum.checked_add(s));
+    if total.is_none_or(|t| t > tiff_limits().decoding_buffer_size as u64) {
+        return Ok(None);
+    }
+    let mut copy = bytes.to_vec();
+    let mut places = Vec::with_capacity(offsets.len());
+    for ((&at, &len), &size) in offsets.iter().zip(&counts).zip(&sizes) {
+        let data = usize::try_from(at).ok().zip(usize::try_from(len).ok());
+        let Some(data) = data.and_then(|(at, len)| bytes.get(at..at.checked_add(len)?)) else {
+            return Ok(None);
+        };
+        copy.resize(copy.len().next_multiple_of(2), 0);
+        let start = copy.len();
+        places.push(start as u64);
+        copy.resize(start + size as usize, 0);
+        if lzw_decompress(data, &mut copy[start..]).is_none() {
+            return Ok(None);
+        }
+    }
+    copy.resize(copy.len().next_multiple_of(2), 0);
+    let changed = (|| {
+        let dir = TiffDirectory::read(&copy)?;
+        let (offsets_entry, counts_entry) = (dir.entry(&copy, offsets_tag.to_u16())?, dir.entry(&copy, counts_tag.to_u16())?);
+        // Offsets past 4 GB do not fit a classic TIFF.
+        dir.put_numbers(&mut copy, offsets_entry, &places)?;
+        dir.put_numbers(&mut copy, counts_entry, &sizes)?;
+        set_tag(&mut copy, Tag::Compression.to_u16(), 1)
+    })();
+    Ok(changed.map(|_| copy))
+}
+
+/// The LZW data of a strip or tile, decompressed into `out`: as much as fills it (the rest of
+/// the data is not read). None when the data is not LZW or ends before `out` is full.
+fn lzw_decompress(data: &[u8], out: &mut [u8]) -> Option<()> {
+    let mut lzw = weezl::decode::Configuration::with_tiff_size_switch(weezl::BitOrder::Msb, 8).build();
+    let (mut read, mut filled) = (0, 0);
+    // Decoding stops at a clear code and goes on in the next call; a call that reads nothing
+    // and writes nothing twice in a row has nothing left to decode.
+    let mut idle = 0;
+    while filled < out.len() && idle < 2 {
+        let step = lzw.decode_bytes(&data[read..], &mut out[filled..]);
+        read += step.consumed_in;
+        filled += step.consumed_out;
+        match step.status.ok()? {
+            weezl::LzwStatus::Done => break,
+            _ => idle = if step.consumed_in + step.consumed_out == 0 { idle + 1 } else { 0 },
+        }
+    }
+    (filled == out.len()).then_some(())
 }
 
 /// The samples of a tiled image whose colors are each in their own plane, read tile by tile
@@ -1188,51 +1284,110 @@ fn unpack_bits(data: &[u8], w: usize, h: usize, n: usize, bits: u8) -> Option<Ve
 /// A copy of a TIFF file where the first value of a tag of its first image (a 16 or 32-bit
 /// number held in the directory itself) is `value`. None when there is no such value.
 fn with_tag(bytes: &[u8], tag: u16, value: u16) -> Option<Vec<u8>> {
-    let little = match bytes.get(..2)? {
-        b"II" => true,
-        b"MM" => false,
+    let mut copy = bytes.to_vec();
+    set_tag(&mut copy, tag, value)?;
+    Some(copy)
+}
+
+/// Makes the first value of a tag of the first image (a 16 or 32-bit number held in the
+/// directory itself) `value`. None, with nothing changed, when there is no such value.
+fn set_tag(bytes: &mut [u8], tag: u16, value: u16) -> Option<()> {
+    let dir = TiffDirectory::read(bytes)?;
+    let entry = dir.entry(bytes, tag)?;
+    let width = match dir.number(bytes, entry + 2, 2)? {
+        3 => 2,
+        4 => 4,
         _ => return None,
     };
-    let read = |at: usize, len: usize| -> Option<u64> {
-        let b = bytes.get(at..at.checked_add(len)?)?;
-        let order: Box<dyn Iterator<Item = &u8>> = if little { Box::new(b.iter().rev()) } else { Box::new(b.iter()) };
-        Some(order.fold(0u64, |v, &byte| v << 8 | byte as u64))
-    };
-    // Classic TIFF: 2-byte entry count, 12-byte entries with a 4-byte value; BigTIFF: 8-byte
-    // count, 20-byte entries with an 8-byte value.
-    let big = read(2, 2)? == 43;
-    let (count, first, size, held) = if big {
-        let ifd = usize::try_from(read(8, 8)?).ok()?;
-        (read(ifd, 8)?, ifd.checked_add(8)?, 20, 12)
-    } else {
-        let ifd = read(4, 4)? as usize;
-        (read(ifd, 2)?, ifd.checked_add(2)?, 12, 8)
-    };
-    let mut entry = first;
-    for _ in 0..count {
-        if read(entry, 2)? == tag as u64 {
-            let width = match read(entry + 2, 2)? {
-                3 => 2,
-                4 => 4,
-                _ => return None,
-            };
-            // Values that do not fit in the entry are elsewhere in the file: not changed.
-            if read(entry + 4, if big { 8 } else { 4 })?.checked_mul(width)? > if big { 8 } else { 4 } {
-                return None;
-            }
-            let at = entry + held;
-            let mut copy = bytes.to_vec();
-            let be = (value as u32).to_be_bytes();
-            let mut new = be[4 - width as usize..].to_vec();
-            if little {
-                new.reverse();
-            }
-            copy.get_mut(at..at + width as usize)?.copy_from_slice(&new);
-            return Some(copy);
-        }
-        entry = entry.checked_add(size)?;
+    // Values that do not fit in the entry are elsewhere in the file: not changed.
+    if dir.number(bytes, entry + 4, dir.word)?.checked_mul(width as u64)? > dir.word as u64 {
+        return None;
     }
-    None
+    dir.put(bytes, entry + 4 + dir.word, width, value as u64)
+}
+
+/// Where the entries of the first image directory of a TIFF file are, to change some of them.
+struct TiffDirectory {
+    little: bool,
+    /// The size of an entry's count and value: 4 bytes in classic TIFF, 8 in BigTIFF.
+    word: usize,
+    /// The entries: how many, and where the first starts.
+    count: u64,
+    first: usize,
+}
+
+impl TiffDirectory {
+    fn read(bytes: &[u8]) -> Option<TiffDirectory> {
+        let little = match bytes.get(..2)? {
+            b"II" => true,
+            b"MM" => false,
+            _ => return None,
+        };
+        let mut dir = TiffDirectory { little, word: 4, count: 0, first: 0 };
+        // Classic TIFF: 2-byte entry count, 12-byte entries with a 4-byte value; BigTIFF:
+        // 8-byte count, 20-byte entries with an 8-byte value.
+        if dir.number(bytes, 2, 2)? == 43 {
+            dir.word = 8;
+            let ifd = usize::try_from(dir.number(bytes, 8, 8)?).ok()?;
+            (dir.count, dir.first) = (dir.number(bytes, ifd, 8)?, ifd.checked_add(8)?);
+        } else {
+            let ifd = dir.number(bytes, 4, 4)? as usize;
+            (dir.count, dir.first) = (dir.number(bytes, ifd, 2)?, ifd.checked_add(2)?);
+        }
+        Some(dir)
+    }
+
+    /// Where the first entry of a tag starts.
+    fn entry(&self, bytes: &[u8], tag: u16) -> Option<usize> {
+        let mut entry = self.first;
+        for _ in 0..self.count {
+            if self.number(bytes, entry, 2)? == tag as u64 {
+                return Some(entry);
+            }
+            entry = entry.checked_add(4 + 2 * self.word)?;
+        }
+        None
+    }
+
+    /// The number of `len` bytes at `at`, in the file's byte order.
+    fn number(&self, bytes: &[u8], at: usize, len: usize) -> Option<u64> {
+        let b = bytes.get(at..at.checked_add(len)?)?;
+        let order: Box<dyn Iterator<Item = &u8>> = if self.little { Box::new(b.iter().rev()) } else { Box::new(b.iter()) };
+        Some(order.fold(0u64, |v, &byte| v << 8 | byte as u64))
+    }
+
+    /// Writes `value` in `len` bytes at `at`, in the file's byte order. None, with nothing
+    /// written, when the place is outside the file or the value does not fit.
+    fn put(&self, bytes: &mut [u8], at: usize, len: usize, value: u64) -> Option<()> {
+        if len < 8 && value >> (8 * len) != 0 {
+            return None;
+        }
+        let mut new = value.to_be_bytes()[8 - len..].to_vec();
+        if self.little {
+            new.reverse();
+        }
+        bytes.get_mut(at..at.checked_add(len)?)?.copy_from_slice(&new);
+        Some(())
+    }
+
+    /// Makes an entry hold `values` as 32-bit numbers (64-bit in BigTIFF), in the entry itself
+    /// when there is one, or else at `elsewhere` in the file, where they are written.
+    fn put_numbers(&self, bytes: &mut Vec<u8>, entry: usize, values: &[u64]) -> Option<()> {
+        let kind = if self.word == 8 { 16 } else { 4 };
+        let at = if values.len() == 1 {
+            entry + 4 + self.word
+        } else {
+            let at = bytes.len();
+            self.put(bytes, entry + 4 + self.word, self.word, at as u64)?;
+            bytes.resize(at.checked_add(values.len().checked_mul(self.word)?)?, 0);
+            at
+        };
+        for (i, &v) in values.iter().enumerate() {
+            self.put(bytes, at + i * self.word, self.word, v)?;
+        }
+        self.put(bytes, entry + 2, 2, kind)?;
+        self.put(bytes, entry + 4, self.word, values.len() as u64)
+    }
 }
 
 /// A WebP file: a RIFF container whose form type is `WEBP`.

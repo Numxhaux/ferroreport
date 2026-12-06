@@ -476,6 +476,20 @@ struct DeferredText {
     auto: Option<Box<Auto>>,
     /// What the text is in a tagged PDF (a heading).
     tag: Option<Tag>,
+    /// A text field with style property expressions evaluated with its value: the element (see
+    /// [`later_style`]), whose background and borders are drawn then too, and which of the three
+    /// this item draws.
+    styled: Option<Box<(Element, StyledPart)>>,
+}
+
+/// What an item of a text field styled when its value is evaluated draws: the text field is
+/// three items, as one evaluated with its band is, so that exporters other than PDF find its
+/// text where they find the others.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum StyledPart {
+    Background,
+    Text,
+    Borders,
 }
 
 /// A text field with `evaluationTime="Auto"`: each variable of its expression is read at the
@@ -513,6 +527,9 @@ struct BandLayout {
     printed_values: Vec<(usize, String)>,
     /// Subreport return values: (variable, calculation, value), applied on emit.
     returns: Vec<Returned>,
+    /// Laid out only to be measured, not to be printed: it is as tall as the layout, but the
+    /// content of its subreports, tables and lists is left out.
+    measured: bool,
 }
 
 /// A copy of `el` that will not be evaluated again: print conditions are dropped and a text
@@ -661,8 +678,35 @@ fn translate(item: &mut PrintItem, dx: f32, dy: f32) {
     }
 }
 
+/// The rows of the report added to its crosstabs so far, with the report's variables as they
+/// were once each row was added, the way JasperReports adds each row to a crosstab's dataset
+/// while it fills the report (see [`Filler::take_row`]).
+#[derive(Default)]
+struct TakenRows {
+    /// Whether rows are kept for crosstabs (the report has one over its own rows).
+    on: bool,
+    /// The variables after each row, by `Filler::var_index`: row `i` of `Rows::seen`.
+    vars: Vec<Box<[Value]>>,
+    /// Where each group of the report (by index), the page and the column last started, as
+    /// the number of rows taken by then: a crosstab reset with one takes in the rows after.
+    groups: Vec<usize>,
+    page: usize,
+    column: usize,
+}
+
+/// What a crosstab over the report's rows reads: the rows and the variables taken so far.
+#[derive(Clone, Copy)]
+struct Taken<'a> {
+    records: &'a [Row<'a>],
+    rows: &'a TakenRows,
+    var_index: &'a HashMap<String, usize>,
+}
+
 struct LayoutEnv<'a> {
     fonts: &'a mut FontSet,
+    /// How each frame with style properties looked the first time, by its properties and
+    /// conditional-style variant (see `layout_elements`).
+    frame_styles: &'a mut HashMap<String, StyledParts>,
     images: &'a mut ImageStore,
     /// Last value printed by each element with isPrintRepeatedValues="false".
     repeated: &'a HashMap<usize, String>,
@@ -674,9 +718,10 @@ struct LayoutEnv<'a> {
     scope: &'a dyn Scope,
     /// Chart datasets collected so far.
     charts: &'a HashMap<usize, crate::chart::DataState>,
-    /// The report being filled and its rows read so far (crosstabs over the report's data).
+    /// The report being filled and the rows its crosstabs have taken in so far (crosstabs over
+    /// the report's data).
     report: &'a Report,
-    records: &'a [Row<'a>],
+    records: Taken<'a>,
     /// The least height the band being laid out may end with (the row of a horizontal list
     /// it shares with taller ones). Only for that band, not for what is inside it.
     min_height: f32,
@@ -687,6 +732,9 @@ struct LayoutEnv<'a> {
     /// only over the lines that fit there and what does not fit is dropped, not continued
     /// (JasperReports fills it with overflow not allowed: `JRFillBand.fill()`).
     fixed: bool,
+    /// Laid out only to be measured: the content of subreports, tables and lists is left out
+    /// (see [`BandLayout::measured`]).
+    measure: bool,
 }
 
 /// Evaluates a chart's title, axis labels and range limits.
@@ -1325,8 +1373,12 @@ fn plain_text_item(
     if clip {
         lines.truncate(vm.lines_that_fit(ch));
     }
-    let block = vm.block_height(lines.len());
-    let advance = vm.advance(lines.len());
+    // JasperReports keeps the height it measured when filling (the lines kept of the fill-time
+    // layout), and its PDF exporter aligns the lines it lays out again in that height, spaced by
+    // its average: when the two layouts break differently (a text measured in DejaVu Sans and
+    // written in Helvetica, say), the drawn lines are not centred on the box.
+    let block = vm.block_height(fit);
+    let advance = vm.advance(fit);
     let voff = match te.style.valign {
         VAlign::Top => 0.0,
         VAlign::Middle => (ch - block) / 2.0,
@@ -1691,6 +1743,59 @@ fn group_growth(
     }
 }
 
+/// Whether `el` is a text field whose value is evaluated after its band is laid out.
+fn evaluated_later(el: &Element) -> bool {
+    matches!(&el.kind, ElementKind::Text(TextElement { content: TextContent::Expression { evaluation_time, .. }, .. })
+        if !matches!(evaluation_time, EvaluationTime::Now | EvaluationTime::Band))
+}
+
+/// The style property expressions of `el` left for when its value is evaluated (see
+/// [`evaluated_later`]), already for its conditional-style variant.
+fn later_style(el: &Element) -> Option<&Expr> {
+    el.conditional.as_ref().filter(|c| c.variants.is_empty()).and_then(|c| crate::model::style_properties(c).1)
+}
+
+/// The expression with an element's style property expressions ([`crate::model::STYLE_PROPERTIES`])
+/// for conditional-style variant `variant` only (which is then variant 0).
+fn one_variant(styled: &Expr, variant: usize) -> Expr {
+    let mut out = styled.clone();
+    if let Expr::Method { target, .. } = &mut out {
+        if let Expr::Lit(Value::Json(info)) = target.as_ref() {
+            let mut info = (**info).clone();
+            info["layered"] = serde_json::Value::Array(vec![info["layered"][variant].clone()]);
+            **target = Expr::Lit(Value::Json(Arc::new(info)));
+        }
+    }
+    out
+}
+
+/// Evaluates the style property expressions of an element ([`crate::model::STYLE_PROPERTIES`])
+/// and applies their values to it, styled as its conditional-style variant `variant`. One that
+/// gives null, or that cannot be evaluated, sets nothing (the element keeps its style).
+fn apply_style_properties(
+    el: &mut Element,
+    styled: &Expr,
+    variant: usize,
+    scope: &dyn Scope,
+    env: &EvalEnv,
+    fonts: &mut FontSet,
+) {
+    let Expr::Method { target, args, .. } = styled else { return };
+    let Expr::Lit(Value::Json(info)) = target.as_ref() else { return };
+    let mut values = Vec::new();
+    for pair in args.chunks(2) {
+        if let [Expr::Lit(name), e] = pair {
+            match eval(e, scope, env) {
+                Ok(Value::Null) | Err(_) => {}
+                Ok(v) => values.push((name.to_java_string(), v.to_java_string())),
+            }
+        }
+    }
+    if !values.is_empty() {
+        crate::jrxml::apply_style_properties(el, info, variant, &values, fonts);
+    }
+}
+
 /// Moves down what floats below element `i` after it stretched, and what floats below those
 /// (JRFillElement.moveDependantElements): each keeps its designed distance to the bottom of the
 /// element above it, less what blank elements between them gave back.
@@ -1724,8 +1829,9 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
     for el in original {
         resolved.push(match &el.conditional {
             Some(c) => {
+                let (conditions, styled) = crate::model::style_properties(c);
                 let mut mask = 0;
-                for (i, cond) in c.conditions.iter().enumerate() {
+                for (i, cond) in conditions.iter().enumerate() {
                     if condition(&eval(cond, le.scope, le.env)?, le.env)? {
                         mask |= 1 << i;
                     }
@@ -1737,6 +1843,37 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                 e.forecolor = v.forecolor;
                 e.backcolor = v.backcolor;
                 e.kind = v.kind.clone();
+                // Style properties: evaluated now, or with the value of a text field evaluated
+                // later (PropertyStyleProvider: an element whose evaluation time is not Now).
+                if let Some(styled) = styled {
+                    if evaluated_later(&e) {
+                        let later = one_variant(styled, mask);
+                        e.conditional = Some(Box::new(ConditionalStyles { conditions: vec![later], variants: Vec::new() }));
+                    } else if let ElementKind::Frame { .. } = e.kind {
+                        // JasperReports keeps the first look of a frame for each style it
+                        // takes (JRFillFrame.getTemplate caches it by style, whatever its style
+                        // properties give later), in 6.20.6 and 7.1.1 alike.
+                        let key = format!("{mask}{styled:?}");
+                        match le.frame_styles.get(&key) {
+                            Some(look) => {
+                                (e.mode, e.forecolor, e.backcolor) = (look.mode, look.forecolor, look.backcolor);
+                                e.kind = look.kind.clone();
+                            }
+                            None => {
+                                apply_style_properties(&mut e, styled, mask, le.scope, le.env, le.fonts);
+                                let look = StyledParts {
+                                    mode: e.mode,
+                                    forecolor: e.forecolor,
+                                    backcolor: e.backcolor,
+                                    kind: e.kind.clone(),
+                                };
+                                le.frame_styles.insert(key, look);
+                            }
+                        }
+                    } else {
+                        apply_style_properties(&mut e, styled, mask, le.scope, le.env, le.fonts);
+                    }
+                }
                 std::borrow::Cow::Owned(e)
             }
             None => std::borrow::Cow::Borrowed(el),
@@ -1874,10 +2011,10 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                     m.blank = m.symbol.is_none();
                 }
                 ElementKind::Content { segments, .. } => {
-                    let segments = &last_rest(le, segments)?;
+                    let segments = last_rest(le, segments)?;
                     let padding = m.component_box.map_or(0.0, |b| b.vertical_padding());
-                    m.new_h = el.height.max(Segment::flow_height(segments) + padding);
-                    m.content = Some(segments.clone());
+                    m.new_h = el.height.max(rest_of(le.images, &segments).height() + padding);
+                    m.content = Some(segments);
                 }
                 ElementKind::Crosstab(ct) => {
                     let filled = fill_crosstab(le, ct, el)?;
@@ -2057,7 +2194,8 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
         Some(a) if full > a + 1e-3 => Some(a),
         _ => None,
     };
-    let mut out = BandLayout { height: limit.unwrap_or(height), printed_values, returns, ..Default::default() };
+    let mut out =
+        BandLayout { height: limit.unwrap_or(height), printed_values, returns, measured: le.measure, ..Default::default() };
     let mut rest: Vec<Element> = Vec::new();
     let mut reprint: Vec<Element> = Vec::new();
     // What an element leaves for the next page keeps its frame (a table or list with a box).
@@ -2260,45 +2398,35 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                         // A table's frame takes its top and bottom padding on every page.
                         let room = a - y - m.component_box.map_or(0.0, |b| b.vertical_padding());
                         let (all, k, refilled) = settle_cut(le, all, room)?;
-                        // The content's bands (with where each is in `all`), and the page footer
-                        // for a page that ends before each: the last one given before it, else
-                        // the last one of all (see `Filler::flow_footer`).
-                        let mut segments: Vec<&Segment> = Vec::new();
-                        let mut at = Vec::new();
-                        let mut before = Vec::new();
-                        let mut footer = None;
-                        for (i, s) in all.iter().enumerate() {
-                            if s.footer {
-                                footer = Some(i);
-                            } else {
-                                segments.push(s);
-                                at.push(i);
-                                before.push(footer);
-                            }
-                        }
-                        let last_footer = footer;
-                        let footer_after = |k: usize| before.get(k + 1).copied().flatten().or(last_footer).map(|i| &all[i]);
-                        let only_headers = segments[..k].iter().all(|s| s.header);
-                        if k == 0 || (only_headers && k < segments.len()) {
+                        let content = rest_of(le.images, &all);
+                        // The content's bands that fit, and the next one with the page footer
+                        // for a page that ends before it (see `ContentRest::bands`).
+                        let mut bands = content.bands();
+                        let segments: Vec<&Segment> = bands.by_ref().take(k).map(|(s, _)| s).collect();
+                        let next = bands.next();
+                        let only_headers = segments.iter().all(|s| s.header);
+                        if k == 0 || (only_headers && next.is_some()) {
                             let mut cont = freeze(el, None);
                             cont.kind = ElementKind::Content { segments: all.clone(), framed };
                             rest.push(cont);
                             continue;
                         }
-                        let mut part: Vec<Segment> = segments[..k].iter().map(|s| (*s).clone()).collect();
-                        if k < segments.len() {
+                        let mut part: Vec<Segment> = segments.iter().map(|s| (*s).clone()).collect();
+                        if let Some((_, footer)) = next {
                             // One with page or column variables goes on with them starting over.
-                            let tail = refilled.unwrap_or_else(|| {
-                                let mut tail: Vec<Segment> = segments.iter().filter(|s| s.header).map(|s| (*s).clone()).collect();
-                                // The rest, with the page footers given since the last band printed.
-                                tail.extend(all[at[k - 1] + 1..].iter().cloned());
-                                Arc::new(tail)
-                            });
+                            // The rest, with the page footers given since the last band printed,
+                            // kept where it was filled.
+                            let tail = match refilled {
+                                Some(tail) => tail,
+                                None => content.after(k).map(|rest| keep_rest(le.images, rest)).unwrap_or_default(),
+                            };
                             let mut cont = freeze(el, None);
                             cont.kind = ElementKind::Content { segments: tail, framed };
                             rest.push(cont);
-                            // Jasper prints it right after the last band that fits.
-                            part.extend(footer_after(k - 1).map(|f| Segment { footer: false, ..f.clone() }));
+                            // Jasper prints it right after the last band that fits: the last one
+                            // given before the next band, else the last one of all.
+                            let footer = footer.or(content.last_footer());
+                            part.extend(footer.map(|f| Segment { footer: false, ..f.clone() }));
                         }
                         m.content = Some(Arc::new(part));
                         h = a - y;
@@ -2325,7 +2453,32 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
         }
         match &el.kind {
             ElementKind::Text(te) => {
-                if el.mode == Mode::Opaque {
+                // Styled when its value is evaluated: its background and borders are drawn then.
+                let later = later_style(el).is_some();
+                let styled_later = |part: StyledPart| DeferredText {
+                    what: Deferred::Text(Box::new(te.clone())),
+                    forecolor: el.forecolor,
+                    back: None,
+                    x,
+                    y,
+                    w,
+                    h,
+                    time: EvaluationTime::Now,
+                    group: None,
+                    auto: None,
+                    tag: el.tag,
+                    styled: Some(Box::new(((**el).clone(), part))),
+                };
+                let (time, group) = match &te.content {
+                    TextContent::Expression { evaluation_time, evaluation_group, .. } => {
+                        (*evaluation_time, evaluation_group.clone())
+                    }
+                    _ => (EvaluationTime::Now, None),
+                };
+                if later {
+                    let deferred = DeferredText { time, group: group.clone(), ..styled_later(StyledPart::Background) };
+                    out.items.push(Laid { item: PrintItem::Group(Vec::new()), deferred: Some(deferred) });
+                } else if el.mode == Mode::Opaque {
                     out.items.push(Laid {
                         item: PrintItem::Rect { x, y, w, h, fill: Some(el.backcolor), stroke: None, radius: 0.0, path: false },
                         deferred: None,
@@ -2344,12 +2497,6 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                         out.items.push(Laid { item, deferred: None });
                     }
                     None => {
-                        let (time, group) = match &te.content {
-                            TextContent::Expression { evaluation_time, evaluation_group, .. } => {
-                                (*evaluation_time, evaluation_group.clone())
-                            }
-                            _ => (EvaluationTime::Now, None),
-                        };
                         let placeholder = PrintText {
                             face: le.fonts.resolve(&te.style.font),
                             size: te.style.font.size,
@@ -2371,14 +2518,20 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                                 w,
                                 h,
                                 time,
-                                group,
+                                group: group.clone(),
                                 auto: None,
                                 tag: el.tag,
+                                styled: later.then(|| Box::new(((**el).clone(), StyledPart::Text))),
                             }),
                         });
                     }
                 }
-                box_items(&te.boxed, x, y, w, h, &mut out.items);
+                if later {
+                    let deferred = DeferredText { time, group, ..styled_later(StyledPart::Borders) };
+                    out.items.push(Laid { item: PrintItem::Group(Vec::new()), deferred: Some(deferred) });
+                } else {
+                    box_items(&te.boxed, x, y, w, h, &mut out.items);
+                }
             }
             ElementKind::Line { direction, pen } => {
                 let mark = open_mark(
@@ -2512,9 +2665,12 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
             ElementKind::Subreport(_) | ElementKind::Table(_) | ElementKind::List(_) | ElementKind::Content { .. } => {
                 // JasperReports puts a subreport's elements on the page itself; tables and lists
                 // with content are printed in a frame as tall as the content.
-                let content = m.content.take();
+                let content = m.content.take().map(|c| rest_of(le.images, &c));
                 let printed = || content.iter().flat_map(|c| c.iter()).filter(|s| !s.footer);
-                let content_h: f32 = printed().map(|s| s.height).sum();
+                let content_h = match &content {
+                    Some(c) => c.height(),
+                    None => flow_height(std::iter::empty()),
+                };
                 let has_items = printed().any(|s| !s.items.is_empty());
                 // A table or list styled with a box or a background: its frame takes them, the
                 // content inside its padding, the box drawn over the content
@@ -2546,7 +2702,7 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                         .then(|| open_mark(&mut out.items, el, Shape::Frame, None, x, y, w, content_h)),
                 };
                 let mut top = y + dy;
-                for seg in printed() {
+                for seg in printed().filter(|_| !le.measure) {
                     for item in &seg.items {
                         let mut item = item.clone();
                         translate(&mut item, x + dx, top);
@@ -2587,6 +2743,7 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                             group: ch.evaluation_group.clone(),
                             auto: None,
                             tag: None,
+                            styled: None,
                         }),
                     });
                 }
@@ -3024,6 +3181,9 @@ struct RecordScope<'a> {
     record: &'a Record,
     fields: &'a [Field],
     params: Option<&'a HashMap<String, Value>>,
+    /// The variables of the row's dataset as they were once the row was added to them, by
+    /// name (`None`: not known).
+    vars: Option<(&'a [Value], &'a HashMap<String, usize>)>,
     outer: &'a dyn Scope,
 }
 
@@ -3041,7 +3201,15 @@ impl Scope for RecordScope<'_> {
         }
     }
     fn variable(&self, name: &str) -> Result<Value> {
-        Err(Error::eval(format!("variable `{name}` cannot be used in crosstab buckets or measures")))
+        match self.vars {
+            Some((vars, index)) => match index.get(name).and_then(|&i| vars.get(i)) {
+                Some(v) => Ok(v.clone()),
+                // The report's own rows: what is not kept per row (`PAGE_NUMBER`) as it is now.
+                None if self.params.is_none() => self.outer.variable(name),
+                None => Err(Error::eval(format!("variable `{name}` is not declared in the crosstab's dataset"))),
+            },
+            None => Err(Error::eval(format!("variable `{name}` cannot be used in crosstab buckets or measures"))),
+        }
     }
 }
 
@@ -3166,13 +3334,15 @@ fn percentage(value: &Value, total: &Value, class: JavaType) -> Value {
 fn fill_crosstab(le: &mut LayoutEnv, ct: &CrosstabElement, el: &Element) -> Result<Arc<crate::crosstab::Filled>> {
     use crate::crosstab::{key, leaves, sizes, split_parts, Filled};
     let mut params = HashMap::new();
-    for (name, e) in &ct.parameters {
+    for (name, e) in ct.parameters.iter().filter(|(name, _)| !crate::crosstab::is_setting(name)) {
         params.insert(name.clone(), eval(e, le.scope, le.env)?);
     }
-    // The rows: a subdataset run's, or the report's own.
-    let mut own_records: Vec<Row> = Vec::new();
+    let settings = crate::crosstab::dataset_settings(ct);
+    // The rows: a subdataset run's, or those of the report it has taken in so far.
+    let mut run_records: Vec<Record> = Vec::new();
     let mut run_params = HashMap::new();
     let mut dataset_fields = Vec::new();
+    let mut run_vars: Option<RowVariables> = None;
     let sub = ct.run.is_some();
     if let Some(run) = &ct.run {
         let list = ListElement {
@@ -3203,11 +3373,38 @@ fn fill_crosstab(le: &mut LayoutEnv, ct: &CrosstabElement, el: &Element) -> Resu
         };
         // Read here rather than by a fill of their own: counted here.
         count_rows(le.images, records.len())?;
-        own_records = records.into_iter().map(Row::Owned).collect();
+        // The subdataset's variables, when the crosstab reads them.
+        if reads_variables(ct, &settings) {
+            run_vars = Some(run_variables(le, &report, &records, run_params.clone())?);
+        }
+        run_records = records;
         dataset_fields = report.fields.clone();
     }
-    let (records, fields): (&[Row], &[Field]) =
-        if sub { (&own_records, &dataset_fields) } else { (le.records, &le.report.fields) };
+    let own_records: Vec<Row> = run_records.iter().map(Row::Borrowed).collect();
+    let taken = le.records;
+    // Rows of the report: those taken in since the crosstab last started over.
+    let (records, fields, first): (&[Row], &[Field], usize) = if sub {
+        (&own_records, &dataset_fields, 0)
+    } else if taken.rows.on {
+        let end = taken.rows.vars.len().min(taken.records.len());
+        let start = match &settings.reset {
+            ResetType::Group(g) => le.report.groups.iter().position(|x| &x.name == g).map_or(0, |i| taken.rows.groups[i]),
+            ResetType::Page => taken.rows.page,
+            ResetType::Column => taken.rows.column,
+            ResetType::Report | ResetType::None => 0,
+        };
+        let start = start.min(end);
+        (&taken.records[start..end], &le.report.fields, start)
+    } else {
+        (taken.records, &le.report.fields, 0)
+    };
+    let vars_of = |i: usize| -> Option<(&[Value], &HashMap<String, usize>)> {
+        match &run_vars {
+            Some((vars, index)) => vars.get(i).map(|v| (&v[..], index)),
+            None if !sub && taken.rows.on => taken.rows.vars.get(first + i).map(|v| (&v[..], taken.var_index)),
+            None => None,
+        }
+    };
 
     let defs: Vec<VarDef> = ct
         .measures
@@ -3228,8 +3425,16 @@ fn fill_crosstab(le: &mut LayoutEnv, ct: &CrosstabElement, el: &Element) -> Resu
     let mut seen_rows = HashSet::new();
     let mut seen_columns = HashSet::new();
     let mut aggregates: HashMap<String, Vec<VarState>> = HashMap::new();
-    for record in records {
-        let scope = RecordScope { record, fields, params: if sub { Some(&run_params) } else { None }, outer: le.scope };
+    let mut any = false;
+    for (i, record) in records.iter().enumerate() {
+        let scope =
+            RecordScope { record, fields, params: if sub { Some(&run_params) } else { None }, vars: vars_of(i), outer: le.scope };
+        if let Some(w) = settings.increment_when {
+            if !condition(&eval(w, &scope, le.env)?, le.env)? {
+                continue;
+            }
+        }
+        any = true;
         let bucket = |g: &CrosstabGroup| -> Result<Value> {
             Ok(match &g.bucket {
                 Some(e) => g.class.coerce(eval(e, &scope, le.env)?),
@@ -3263,14 +3468,30 @@ fn fill_crosstab(le: &mut LayoutEnv, ct: &CrosstabElement, el: &Element) -> Resu
         }
     }
     let totals = |gs: &[CrosstabGroup]| gs.iter().map(|g| g.total_position).collect::<Vec<_>>();
-    let order = |gs: &[CrosstabGroup]| gs.iter().map(|g| g.descending).collect::<Vec<_>>();
+    // `isDataPreSorted`: buckets come in the order of the rows, not sorted (those with an
+    // `orderByExpression` still sort by it).
+    let pre_sorted = settings.pre_sorted;
+    let order =
+        |gs: &[CrosstabGroup]| gs.iter().map(|g| g.descending && !(pre_sorted && g.order_by.is_none())).collect::<Vec<_>>();
+    let arrival = |paths: &[Vec<Value>], gs: &[CrosstabGroup]| {
+        let mut first = HashMap::new();
+        if pre_sorted {
+            for (i, _) in gs.iter().enumerate().filter(|(_, g)| g.order_by.is_none()) {
+                for p in paths {
+                    let n = first.len() as i64;
+                    first.entry(key(&p[..=i])).or_insert(Value::Long(n));
+                }
+            }
+        }
+        first
+    };
+    let (row_arrival, column_arrival) = (arrival(&row_paths, &ct.row_groups), arrival(&column_paths, &ct.column_groups));
     // Like JasperReports, totals add up the values of the buckets below them in print order
     // (not the rows again), which decides how floating-point sums round.
     {
         use crate::crosstab::{prefixes, sorted_paths};
-        let natural = HashMap::new();
-        let rows_sorted = sorted_paths(&row_paths, &order(&ct.row_groups), &natural);
-        let columns_sorted = sorted_paths(&column_paths, &order(&ct.column_groups), &natural);
+        let rows_sorted = sorted_paths(&row_paths, &order(&ct.row_groups), &row_arrival);
+        let columns_sorted = sorted_paths(&column_paths, &order(&ct.column_groups), &column_arrival);
         let cell = |r: &[Value], c: &[Value]| format!("{}|{}", key(r), key(c));
         let merge_into = |target: String, parts: Vec<String>, aggregates: &mut HashMap<String, Vec<VarState>>| {
             let merged: Vec<Option<VarState>> = (0..defs.len())
@@ -3339,12 +3560,14 @@ fn fill_crosstab(le: &mut LayoutEnv, ct: &CrosstabElement, el: &Element) -> Resu
         parts: Vec::new(),
     };
     // `orderByExpression`: each bucket's sort value, computed on its totals.
-    let mut row_order = HashMap::new();
-    let mut column_order = HashMap::new();
-    for (row_axis, groups, paths) in [(true, &ct.row_groups, &row_paths), (false, &ct.column_groups, &column_paths)] {
+    let mut row_order = row_arrival.clone();
+    let mut column_order = column_arrival.clone();
+    for (row_axis, groups, paths, arrival) in
+        [(true, &ct.row_groups, &row_paths, &row_arrival), (false, &ct.column_groups, &column_paths, &column_arrival)]
+    {
         for (i, g) in groups.iter().enumerate() {
             let Some(e) = &g.order_by else { continue };
-            let sorted = crate::crosstab::sorted_paths(paths, &order(groups), &HashMap::new());
+            let sorted = crate::crosstab::sorted_paths(paths, &order(groups), arrival);
             for prefix in crate::crosstab::prefixes(&sorted, i + 1) {
                 let none: &[Value] = &[];
                 let (row, column) = if row_axis { (&prefix[..], none) } else { (none, &prefix[..]) };
@@ -3357,7 +3580,7 @@ fn fill_crosstab(le: &mut LayoutEnv, ct: &CrosstabElement, el: &Element) -> Resu
             }
         }
     }
-    if !records.is_empty() {
+    if any {
         filled.rows = leaves(&row_paths, &totals(&ct.row_groups), &order(&ct.row_groups), &row_order);
         filled.columns = leaves(&column_paths, &totals(&ct.column_groups), &order(&ct.column_groups), &column_order);
     }
@@ -3367,6 +3590,40 @@ fn fill_crosstab(le: &mut LayoutEnv, ct: &CrosstabElement, el: &Element) -> Resu
     let header_w: f32 = ct.row_groups.iter().map(|g| g.size).sum();
     filled.parts = split_parts(&filled.column_widths, header_w, ct.repeat_row_headers, el.width);
     Ok(Arc::new(filled))
+}
+
+/// Whether the buckets, measures or `incrementWhenExpression` of a crosstab read variables.
+fn reads_variables(ct: &CrosstabElement, settings: &crate::crosstab::DatasetSettings) -> bool {
+    let mut names = Vec::new();
+    let groups = ct.row_groups.iter().chain(&ct.column_groups).filter_map(|g| g.bucket.as_ref());
+    for e in groups.chain(ct.measures.iter().filter_map(|m| m.expr.as_ref())).chain(settings.increment_when) {
+        e.variables(&mut names);
+    }
+    !names.is_empty()
+}
+
+/// The variables of a dataset after each of its rows, and the index of each by name.
+type RowVariables = (Vec<Box<[Value]>>, HashMap<String, usize>);
+
+/// The variables of a crosstab's subdataset after each of its rows, by name: the rows run
+/// through the subdataset's variables and groups, with nothing printed.
+fn run_variables(
+    le: &mut LayoutEnv,
+    report: &Report,
+    records: &[Record],
+    params: HashMap<String, Value>,
+) -> Result<RowVariables> {
+    let env = EvalEnv { locale: le.env.locale, groovy: report.language == Language::Groovy, now: le.env.now };
+    // The rows were counted where they were read: going through them again counts nothing.
+    let read = le.images.rows_read;
+    le.images.rows_read = read.saturating_sub(records.len());
+    let mut filler = new_filler(report, Rows::from_slice(records, report), params, le.fonts, le.images, &env)?;
+    filler.taken.on = true;
+    filler.take_rows()?;
+    let taken = (std::mem::take(&mut filler.taken.vars), std::mem::take(&mut filler.var_index));
+    drop(filler);
+    le.images.rows_read = read;
+    Ok(taken)
 }
 
 /// Combines the aggregates of several buckets in order, the way JasperReports computes crosstab
@@ -3424,6 +3681,12 @@ fn merge_states(def: &VarDef, states: &[&VarState]) -> Option<VarState> {
                 if !s.value.is_null() && (out.value.is_null() || s.value.compare(&out.value) == Some(want)) {
                     out.value = s.value.clone();
                 }
+            }
+        }
+        // The first bucket in print order that took a row in (`JRFirstIncrementer.combine`).
+        Calculation::First => {
+            if let Some(s) = states.iter().find(|s| s.initialized) {
+                out.value = s.value.clone();
             }
         }
         Calculation::DistinctCount => {
@@ -3541,6 +3804,7 @@ fn place_cell(
     }
     let mut cell_le = LayoutEnv {
         fonts: &mut *le.fonts,
+        frame_styles: &mut *le.frame_styles,
         images: &mut *le.images,
         repeated: le.repeated,
         first_on_page: le.first_on_page,
@@ -3553,6 +3817,7 @@ fn place_cell(
         min_height: 0.0,
         split_tall: le.split_tall,
         fixed: le.fixed,
+        measure: le.measure,
     };
     let layout = layout_elements(&mut cell_le, std::slice::from_ref(&frame), y + h, None)?;
     out.extend(layout.items);
@@ -3595,6 +3860,170 @@ fn run_dataset_report(le: &mut LayoutEnv, run: &DatasetRun, report: Report, what
 
 /// Filled content as elements hold it.
 type Shared = Arc<Vec<Segment>>;
+
+/// What is left of filled content cut on a page: the segments `heads` of `all` (its page and
+/// column headers, printed again), then `all[from..]`. It is kept in place in what was filled,
+/// not copied for each page, and read only as far as a page needs, so that content over many
+/// pages costs each page about what it prints; an element holds it as an empty stand-in (see
+/// [`keep_rest`]).
+#[derive(Debug, Clone)]
+pub(crate) struct ContentRest {
+    all: Shared,
+    heads: Vec<usize>,
+    from: usize,
+    /// Worked out once for `all`, shared by what is left of it page after page.
+    index: Arc<std::sync::OnceLock<ContentIndex>>,
+}
+
+/// What [`ContentRest`] looks up in all of the content.
+#[derive(Debug)]
+struct ContentIndex {
+    /// Where the page and column headers are (`header` segments but the page footers).
+    headers: Vec<usize>,
+    /// Where the last page footer is.
+    last_footer: Option<usize>,
+    /// The heights of the bands (the segments but the page footers) before each segment, when
+    /// any sum of them comes out the same in whatever order it is added: every height a
+    /// multiple of the same power of two, and twice all of them together still exact. A
+    /// height is then worked out from these without adding the bands up again, and is the
+    /// same to the bit as [`flow_height`].
+    before: Option<Vec<f32>>,
+}
+
+impl ContentIndex {
+    fn of(all: &[Segment]) -> ContentIndex {
+        let headers = all.iter().enumerate().filter(|(_, s)| s.header && !s.footer).map(|(i, _)| i).collect();
+        let last_footer = all.iter().rposition(|s| s.footer);
+        ContentIndex { headers, last_footer, before: exact_sums(all) }
+    }
+}
+
+/// The heights of the bands of `all` before each of its segments, when every sum of them is
+/// exact (see [`ContentIndex::before`]).
+fn exact_sums(all: &[Segment]) -> Option<Vec<f32>> {
+    // The finest power of two the heights are multiples of (up to 2^-16).
+    let mut unit = 1.0f32;
+    for s in all.iter().filter(|s| !s.footer) {
+        if !(s.height.is_finite() && s.height >= 0.0) {
+            return None;
+        }
+        while (s.height * unit).fract() != 0.0 {
+            unit *= 2.0;
+            if unit > 65536.0 {
+                return None;
+            }
+        }
+    }
+    // Every partial sum, of a part of the content with its headers again, is a multiple of
+    // 1/unit below 2^24/unit: exact in f32.
+    let total: f64 = all.iter().filter(|s| !s.footer).map(|s| f64::from(s.height)).sum();
+    if 2.0 * total * f64::from(unit) >= f64::from(1u32 << 24) {
+        return None;
+    }
+    let mut before = Vec::with_capacity(all.len() + 1);
+    let mut sum = 0.0f32;
+    for s in all {
+        before.push(sum);
+        if !s.footer {
+            sum += s.height;
+        }
+    }
+    before.push(sum);
+    Some(before)
+}
+
+impl ContentRest {
+    /// All of `content`.
+    fn whole(content: Shared) -> ContentRest {
+        ContentRest { all: content, heads: Vec::new(), from: 0, index: Default::default() }
+    }
+
+    fn index(&self) -> &ContentIndex {
+        self.index.get_or_init(|| ContentIndex::of(&self.all))
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &Segment> + Clone {
+        self.heads.iter().map(|&i| &self.all[i]).chain(self.all[self.from..].iter())
+    }
+
+    /// The bands (the segments but the page footers), each with the page footer for a page
+    /// that ends before it: the last one given before it (see `Filler::flow_footer`).
+    fn bands(&self) -> impl Iterator<Item = (&Segment, Option<&Segment>)> {
+        let mut footer = None;
+        self.iter().filter_map(move |s| {
+            if s.footer {
+                footer = Some(s);
+                None
+            } else {
+                Some((s, footer))
+            }
+        })
+    }
+
+    /// The last page footer given in the content.
+    fn last_footer(&self) -> Option<&Segment> {
+        // The headers printed again are no page footers.
+        self.index().last_footer.filter(|&i| i >= self.from).map(|i| &self.all[i])
+    }
+
+    /// The content's height, leaving out page-footer templates: [`flow_height`], without adding
+    /// up all of it where that gives the same.
+    fn height(&self) -> f32 {
+        if let Some(before) = &self.index().before {
+            let heads = flow_height(self.heads.iter().map(|&i| &self.all[i]));
+            let height = heads + (before[self.all.len()] - before[self.from]);
+            // A sum of nothing may be -0.0.
+            if height != 0.0 {
+                return height;
+            }
+        }
+        flow_height(self.iter())
+    }
+
+    /// What goes on after the content is cut before its band `k` (counting the segments but
+    /// the page footers): its page and column headers, printed again, then the bands after the
+    /// cut and the page footers given among them. `None` when the content has no band `k`.
+    fn after(&self, k: usize) -> Option<ContentRest> {
+        let last = self.iter().enumerate().filter(|(_, s)| !s.footer).map(|(i, _)| i).nth(k.checked_sub(1)?)?;
+        let n = self.heads.len();
+        let headers = &self.index().headers;
+        let later = headers.partition_point(|&i| i < self.from);
+        let mut heads: Vec<usize> = self.heads.iter().copied().filter(|&i| self.all[i].header && !self.all[i].footer).collect();
+        heads.extend_from_slice(&headers[later..]);
+        let from = if last < n {
+            heads.extend_from_slice(&self.heads[last + 1..]);
+            self.from
+        } else {
+            self.from + (last - n) + 1
+        };
+        Some(ContentRest { all: self.all.clone(), heads, from, index: self.index.clone() })
+    }
+}
+
+/// Height of content, leaving out page-footer templates (as [`Segment::flow_height`]).
+fn flow_height<'s>(segments: impl Iterator<Item = &'s Segment>) -> f32 {
+    segments.filter(|s| !s.footer).map(|s| s.height).sum()
+}
+
+/// The stand-in an element holds for `rest`, which it stands for while it is in use.
+fn keep_rest(images: &mut ImageStore, rest: ContentRest) -> Shared {
+    let stand_in = Shared::default();
+    images.rests.retain(|(kept, _)| kept.strong_count() > 0);
+    images.rests.push((Arc::downgrade(&stand_in), rest));
+    stand_in
+}
+
+/// The content an element holds: what its stand-in stands for (see [`keep_rest`]), or else
+/// all of it.
+fn rest_of(images: &mut ImageStore, content: &Shared) -> ContentRest {
+    if !images.rests.is_empty() {
+        images.rests.retain(|(kept, _)| kept.strong_count() > 0);
+        if let Some((_, rest)) = images.rests.iter().find(|(kept, _)| std::ptr::eq(kept.as_ptr(), Arc::as_ptr(content))) {
+            return rest.clone();
+        }
+    }
+    ContentRest::whole(content.clone())
+}
 
 /// A report filled without pagination: its bands as segments, its final variables, and the
 /// page breaks it foresaw (see [`FlowBreaks`]).
@@ -3687,28 +4116,26 @@ fn refill(le: &mut LayoutEnv, source: &Refill, at: &[usize], room: Option<f32>) 
     Ok((segments, foreseen))
 }
 
-/// The rest of content cut before its band `k` (counting the segments but the page footers):
-/// its page and column headers, printed again, then the bands after the cut and the page
-/// footers given among them. `None` when the content has no band `k`.
-fn rest_after(content: &[Segment], k: usize) -> Option<Vec<Segment>> {
-    let last = content.iter().enumerate().filter(|(_, s)| !s.footer).map(|(i, _)| i).nth(k.checked_sub(1)?)?;
-    let mut rest: Vec<Segment> = content.iter().filter(|s| s.header && !s.footer).cloned().collect();
-    rest.extend(content[last + 1..].iter().cloned());
-    Some(rest)
+/// Refilled content, all of it (`base` 0) or the rest of it after the cut at `base`, kept for
+/// an element to hold. `None` when the content has no band `base`.
+fn refilled_from(images: &mut ImageStore, full: Vec<Segment>, base: usize) -> Option<Shared> {
+    let full = Arc::new(full);
+    if base == 0 {
+        return Some(full);
+    }
+    Some(keep_rest(images, ContentRest::whole(full).after(base)?))
 }
 
 /// The rest of refilled content as it goes on a page: when it is short enough for a page to
 /// hold whole, without the page breaks foreseen in it, which a page with more room than
 /// foreseen does not make (it prints it whole, and is not cut).
-fn last_rest(le: &mut LayoutEnv, content: &Arc<Vec<Segment>>) -> Result<Arc<Vec<Segment>>> {
+fn last_rest(le: &mut LayoutEnv, content: &Shared) -> Result<Shared> {
     let Some(r) = find_refill(le.images, content) else { return Ok(content.clone()) };
-    if r.foreseen.is_empty() || Segment::flow_height(content) > le.report.page_height {
+    if r.foreseen.is_empty() || rest_of(le.images, content).height() > le.report.page_height {
         return Ok(content.clone());
     }
     let (full, _) = refill(le, &r.source, &r.confirmed, None)?;
-    let rest = if r.base == 0 { Some(full) } else { rest_after(&full, r.base) };
-    let Some(rest) = rest else { return Ok(content.clone()) };
-    let rest = Arc::new(rest);
+    let Some(rest) = refilled_from(le.images, full, r.base) else { return Ok(content.clone()) };
     keep_refill(le.images, &rest, Refillable { foreseen: Vec::new(), room: None, ..r });
     Ok(rest)
 }
@@ -3716,27 +4143,21 @@ fn last_rest(le: &mut LayoutEnv, content: &Arc<Vec<Segment>>) -> Result<Arc<Vec<
 /// Where content is cut to fit `room`: the number of its bands (counting the segments but the
 /// page footers) that go on this page. When the content goes on past the page, its page
 /// footer prints on this page too, so room is left for it.
-fn cut_index(all: &[Segment], room: f32) -> usize {
-    // The content's bands, and the page footer for a page that ends before each: the last one
-    // given before it, else the last one of all (see `Filler::flow_footer`).
-    let mut segments: Vec<&Segment> = Vec::new();
-    let mut before = Vec::new();
-    let mut footer = None;
-    for s in all {
-        if s.footer {
-            footer = Some(s);
-        } else {
-            segments.push(s);
-            before.push(footer);
-        }
-    }
-    let footer_after = |k: usize| before.get(k + 1).copied().flatten().or(footer);
-    let fits_whole = segments.iter().map(|s| s.height).sum::<f32>() <= room + 1e-3;
-    let footer_h = |k: usize| if fits_whole { 0.0 } else { footer_after(k).map_or(0.0, |f| f.height) };
+fn cut_index(all: &ContentRest, room: f32) -> usize {
+    // The page footer for a page that ends before band k + 1: the last one given before it,
+    // else the last one of all (see `Filler::flow_footer`).
+    let last_footer = all.last_footer();
+    let fits_whole = all.height() <= room + 1e-3;
+    let mut bands = all.bands().peekable();
     let mut used = 0.0;
     let mut k = 0;
-    while k < segments.len() && used + segments[k].height + footer_h(k) <= room + 1e-3 {
-        used += segments[k].height;
+    while let Some((s, _)) = bands.next() {
+        let footer_h =
+            if fits_whole { 0.0 } else { bands.peek().and_then(|&(_, f)| f).or(last_footer).map_or(0.0, |f| f.height) };
+        if used + s.height + footer_h > room + 1e-3 {
+            break;
+        }
+        used += s.height;
         k += 1;
     }
     k
@@ -3752,22 +4173,26 @@ fn cut_index(all: &[Segment], room: f32) -> usize {
 /// one (the first page's room is no guide to the next ones: none foreseen then). A foreseen
 /// break before the cut (this page has more room than foreseen) means this page's part is
 /// wrong: it is filled again for this page's room, then without foreseeing.
-fn settle_cut(le: &mut LayoutEnv, mut all: Arc<Vec<Segment>>, room: f32) -> Result<(Shared, usize, Option<Shared>)> {
+fn settle_cut(le: &mut LayoutEnv, mut all: Shared, room: f32) -> Result<(Shared, usize, Option<Shared>)> {
     let Some(mut refill_of) = find_refill(le.images, &all) else {
-        let k = cut_index(&all, room);
+        let k = cut_index(&rest_of(le.images, &all), room);
         return Ok((all, k, None));
     };
     let mut tries = 0;
     loop {
-        let k = cut_index(&all, room);
-        let bands: Vec<&Segment> = all.iter().filter(|s| !s.footer).collect();
-        if k == 0 || (k < bands.len() && bands[..k].iter().all(|s| s.header)) {
+        let content = rest_of(le.images, &all);
+        let k = cut_index(&content, room);
+        // Whether the content goes on after the bands that fit.
+        let mut bands = content.bands().map(|(s, _)| s);
+        let only_headers = bands.by_ref().take(k).filter(|s| !s.header).count() == 0;
+        let more = bands.next().is_some();
+        if k == 0 || (more && only_headers) {
             // Nothing goes on this page: the content moves whole.
             return Ok((all, k, None));
         }
         let r = refill_of;
         let Some(g) = (r.base + k).checked_sub(r.headers) else { return Ok((all, k, None)) };
-        let wrong = r.foreseen.iter().any(|&b| b > r.base && (k >= bands.len() || b < g));
+        let wrong = r.foreseen.iter().any(|&b| b > r.base && (!more || b < g));
         if wrong {
             if tries == 2 {
                 return Ok((all, k, None));
@@ -3775,29 +4200,28 @@ fn settle_cut(le: &mut LayoutEnv, mut all: Arc<Vec<Segment>>, room: f32) -> Resu
             let room_now = (tries == 0).then_some(room);
             tries += 1;
             let (full, foreseen) = refill(le, &r.source, &r.confirmed, room_now)?;
-            let again = if r.base == 0 { Some(full) } else { rest_after(&full, r.base) };
-            let Some(again) = again else { return Ok((all, k, None)) };
-            all = Arc::new(again);
+            let Some(again) = refilled_from(le.images, full, r.base) else { return Ok((all, k, None)) };
+            all = again;
             refill_of = Refillable { foreseen, room: room_now, ..r };
             keep_refill(le.images, &all, refill_of.clone());
             continue;
         }
-        if k >= bands.len() {
+        if !more {
             return Ok((all, k, None));
         }
         // It goes on on the next page, with its page and column variables starting over.
         let mut confirmed = r.confirmed.clone();
         confirmed.push(g);
         let (rest, foreseen, room_next) = if r.foreseen.first() == Some(&g) {
-            (rest_after(&all, k), r.foreseen[1..].to_vec(), r.room)
+            (content.after(k), r.foreseen[1..].to_vec(), r.room)
         } else {
             let room_next = (!r.confirmed.is_empty()).then_some(room);
             let (full, foreseen) = refill(le, &r.source, &confirmed, room_next)?;
-            (rest_after(&full, g), foreseen, room_next)
+            (ContentRest::whole(Arc::new(full)).after(g), foreseen, room_next)
         };
         let Some(rest) = rest else { return Ok((all, k, None)) };
         let headers = rest.iter().take_while(|s| s.header && !s.footer).count();
-        let rest = Arc::new(rest);
+        let rest = keep_rest(le.images, rest);
         let next = Refillable { source: r.source.clone(), confirmed, foreseen, room: room_next, base: g, headers };
         keep_refill(le.images, &rest, next);
         return Ok((all, k, Some(rest)));
@@ -3941,6 +4365,8 @@ struct Pending {
 
 struct Filler<'a> {
     report: &'a Report,
+    /// See [`LayoutEnv::frame_styles`].
+    frame_styles: HashMap<String, StyledParts>,
     rows: Rows<'a>,
     params: HashMap<String, Value>,
     fonts: &'a mut FontSet,
@@ -3996,6 +4422,8 @@ struct Filler<'a> {
     /// Charts of the report and the data collected for each (by chart id).
     charts: Vec<&'a crate::chart::ChartElement>,
     chart_data: HashMap<usize, crate::chart::DataState>,
+    /// The rows added to crosstabs over the report's own rows, with their variables.
+    taken: TakenRows,
     /// Current column (multi-column reports) and where columns start on this page.
     column: u32,
     column_top: f32,
@@ -4211,6 +4639,16 @@ impl<'a> Filler<'a> {
         Ok(())
     }
 
+    /// Adds the current row, its variables just calculated, to the rows crosstabs over the
+    /// report's rows take in (JasperReports increments element datasets as it calculates the
+    /// variables of each row: `JRCalculator.calculateVariables`).
+    fn take_row(&mut self) {
+        if self.taken.on {
+            let vars = self.estimated.as_deref().unwrap_or(&self.committed);
+            self.taken.vars.push(vars.iter().map(|v| v.value.clone()).collect());
+        }
+    }
+
     /// A record already counted where its band began: the variables that just started again
     /// keep their new values instead of taking it in once more.
     fn carry_estimate(&mut self, pred: impl Fn(&ResetType) -> bool) {
@@ -4224,6 +4662,21 @@ impl<'a> Filler<'a> {
     }
 
     fn reset_where(&mut self, pred: impl Fn(&ResetType) -> bool) -> Result<()> {
+        if self.taken.on {
+            // Crosstabs reset with these start over: they take in the rows from here on.
+            let taken = self.taken.vars.len();
+            for (i, g) in self.report.groups.iter().enumerate() {
+                if pred(&ResetType::Group(g.name.clone())) {
+                    self.taken.groups[i] = taken;
+                }
+            }
+            if pred(&ResetType::Page) {
+                self.taken.page = taken;
+            }
+            if pred(&ResetType::Column) {
+                self.taken.column = taken;
+            }
+        }
         for ch in &self.charts {
             if pred(&ch.dataset.reset) {
                 self.chart_data.remove(&ch.id);
@@ -4277,10 +4730,11 @@ impl<'a> Filler<'a> {
         self.layout_within(band, mode, None, 0.0, false)
     }
 
-    /// Lays out a page footer (or last page footer). JasperReports fills it in its designed
-    /// height and never lets it grow (`fillFixedBand`: `JRFillBand.fill()`, with the band's own
-    /// height as the available height and overflow not allowed): its elements stretch only down
-    /// to the band's bottom, texts are cut there, and what is pushed below it is not printed.
+    /// Lays out a page footer (or last page footer) or a column footer. JasperReports fills
+    /// them in their designed height and never lets them grow (`fillFixedBand`:
+    /// `JRFillBand.fill()`, with the band's own height as the available height and overflow not
+    /// allowed): their elements stretch only down to the band's bottom, texts are cut there, and
+    /// what is pushed below it is not printed.
     fn layout_footer(&mut self, band: &Band, mode: Values) -> Result<Option<BandLayout>> {
         self.layout_within(band, mode, Some(band.height), 0.0, true)
     }
@@ -4327,6 +4781,7 @@ impl<'a> Filler<'a> {
         }
         let mut le = LayoutEnv {
             fonts: self.fonts,
+            frame_styles: &mut self.frame_styles,
             images: self.images,
             repeated: &self.repeated,
             first_on_page: !self.page_has_content,
@@ -4335,10 +4790,11 @@ impl<'a> Filler<'a> {
             scope: &ctx,
             charts: &self.chart_data,
             report: self.report,
-            records: self.rows.seen(),
+            records: Taken { records: self.rows.seen(), rows: &self.taken, var_index: &self.var_index },
             min_height,
             split_tall: self.split_tall,
             fixed,
+            measure: false,
         };
         let mut layout = layout_elements(&mut le, &band.elements, band.height, avail)?;
         self.plan_auto(&mut layout, record, &vars);
@@ -4347,6 +4803,44 @@ impl<'a> Filler<'a> {
 
     /// Lays out a list of elements (a band or the continuation of a split band).
     fn layout_elems(&mut self, elements: &[Element], design_h: f32, mode: Values, avail: Option<f32>) -> Result<BandLayout> {
+        self.lay_out_elems(elements, design_h, mode, avail, false)
+    }
+
+    /// Lays out a list of elements whole when it fits in `space`; one that does not is only
+    /// measured (see [`BandLayout::measured`]): the page cuts it, and what its subreports,
+    /// tables and lists still have to print would be laid out for nothing, on every page they
+    /// go on.
+    fn layout_if_fits(&mut self, elements: &[Element], design_h: f32, mode: Values, space: f32) -> Result<BandLayout> {
+        let measured = self.lay_out_elems(elements, design_h, mode, None, true)?;
+        if measured.height <= space + 1e-3 {
+            return self.layout_elems(elements, design_h, mode, None);
+        }
+        Ok(measured)
+    }
+
+    /// `full`, laid out to be printed if it was only measured.
+    fn whole(
+        &mut self,
+        charged: &mut usize,
+        full: BandLayout,
+        elements: &[Element],
+        design_h: f32,
+        mode: Values,
+    ) -> Result<BandLayout> {
+        if !full.measured {
+            return Ok(full);
+        }
+        self.once(charged, |f| f.layout_elems(elements, design_h, mode, None))
+    }
+
+    fn lay_out_elems(
+        &mut self,
+        elements: &[Element],
+        design_h: f32,
+        mode: Values,
+        avail: Option<f32>,
+        measure: bool,
+    ) -> Result<BandLayout> {
         let record = self.rows.record(mode);
         let vars: Vec<VarState> = self.ctx_vars(mode).to_vec();
         let ctx = Ctx {
@@ -4361,6 +4855,7 @@ impl<'a> Filler<'a> {
         };
         let mut le = LayoutEnv {
             fonts: self.fonts,
+            frame_styles: &mut self.frame_styles,
             images: self.images,
             repeated: &self.repeated,
             first_on_page: !self.page_has_content,
@@ -4369,10 +4864,11 @@ impl<'a> Filler<'a> {
             scope: &ctx,
             charts: &self.chart_data,
             report: self.report,
-            records: self.rows.seen(),
+            records: Taken { records: self.rows.seen(), rows: &self.taken, var_index: &self.var_index },
             min_height: 0.0,
             split_tall: self.split_tall,
             fixed: false,
+            measure,
         };
         let mut layout = layout_elements(&mut le, elements, design_h, avail)?;
         self.plan_auto(&mut layout, record, &vars);
@@ -4408,6 +4904,10 @@ impl<'a> Filler<'a> {
             if let TextContent::Expression { expr, pattern_expr, .. } = &te.content {
                 expr.iter().chain(pattern_expr.iter()).for_each(|e| e.variables(&mut names));
             }
+        }
+        // And what its style property expressions read.
+        if let Some(Expr::Method { args, .. }) = d.styled.as_deref().and_then(|(el, _)| later_style(el)) {
+            args.iter().for_each(|e| e.variables(&mut names));
         }
         let mut waits: Vec<(EvaluationTime, Option<String>, Vec<usize>)> = Vec::new();
         for name in names {
@@ -4791,13 +5291,12 @@ impl<'a> Filler<'a> {
         let footer = self.page_footer_band(last);
         if self.flow.is_some() {
             // Subreport mode: footers follow the content.
-            if let Some(band) = &r.column_footer {
-                self.print_band_at_offset(band, mode)?;
-            }
-            if let Some(l) = footer.map(|band| self.layout_footer(band, mode)).transpose()?.flatten() {
-                let (y, h) = (self.offset_y, l.height);
-                self.emit(l, y);
-                self.offset_y += h;
+            for band in [r.column_footer.as_ref(), footer].into_iter().flatten() {
+                if let Some(l) = self.layout_footer(band, mode)? {
+                    let (y, h) = (self.offset_y, l.height);
+                    self.emit(l, y);
+                    self.offset_y += h;
+                }
             }
             return self.resolve_pending(|t| matches!(t.time, EvaluationTime::Page | EvaluationTime::Column), mode);
         }
@@ -4839,7 +5338,7 @@ impl<'a> Filler<'a> {
         if let Some(cf) = &r.column_footer {
             let y =
                 if r.float_column_footer { self.offset_y } else { r.page_height - r.margins.bottom - page_footer_h - cf.height };
-            if let Some(l) = self.layout(cf, mode)? {
+            if let Some(l) = self.layout_footer(cf, mode)? {
                 self.in_column = true;
                 self.emit(l, y);
                 self.in_column = false;
@@ -4877,7 +5376,8 @@ impl<'a> Filler<'a> {
 
     /// With `printOrder="Horizontal"`: the detail bands of the current record, in the next
     /// column of the current row, or at the start of a new row. JasperReports does not let
-    /// them grow there: what does not fit in a band's height is cut.
+    /// them grow there (`JRHorizontalFiller.fillDetail` fills them with `fillFixedBand`): they
+    /// are laid out as page footers are, see [`Filler::layout_footer`].
     fn print_detail_across(&mut self) -> Result<()> {
         let r = self.report;
         let cell_h: f32 = r.detail.iter().map(|b| b.height).sum();
@@ -4892,15 +5392,17 @@ impl<'a> Filler<'a> {
         let mut y = top;
         // In a report, JasperReports does not let a band in a row grow; in a list it does,
         // and every cell of a row is as tall as the tallest (see `fill_flow`).
-        let (avail, min) = match self.flow {
-            Some(_) => (None, self.row_heights.get(self.row_index).copied().filter(|_| r.detail.len() == 1).unwrap_or(0.0)),
-            None => (Some(0.0), 0.0),
+        let (fixed, min) = match self.flow {
+            Some(_) => (false, self.row_heights.get(self.row_index).copied().filter(|_| r.detail.len() == 1).unwrap_or(0.0)),
+            None => (true, 0.0),
         };
         self.in_column = true;
         for band in &r.detail {
-            let avail = avail.map(|_| band.height);
-            if let Some(l) = self.layout_within(band, Values::Estimated, avail, min, false)? {
-                let h = l.height;
+            let avail = fixed.then_some(band.height);
+            if let Some(l) = self.layout_within(band, Values::Estimated, avail, min, fixed)? {
+                // The next band goes below the designed height of this one, even when blank
+                // lines were removed from it (fillFixedBand, which does not let it shrink).
+                let h = if fixed { band.height } else { l.height };
                 self.emit(l, y);
                 y += h;
                 self.page_has_content = true;
@@ -4973,11 +5475,11 @@ impl<'a> Filler<'a> {
         let mut design_h = band.height;
         let mut layout = Some(first);
         loop {
+            let space = self.body_limit() - self.offset_y;
             let full = match layout.take() {
                 Some(l) => l,
-                None => self.once(&mut charged, |f| f.layout_elems(&elements, design_h, mode, None))?,
+                None => self.once(&mut charged, |f| f.layout_if_fits(&elements, design_h, mode, space))?,
             };
-            let space = self.body_limit() - self.offset_y;
             if full.height <= space + 1e-3 {
                 let (y, h, brk, col_brk) = (self.offset_y, full.height, full.has_break, full.has_column_break);
                 self.emit(full, y);
@@ -5010,6 +5512,7 @@ impl<'a> Filler<'a> {
             let keep_top = part.rest_reprints;
             if part.items.is_empty() && !self.page_has_content {
                 // Nothing fits even on an empty page: print it whole rather than loop forever.
+                let full = self.whole(&mut charged, full, &elements, design_h, mode)?;
                 let (y, h) = (self.offset_y, full.height);
                 self.emit(full, y);
                 self.offset_y += h;
@@ -5102,6 +5605,47 @@ impl<'a> Filler<'a> {
             };
             let d = &p.text;
             let item = match &d.what {
+                Deferred::Text(_) if d.styled.is_some() => {
+                    let (mut el, part) = d.styled.as_deref().cloned().unwrap_or_else(|| unreachable!());
+                    if let Some(styled) = later_style(&el).cloned() {
+                        apply_style_properties(&mut el, &styled, 0, &ctx, self.env, self.fonts);
+                    }
+                    let ElementKind::Text(te) = &el.kind else { unreachable!("a deferred text is a text element") };
+                    let back = (el.mode == Mode::Opaque).then_some(el.backcolor);
+                    match part {
+                        StyledPart::Background => match back {
+                            Some(fill) => PrintItem::Rect {
+                                x: d.x,
+                                y: d.y,
+                                w: d.w,
+                                h: d.h,
+                                fill: Some(fill),
+                                stroke: None,
+                                radius: 0.0,
+                                path: false,
+                            },
+                            None => PrintItem::Group(Vec::new()),
+                        },
+                        StyledPart::Text => {
+                            let value = text_value_full(&te.content, &ctx, self.env)?;
+                            if self.images.skip_cells && te.field.is_none() {
+                                text_item(self.fonts, te, el.forecolor, d.x, d.y, d.w, d.h, &value.text, true).0
+                            } else {
+                                let (item, printed) =
+                                    text_item_with_cell(self.fonts, te, el.forecolor, d.x, d.y, d.w, d.h, &value.text);
+                                tagged(
+                                    cell_item(self.fonts, te, el.forecolor, back, d.x, d.y, d.w, d.h, &value, item, printed),
+                                    d.tag,
+                                )
+                            }
+                        }
+                        StyledPart::Borders => {
+                            let mut lines = Vec::new();
+                            box_items(&te.boxed, d.x, d.y, d.w, d.h, &mut lines);
+                            PrintItem::Group(lines.into_iter().map(|l| l.item).collect())
+                        }
+                    }
+                }
                 Deferred::Text(te) => {
                     let value = text_value_full(&te.content, &ctx, self.env)?;
                     if self.images.skip_cells && te.field.is_none() {
@@ -5300,6 +5844,7 @@ impl<'a> Filler<'a> {
             }
             self.estimated = Some(self.calculate(&self.committed.clone())?);
             self.returned.clear();
+            self.take_row();
             self.increment_charts(|i| *i == crate::chart::Increment::Record, Values::Estimated)?;
             if r.horizontal {
                 self.print_detail_across()?;
@@ -5330,6 +5875,36 @@ impl<'a> Filler<'a> {
             self.group_footers(0, Values::Committed)?;
         }
         self.finish()
+    }
+
+    /// Reads every row and calculates the variables with each, as [`Filler::run`] does, but
+    /// prints nothing: the rows and variables a crosstab over a subdataset takes in.
+    fn take_rows(&mut self) -> Result<()> {
+        if !self.rows.advance(self.images)? {
+            return Ok(());
+        }
+        self.reset_where(|_| true)?;
+        let mut idx = 0usize;
+        loop {
+            if let Some(gi) = self.group_rupture()? {
+                if idx > 0 {
+                    let groups: Vec<String> = self.report.groups[gi..].iter().map(|g| g.name.clone()).collect();
+                    self.reset_where(|rt| matches!(rt, ResetType::Group(g) if groups.contains(g)))?;
+                }
+            }
+            self.estimated = Some(self.calculate(&self.committed.clone())?);
+            self.take_row();
+            if let Some(est) = self.estimated.take() {
+                self.committed = est;
+            }
+            idx += 1;
+            if idx % 256 == 0 {
+                check_time(self.images)?;
+            }
+            if !self.rows.advance(self.images)? {
+                return Ok(());
+            }
+        }
     }
 
     fn finish(&mut self) -> Result<()> {
@@ -5414,7 +5989,7 @@ impl<'a> Filler<'a> {
                 r.page_height - r.margins.bottom - pf
             };
             let space = limit - self.offset_y;
-            let full = self.once(charged, |f| f.layout_elems(&elements, design_h, mode, None))?;
+            let full = self.once(charged, |f| f.layout_if_fits(&elements, design_h, mode, space))?;
             if full.height <= space + 1e-3 {
                 let (y, h) = (self.offset_y, full.height);
                 self.emit(full, y);
@@ -5427,6 +6002,7 @@ impl<'a> Filler<'a> {
             let keep_top = part.rest_reprints;
             if part.items.is_empty() && !self.page_has_content {
                 // Nothing fits even on an empty page: print it whole rather than loop forever.
+                let full = self.whole(charged, full, &elements, design_h, mode)?;
                 let (y, h) = (self.offset_y, full.height);
                 self.emit(full, y);
                 self.offset_y += h;
@@ -5788,6 +6364,7 @@ fn new_filler<'a>(
     let committed = vec![VarState::default(); defs.len()];
     Ok(Filler {
         report,
+        frame_styles: HashMap::new(),
         rows,
         params,
         fonts,
@@ -5852,6 +6429,7 @@ fn new_filler<'a>(
             charts
         },
         chart_data: HashMap::new(),
+        taken: TakenRows { on: needs_all_rows(report), groups: vec![0; report.groups.len()], ..TakenRows::default() },
         column: 0,
         column_top: 0.0,
         in_column: false,

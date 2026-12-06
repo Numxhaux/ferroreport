@@ -29,7 +29,9 @@ editors/vscode/          VS Code extension for `.ferro`
 site/                    website, documentation and the visual designer (site/designer/)
 fixtures/<name>/         report.jrxml, data.json, params.json (optional), expected.json; fonts.txt
                          and fontsets.txt (--font, --font-set), jasper-extension/ (the same
-                         font sets for the reference run)
+                         font sets for the reference run), standard-fonts (its first line says
+                         why: the fixture prints text in a PDF standard font on purpose, so the
+                         PDF/UA check skips it)
 tools/compare.py         pixel comparison against JasperReports
 tools/compat.py          what changed since the previous release (pages, pixels, CSV)
 tools/compare_sheets.py  cell comparison of the Excel and CSV exports
@@ -37,6 +39,8 @@ tools/bench.py           speed and memory of one fixture, cold
 tools/bench_all.py       every number in the README: cold, warm JVM, each output format,
                          100,000 to 1,000,000 rows (--wait-idle on a shared machine)
 tools/bench_concurrent.py  many reports at once, in one process
+tools/bench_split.py     tables and subreports of 1,000 to 20,000 rows split over pages
+                         (--old: against another build, PDFs compared byte for byte)
 tools/oracle/            the reference renderer (a small Java program around JasperReports)
 ```
 

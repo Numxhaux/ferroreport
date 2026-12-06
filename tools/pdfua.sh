@@ -13,6 +13,9 @@ out=$root/target/pdfua
 rm -rf "$out" && mkdir -p "$out"
 for dir in "$root"/fixtures/*/; do
   name=$(basename "$dir")
+  # A fixture that prints text in a PDF standard font on purpose (as JasperReports does for text
+  # without a font it can embed) cannot be PDF/UA: every font must be inside the file.
+  if [ -f "$dir/standard-fonts" ]; then echo "$name: skipped, $(head -1 "$dir/standard-fonts")"; continue; fi
   args=("$dir/report.jrxml" --tagged -q -o "$out/$name.pdf" --now 2024-01-15T10:30:00)
   [ -f "$dir/data.json" ] && args+=(-d "$dir/data.json")
   [ -f "$dir/params.json" ] && args+=(-p "$dir/params.json")
