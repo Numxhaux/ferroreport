@@ -415,6 +415,18 @@ pub const JA: Locale = Locale {
 pub const JA_JP: Locale = Locale { tag: "ja_JP", currency_symbol: "\u{FFE5}", ..JA };
 
 impl Locale {
+    /// BC/AD names from Java 21.0.2's `DateFormatSymbols.getEras` (CLDR).
+    pub(crate) fn eras(&self) -> [&'static str; 2] {
+        match self.tag.split('_').next().unwrap_or("") {
+            "es" if matches!(self.tag, "es" | "es_ES" | "es_EA" | "es_IC" | "es_GQ" | "es_PH") => ["a. C.", "d. C."],
+            "es" | "pt" | "it" => ["a.C.", "d.C."],
+            "fr" => ["av. J.-C.", "ap. J.-C."],
+            "de" => ["v. Chr.", "n. Chr."],
+            "ja" => ["紀元前", "西暦"],
+            _ => ["BC", "AD"],
+        }
+    }
+
     /// Java 21's `DecimalFormatSymbols.getExponentSeparator` for the supported locales.
     pub(crate) fn exponent_separator(&self) -> &'static str {
         match self.tag {

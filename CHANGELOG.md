@@ -14,6 +14,10 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
   subreport of 20,000 rows in 0.6 s, 1.5 s and 2.6 s instead of 17 s, 38 s and 67 s. The output
   is the same, byte for byte. `tools/bench_split.py` times these cases at 1,000, 5,000 and 20,000
   rows (#199).
+- Date patterns use Java 21's localized BC/AD names for `G`, including Spanish regional
+  differences, instead of always writing `AD`. Other date fields and the public `Locale`
+  fields are unchanged (#209).
+
 - `DATERANGE("WEEK")` and shifted weeks use the requested locale's region, even when its
   formatting data comes from another locale (`en_FR`, `pt_AO`, `ja_DE`...). Other number/date
   formats and the public `Locale` fields are unchanged (#208).

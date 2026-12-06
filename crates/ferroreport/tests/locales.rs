@@ -474,3 +474,24 @@ fn japanese_and_british_are_javas() {
         ("en_GB", ["-1,234,567.50 \u{A3}", "-1,234,567.50", "Sat 5 Sept 2026", "05/09/2026, 14:07", "2:07 pm", "10:30:15 UTC"]),
     ]);
 }
+
+#[test]
+fn era_names_reach_report_fields_and_expressions() {
+    const ERAS: &str = r#"<jasperReport name="eras" pageWidth="595" pageHeight="842" columnWidth="555" leftMargin="20" rightMargin="20" topMargin="20" bottomMargin="20" whenNoDataType="AllSectionsNoDetail">
+  <title><band height="80">
+    <textField pattern="G yyyy-MM-dd"><reportElement x="0" y="0" width="555" height="20"/><textFieldExpression><![CDATA[new java.util.Date(1788617229000L)]]></textFieldExpression></textField>
+    <textField><reportElement x="0" y="20" width="555" height="20"/><textFieldExpression><![CDATA[DATEFORMAT(new java.util.Date(1788617229000L), "GG yyyy-MM-dd")]]></textFieldExpression></textField>
+    <textField><reportElement x="0" y="40" width="555" height="20"/><textFieldExpression><![CDATA[new java.text.SimpleDateFormat("GGGG yyyy-MM-dd").format(new java.util.Date(1788617229000L))]]></textFieldExpression></textField>
+    <textField><reportElement x="0" y="60" width="555" height="20"/><textFieldExpression><![CDATA[msg("{0,date,GGGGG yyyy-MM-dd}", new java.util.Date(1788617229000L))]]></textFieldExpression></textField>
+  </band></title>
+</jasperReport>"#;
+    // SimpleDateFormat on Java 21.0.2 (CLDR) for the same timestamp and patterns.
+    for (tag, era) in [("ja_JP", "西暦"), ("es_PH", "d. C."), ("es_MX", "d.C."), ("de_LI", "n. Chr."), ("fr_MC", "ap. J.-C.")] {
+        let expected = vec![format!("{era} 2026-09-05"); 4];
+        assert_eq!(template_lines(ERAS, Renderer::new().locale(tag), serde_json::json!({})), expected, "{tag}");
+    }
+    for (millis, era) in [(-62135769600001_i64, "紀元前"), (-62135769600000, "西暦")] {
+        let template = ERAS.replace("1788617229000", &millis.to_string()).replace(" yyyy-MM-dd", "");
+        assert_eq!(template_lines(&template, Renderer::new().locale("ja_JP"), serde_json::json!({})), vec![era; 4]);
+    }
+}
