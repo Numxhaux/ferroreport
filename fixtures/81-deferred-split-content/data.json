@@ -1,0 +1,207 @@
+[
+ {
+  "title": "Deferred values over several pages",
+  "items": [
+   {
+    "cat": "Hardware",
+    "name": "Item 01",
+    "amount": 12
+   },
+   {
+    "cat": "Hardware",
+    "name": "Item 02",
+    "amount": 7
+   },
+   {
+    "cat": "Hardware",
+    "name": "Item 03",
+    "amount": 25
+   },
+   {
+    "cat": "Hardware",
+    "name": "Item 04",
+    "amount": 3
+   },
+   {
+    "cat": "Hardware",
+    "name": "Item 05",
+    "amount": 18
+   },
+   {
+    "cat": "Hardware",
+    "name": "Item 06",
+    "amount": 9
+   },
+   {
+    "cat": "Hardware",
+    "name": "Item 07",
+    "amount": 14
+   },
+   {
+    "cat": "Hardware",
+    "name": "Item 08",
+    "amount": 6
+   },
+   {
+    "cat": "Hardware",
+    "name": "Item 09",
+    "amount": 21
+   },
+   {
+    "cat": "Hardware",
+    "name": "Item 10",
+    "amount": 11
+   },
+   {
+    "cat": "Software",
+    "name": "Item 11",
+    "amount": 5
+   },
+   {
+    "cat": "Software",
+    "name": "Item 12",
+    "amount": 16
+   },
+   {
+    "cat": "Software",
+    "name": "Item 13",
+    "amount": 8
+   },
+   {
+    "cat": "Software",
+    "name": "Item 14",
+    "amount": 19
+   },
+   {
+    "cat": "Software",
+    "name": "Item 15",
+    "amount": 4
+   },
+   {
+    "cat": "Software",
+    "name": "Item 16",
+    "amount": 13
+   },
+   {
+    "cat": "Software",
+    "name": "Item 17",
+    "amount": 22
+   },
+   {
+    "cat": "Software",
+    "name": "Item 18",
+    "amount": 10
+   },
+   {
+    "cat": "Software",
+    "name": "Item 19",
+    "amount": 2
+   },
+   {
+    "cat": "Software",
+    "name": "Item 20",
+    "amount": 17
+   },
+   {
+    "cat": "Services",
+    "name": "Item 21",
+    "amount": 15
+   },
+   {
+    "cat": "Services",
+    "name": "Item 22",
+    "amount": 24
+   },
+   {
+    "cat": "Services",
+    "name": "Item 23",
+    "amount": 1
+   },
+   {
+    "cat": "Services",
+    "name": "Item 24",
+    "amount": 20
+   },
+   {
+    "cat": "Services",
+    "name": "Item 25",
+    "amount": 9
+   },
+   {
+    "cat": "Services",
+    "name": "Item 26",
+    "amount": 6
+   },
+   {
+    "cat": "Services",
+    "name": "Item 27",
+    "amount": 23
+   },
+   {
+    "cat": "Services",
+    "name": "Item 28",
+    "amount": 12
+   },
+   {
+    "cat": "Services",
+    "name": "Item 29",
+    "amount": 7
+   },
+   {
+    "cat": "Services",
+    "name": "Item 30",
+    "amount": 30
+   },
+   {
+    "cat": "Training",
+    "name": "Item 31",
+    "amount": 8
+   },
+   {
+    "cat": "Training",
+    "name": "Item 32",
+    "amount": 14
+   },
+   {
+    "cat": "Training",
+    "name": "Item 33",
+    "amount": 3
+   },
+   {
+    "cat": "Training",
+    "name": "Item 34",
+    "amount": 19
+   },
+   {
+    "cat": "Training",
+    "name": "Item 35",
+    "amount": 11
+   },
+   {
+    "cat": "Training",
+    "name": "Item 36",
+    "amount": 5
+   },
+   {
+    "cat": "Training",
+    "name": "Item 37",
+    "amount": 26
+   },
+   {
+    "cat": "Training",
+    "name": "Item 38",
+    "amount": 4
+   },
+   {
+    "cat": "Training",
+    "name": "Item 39",
+    "amount": 10
+   },
+   {
+    "cat": "Training",
+    "name": "Item 40",
+    "amount": 13
+   }
+  ]
+ }
+]

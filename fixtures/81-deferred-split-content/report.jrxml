@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<jasperReport xmlns="http://jasperreports.sourceforge.net/jasperreports" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:jr="http://jasperreports.sourceforge.net/jasperreports/components" name="deferred_split_content" pageWidth="420" pageHeight="300" columnWidth="380" leftMargin="20" rightMargin="20" topMargin="20" bottomMargin="20">
+	<style name="Base" isDefault="true" fontName="DejaVu Sans" fontSize="7"/>
+	<style name="Head" mode="Opaque" backcolor="#DDDDDD" isBold="true"/>
+	<style name="Foot" mode="Opaque" backcolor="#EEF3FA"/>
+	<subDataset name="items">
+		<field name="cat" class="java.lang.String"/>
+		<field name="name" class="java.lang.String"/>
+		<field name="amount" class="java.lang.Integer"/>
+		<variable name="total" class="java.lang.Integer" calculation="Sum"><variableExpression><![CDATA[$F{amount}]]></variableExpression></variable>
+		<variable name="pageTotal" class="java.lang.Integer" resetType="Page" calculation="Sum"><variableExpression><![CDATA[$F{amount}]]></variableExpression></variable>
+		<variable name="catTotal" class="java.lang.Integer" resetType="Group" resetGroup="cat" calculation="Sum"><variableExpression><![CDATA[$F{amount}]]></variableExpression></variable>
+		<group name="cat">
+			<groupExpression><![CDATA[$F{cat}]]></groupExpression>
+		</group>
+	</subDataset>
+	<field name="title" class="java.lang.String"/>
+	<field name="items" class="java.util.List"/>
+	<title>
+		<band height="22">
+			<textField><reportElement x="0" y="0" width="380" height="18"/><textElement><font size="11" isBold="true"/></textElement><textFieldExpression><![CDATA[$F{title}]]></textFieldExpression></textField>
+		</band>
+	</title>
+	<detail>
+		<band height="60">
+			<componentElement>
+				<reportElement x="0" y="0" width="380" height="60"/>
+				<jr:table>
+					<datasetRun subDataset="items"><dataSourceExpression><![CDATA[new net.sf.jasperreports.engine.data.JRMapCollectionDataSource($F{items})]]></dataSourceExpression></datasetRun>
+					<jr:column width="70">
+						<jr:tableHeader height="14"><textField evaluationTime="Report"><reportElement x="0" y="0" width="70" height="14"/><box leftPadding="3"/><textElement textAlignment="Left"></textElement><textFieldExpression><![CDATA["Last page " + $V{pageTotal}]]></textFieldExpression></textField></jr:tableHeader>
+						<jr:tableFooter height="14"><textField evaluationTime="Report"><reportElement x="0" y="0" width="70" height="14" style="Foot"/><box leftPadding="3"/><textElement textAlignment="Left"></textElement><textFieldExpression><![CDATA["Total " + $V{total}]]></textFieldExpression></textField></jr:tableFooter>
+						<jr:groupHeader groupName="cat"><jr:cell height="13"><textField><reportElement x="0" y="0" width="70" height="13"/><box leftPadding="3"/><textElement textAlignment="Left"><font isBold="true"/></textElement><textFieldExpression><![CDATA[$F{cat}]]></textFieldExpression></textField></jr:cell></jr:groupHeader>
+						<jr:groupFooter groupName="cat"><jr:cell height="13"><textField><reportElement x="0" y="0" width="70" height="13"/><box leftPadding="3"/><textElement textAlignment="Left"></textElement><textFieldExpression><![CDATA["Subtotal " + $F{cat}]]></textFieldExpression></textField></jr:cell></jr:groupFooter>
+						<jr:columnHeader height="14"><staticText><reportElement x="0" y="0" width="70" height="14" style="Head"/><box leftPadding="3"/><textElement textAlignment="Left"/><text><![CDATA[Item]]></text></staticText></jr:columnHeader>
+						<jr:columnFooter height="14"><staticText><reportElement x="0" y="0" width="70" height="14" style="Foot"/><box leftPadding="3"/><textElement textAlignment="Left"/><text><![CDATA[Page]]></text></staticText></jr:columnFooter>
+						<jr:detailCell height="12"><textField><reportElement x="0" y="0" width="70" height="12"/><box leftPadding="3"/><textElement textAlignment="Left"></textElement><textFieldExpression><![CDATA[$F{name}]]></textFieldExpression></textField></jr:detailCell>
+					</jr:column>
+					<jr:column width="35">
+						<jr:columnHeader height="14"><staticText><reportElement x="0" y="0" width="35" height="14" style="Head"/><box rightPadding="3"/><textElement textAlignment="Right"/><text><![CDATA[Amt]]></text></staticText></jr:columnHeader>
+						<jr:columnFooter height="14"><textField><reportElement x="0" y="0" width="35" height="14" style="Foot"/><box rightPadding="3"/><textElement textAlignment="Right"></textElement><textFieldExpression><![CDATA["P" + $V{pageTotal}]]></textFieldExpression></textField></jr:columnFooter>
+						<jr:detailCell height="12"><textField><reportElement x="0" y="0" width="35" height="12"/><box rightPadding="3"/><textElement textAlignment="Right"></textElement><textFieldExpression><![CDATA[$F{amount}]]></textFieldExpression></textField></jr:detailCell>
+					</jr:column>
+					<jr:column width="35">
+						<jr:columnHeader height="14"><staticText><reportElement x="0" y="0" width="35" height="14" style="Head"/><box rightPadding="3"/><textElement textAlignment="Right"/><text><![CDATA[Pg]]></text></staticText></jr:columnHeader>
+						<jr:columnFooter height="14"><textField><reportElement x="0" y="0" width="35" height="14" style="Foot"/><box rightPadding="3"/><textElement textAlignment="Right"></textElement><textFieldExpression><![CDATA["S" + $V{total}]]></textFieldExpression></textField></jr:columnFooter>
+						<jr:detailCell height="12"><textField><reportElement x="0" y="0" width="35" height="12"/><box rightPadding="3"/><textElement textAlignment="Right"></textElement><textFieldExpression><![CDATA[$V{pageTotal}]]></textFieldExpression></textField></jr:detailCell>
+					</jr:column>
+					<jr:column width="45">
+						<jr:columnHeader height="14"><staticText><reportElement x="0" y="0" width="45" height="14" style="Head"/><box rightPadding="3"/><textElement textAlignment="Right"/><text><![CDATA[Rep]]></text></staticText></jr:columnHeader>
+						<jr:columnFooter height="14"><textField evaluationTime="Report"><reportElement x="0" y="0" width="45" height="14" style="Foot"/><box rightPadding="3"/><textElement textAlignment="Right"></textElement><textFieldExpression><![CDATA["R" + $V{pageTotal}]]></textFieldExpression></textField></jr:columnFooter>
+						<jr:detailCell height="12"><textField evaluationTime="Report"><reportElement x="0" y="0" width="45" height="12"/><box rightPadding="3"/><textElement textAlignment="Right"></textElement><textFieldExpression><![CDATA["R" + $V{pageTotal}]]></textFieldExpression></textField></jr:detailCell>
+					</jr:column>
+					<jr:column width="45">
+						<jr:columnHeader height="14"><staticText><reportElement x="0" y="0" width="45" height="14" style="Head"/><box rightPadding="3"/><textElement textAlignment="Right"/><text><![CDATA[PgT]]></text></staticText></jr:columnHeader>
+						<jr:columnFooter height="14"><textField evaluationTime="Page"><reportElement x="0" y="0" width="45" height="14" style="Foot"/><box rightPadding="3"/><textElement textAlignment="Right"></textElement><textFieldExpression><![CDATA["T" + $V{pageTotal}]]></textFieldExpression></textField></jr:columnFooter>
+						<jr:detailCell height="12"><textField evaluationTime="Page"><reportElement x="0" y="0" width="45" height="12"/><box rightPadding="3"/><textElement textAlignment="Right"></textElement><textFieldExpression><![CDATA["T" + $V{pageTotal}]]></textFieldExpression></textField></jr:detailCell>
+					</jr:column>
+					<jr:column width="45">
+						<jr:groupFooter groupName="cat"><jr:cell height="13"><textField><reportElement x="0" y="0" width="45" height="13"/><box rightPadding="3"/><textElement textAlignment="Right"></textElement><textFieldExpression><![CDATA["G" + $V{catTotal}]]></textFieldExpression></textField></jr:cell></jr:groupFooter>
+						<jr:columnHeader height="14"><staticText><reportElement x="0" y="0" width="45" height="14" style="Head"/><box rightPadding="3"/><textElement textAlignment="Right"/><text><![CDATA[Grp]]></text></staticText></jr:columnHeader>
+						<jr:columnFooter height="14"><textField evaluationTime="Group" evaluationGroup="cat"><reportElement x="0" y="0" width="45" height="14" style="Foot"/><box rightPadding="3"/><textElement textAlignment="Right"></textElement><textFieldExpression><![CDATA["K" + $V{catTotal}]]></textFieldExpression></textField></jr:columnFooter>
+						<jr:detailCell height="12"><textField evaluationTime="Group" evaluationGroup="cat"><reportElement x="0" y="0" width="45" height="12"/><box rightPadding="3"/><textElement textAlignment="Right"></textElement><textFieldExpression><![CDATA["K" + $V{pageTotal}]]></textFieldExpression></textField></jr:detailCell>
+					</jr:column>
+					<jr:column width="55">
+						<jr:columnHeader height="14"><staticText><reportElement x="0" y="0" width="55" height="14" style="Head"/><box rightPadding="3"/><textElement textAlignment="Right"/><text><![CDATA[Auto]]></text></staticText></jr:columnHeader>
+						<jr:columnFooter height="14"><textField evaluationTime="Auto"><reportElement x="0" y="0" width="55" height="14" style="Foot"/><box rightPadding="3"/><textElement textAlignment="Right"></textElement><textFieldExpression><![CDATA["A" + $V{pageTotal}]]></textFieldExpression></textField></jr:columnFooter>
+						<jr:detailCell height="12"><textField evaluationTime="Auto"><reportElement x="0" y="0" width="55" height="12"/><box rightPadding="3"/><textElement textAlignment="Right"></textElement><textFieldExpression><![CDATA["A" + $V{pageTotal} + "/" + $V{catTotal}]]></textFieldExpression></textField></jr:detailCell>
+					</jr:column>
+					<jr:column width="50">
+						<jr:columnHeader height="14"><staticText><reportElement x="0" y="0" width="50" height="14" style="Head"/><box rightPadding="3"/><textElement textAlignment="Right"/><text><![CDATA[Col]]></text></staticText></jr:columnHeader>
+						<jr:columnFooter height="14"><textField evaluationTime="Column"><reportElement x="0" y="0" width="50" height="14" style="Foot"/><box rightPadding="3"/><textElement textAlignment="Right"></textElement><textFieldExpression><![CDATA["C" + $V{pageTotal}]]></textFieldExpression></textField></jr:columnFooter>
+						<jr:detailCell height="12"><textField evaluationTime="Column"><reportElement x="0" y="0" width="50" height="12"/><box rightPadding="3"/><textElement textAlignment="Right"></textElement><textFieldExpression><![CDATA["C" + $V{pageTotal}]]></textFieldExpression></textField></jr:detailCell>
+					</jr:column>
+				</jr:table>
+			</componentElement>
+		</band>
+		<band height="40">
+			<subreport>
+				<reportElement x="0" y="8" width="380" height="32"/>
+				<dataSourceExpression><![CDATA[new net.sf.jasperreports.engine.data.JRMapCollectionDataSource($F{items})]]></dataSourceExpression>
+				<subreportExpression><![CDATA["lines.jasper"]]></subreportExpression>
+			</subreport>
+		</band>
+	</detail>
+	<pageFooter>
+		<band height="14">
+			<textField><reportElement x="0" y="0" width="380" height="14"/><textElement textAlignment="Right"/><textFieldExpression><![CDATA["Page " + $V{PAGE_NUMBER}]]></textFieldExpression></textField>
+		</band>
+	</pageFooter>
+</jasperReport>
