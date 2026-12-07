@@ -395,6 +395,9 @@ pub const DE_AT: Locale = Locale {
 pub const DE_CH: Locale =
     Locale { tag: "de_CH", decimal_separator: '.', grouping_separator: '\u{2019}', currency_symbol: "CHF", ..DE };
 
+/// German (Italy): Austria's month names with Germany's number separators.
+pub const DE_IT: Locale = Locale { tag: "de_IT", months: DE_AT.months, short_months: DE_AT.short_months, ..DE_DE };
+
 /// Japanese without a country, as Java 21 has it: en_US's separators, the month as a number
 /// (`9月`), day names in kanji (`土曜日`, `土`), 午前/午後, `y/MM/dd H:mm` for the short date and
 /// time and `H:mm:ss z` for `TIME()`, and the generic currency sign `¤`. The Japanese tags Java
@@ -490,7 +493,7 @@ impl Locale {
             "es_CL" | "es_CO" => ES_DOTTED_SHORT_MONTHS,
             "es_PE" | "es_UY" => ES_SET_STANDALONE_SHORT_MONTHS,
             "de" | "de_DE" | "de_CH" => DE_STANDALONE_SHORT_MONTHS,
-            "de_AT" => DE_AT_STANDALONE_SHORT_MONTHS,
+            "de_AT" | "de_IT" => DE_AT_STANDALONE_SHORT_MONTHS,
             _ => self.short_months,
         }
     }
@@ -599,6 +602,7 @@ impl Locale {
             "de_AT" => &DE_AT,
             // Liechtenstein writes numbers as Switzerland does.
             "de_CH" | "de_LI" => &DE_CH,
+            "de_IT" => &DE_IT,
             _ if norm == "de_DE" || norm.starts_with("de_") => &DE_DE,
             "ja" => &JA,
             "ja_JP" => &JA_JP,
@@ -1284,6 +1288,22 @@ mod tests {
         // Liechtenstein writes numbers as Switzerland does; Luxembourg and Belgium as Germany.
         assert_eq!(Locale::from_tag("de_LI").tag, "de_CH");
         assert_eq!(Locale::from_tag("de_LU").tag, "de_DE");
+    }
+
+    /// SimpleDateFormat and DecimalFormat on Java 21 for German in Italy.
+    #[test]
+    fn german_in_italy_matches_java() {
+        use crate::format::format_value;
+        use crate::value::Value;
+
+        let locale = Locale::from_tag("de_IT");
+        for (month, expected) in [(1, "Jänner Jän. Jän"), (9, "September Sep. Sep")] {
+            let date = chrono::NaiveDate::from_ymd_opt(2026, month, 5).unwrap().and_hms_opt(0, 0, 0).unwrap();
+            assert_eq!(format_value(&Value::Date(date), Some("MMMM MMM LLL"), locale), expected);
+        }
+        let amount = Value::Double(1234.5);
+        assert_eq!(format_value(&amount, Some("#,##0.00"), locale), "1.234,50");
+        assert_eq!(format_value(&amount, Some("¤ #,##0.00"), locale), "€ 1.234,50");
     }
 
     /// What Java 21.0.13 prints for British English and Japanese on the 5th of each month of 2026

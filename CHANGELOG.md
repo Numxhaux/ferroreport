@@ -6,6 +6,8 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 
 ## Unreleased
 
+- Reports in German for Italy (`de_IT`) now print Austrian month names such as `Jänner` and
+  `Jän.` while retaining German number formatting (`1.234,50`).
 - Text field patterns that name the locale's date and time styles, as JasperReports reads them,
   print the date in those styles instead of `Date.toString()`: `medium,hide` is `Jul 4, 2016` in
   en_US and `4 jul 2016` in es_DO, `short,short` is `7/4/16, 12:00 AM`, `hide,long` the time
