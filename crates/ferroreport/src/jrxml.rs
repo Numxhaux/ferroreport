@@ -261,9 +261,10 @@ struct StyleProps {
     mode: Option<Mode>,
     halign: Option<HAlign>,
     valign: Option<VAlign>,
-    /// `hImageAlign` and `vImageAlign` of a style, as written (icon labels take them).
+    /// Image attributes inherited from styles; icon labels also take the alignment.
     himage: Option<String>,
     vimage: Option<String>,
+    scale: Option<String>,
     line_spacing: Option<String>,
     line_spacing_size: Option<f32>,
     first_line_indent: Option<i32>,
@@ -364,6 +365,7 @@ impl StyleProps {
             valign,
             himage,
             vimage,
+            scale,
             line_spacing,
             line_spacing_size,
             first_line_indent,
@@ -700,6 +702,7 @@ impl StyleProps {
         s.read_alignment(n);
         s.himage = attr(n, &["hImageAlign", "horizontalImageAlign"]).map(str::to_string);
         s.vimage = attr(n, &["vImageAlign", "verticalImageAlign"]).map(str::to_string);
+        s.scale = n.attr("scaleImage").map(str::to_string);
         s.read_colors(n);
         if let Some(v) = n.attr("pattern") {
             s.pattern = Some(v.to_string());
@@ -3127,7 +3130,7 @@ impl Parser {
                 // RealHeight and RealSize print as RetainShape in an element sized from the
                 // picture (not for lazy images, which JasperReports does not load to fill).
                 let lazy = attr(n, &["isLazy", "lazy"]).is_some_and(|v| v == "true");
-                let scale_image = props.scale_image.as_deref().or_else(|| attr(n, &["scaleImage"]));
+                let scale_image = props.scale_image.as_deref().or_else(|| attr(n, &["scaleImage"])).or(props.scale.as_deref());
                 let real = match scale_image {
                     Some("RealHeight") if !lazy => Some(crate::model::RealImage::Height),
                     Some("RealSize") if !lazy => Some(crate::model::RealImage::Size),
@@ -3143,14 +3146,18 @@ impl Parser {
                     }
                 };
                 let halign = props.image_halign.unwrap_or_else(|| {
-                    match attr(n, &["hImageAlign", "hAlign", "horizontalImageAlign", "horizontalAlignment"]) {
+                    match attr(n, &["hImageAlign", "hAlign", "horizontalImageAlign", "horizontalAlignment"])
+                        .or(props.himage.as_deref())
+                    {
                         Some("Center") => HAlign::Center,
                         Some("Right") => HAlign::Right,
                         _ => HAlign::Left,
                     }
                 });
                 let valign = props.image_valign.unwrap_or_else(|| {
-                    match attr(n, &["vImageAlign", "vAlign", "verticalImageAlign", "verticalAlignment"]) {
+                    match attr(n, &["vImageAlign", "vAlign", "verticalImageAlign", "verticalAlignment"])
+                        .or(props.vimage.as_deref())
+                    {
                         Some("Middle") => VAlign::Middle,
                         Some("Bottom") => VAlign::Bottom,
                         _ => VAlign::Top,

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<jasperTemplate xmlns="http://jasperreports.sourceforge.net/jasperreports/template">
+    <style name="base" isDefault="true" fontName="DejaVu Sans" fontSize="8" hImageAlign="Right" vImageAlign="Bottom" scaleImage="Clip"/>
+    <style name="imageBase" hImageAlign="Center" vImageAlign="Middle" scaleImage="RetainShape"/>
+</jasperTemplate>
