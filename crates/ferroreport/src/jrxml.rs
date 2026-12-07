@@ -291,8 +291,8 @@ struct StyleProps {
 /// The prefix of the element properties that style it (`PropertyStyleProvider`).
 const STYLE_PROPERTY_PREFIX: &str = "net.sf.jasperreports.style.";
 
-/// Element properties ferroreport reads only as fixed `<property>`s: a `<propertyExpression>` of
-/// one of these names is reported, since its value is not used.
+/// Element properties read only as fixed `<property>`s, except PDF fields on text elements.
+/// Unsupported expressions of these names are reported, since their values are not used.
 const FIXED_ELEMENT_PROPERTIES: &[&str] = &[
     "net.sf.jasperreports.export.accessibility.tag",
     "net.sf.jasperreports.text.truncate.at.char",
@@ -725,18 +725,70 @@ impl StyleProps {
     }
 }
 
-/// The expression that carries an element's style property expressions (see
+pub(crate) const PDF_FIELD_PREFIX: &str = "net.sf.jasperreports.export.pdf.field.";
+
+pub(crate) fn form_field(p: impl Fn(&str) -> Option<String>) -> Option<Box<FormField>> {
+    let kind = p("type")?;
+    let kind = match kind.as_str() {
+        "Text" => FieldKind::Text,
+        "Combo" => FieldKind::Combo,
+        "List" => FieldKind::List,
+        "Check" => FieldKind::Check,
+        "Radio" => FieldKind::Radio,
+        _ => return None,
+    };
+    let separators = p("choice.separators").unwrap_or_else(|| "|".into());
+    let choices = p("choices")
+        .map(|c| c.split(|ch: char| separators.contains(ch)).map(|v| v.trim().to_string()).filter(|v| !v.is_empty()).collect())
+        .unwrap_or_default();
+    let flag = |k: &str| p(k).is_some_and(|v| parse_bool(&v));
+    Some(Box::new(FormField {
+        kind,
+        name: p("name"),
+        value: p("value"),
+        choices,
+        checked: flag("checked"),
+        check_char: match p("check.type").as_deref() {
+            Some("Circle") => 'l',
+            Some("Cross") => '8',
+            Some("Diamond") => 'u',
+            Some("Square") => 'n',
+            Some("Star") => 'H',
+            _ => '4',
+        },
+        read_only: flag("read.only"),
+        multiline: flag("text.multiline"),
+        editable: flag("combo.edit"),
+        border: match p("border.style").as_deref() {
+            Some("Beveled") => 'B',
+            Some("Inset") => 'I',
+            Some("Underline") => 'U',
+            Some("Dashed") => 'D',
+            _ => 'S',
+        },
+    }))
+}
+
+/// The expression that carries an element's style and PDF field property expressions (see
 /// [`STYLE_PROPERTIES`]): `layered` holds, for each conditional-style variant, what they set over
 /// ([`StyleProps::layered_json`]).
-fn style_properties_expr(v6: bool, layered: Vec<serde_json::Value>, dynamic: Vec<(String, Expr)>) -> Expr {
+fn style_properties_expr(
+    v6: bool,
+    layered: Vec<serde_json::Value>,
+    dynamic: Vec<(String, Expr)>,
+    pdf_field: Option<serde_json::Map<String, serde_json::Value>>,
+) -> Expr {
     // Whether the template is JRXML 6 only matters for hAlign and vAlign: a template and its
     // JRXML 7 conversion read the same otherwise.
     let aligns = dynamic.iter().any(|(name, _)| name.ends_with(".hAlign") || name.ends_with(".vAlign"));
-    let info = if v6 && aligns {
+    let mut info = if v6 && aligns {
         serde_json::json!({ "v6": true, "layered": layered })
     } else {
         serde_json::json!({ "layered": layered })
     };
+    if let Some(properties) = pdf_field {
+        info["pdf_field"] = serde_json::Value::Object(properties);
+    }
     Expr::Method {
         target: Box::new(Expr::Lit(crate::value::Value::Json(std::sync::Arc::new(info)))),
         name: STYLE_PROPERTIES.into(),
@@ -2432,7 +2484,7 @@ impl Parser {
         // Style properties (`net.sf.jasperreports.style.*`) go over everything else that styles
         // the element: fixed ones here, those with an expression when it is filled.
         let v6 = n.name != "element";
-        let (fixed, dynamic) = self.style_properties(re, v6);
+        let (fixed, dynamic) = self.style_properties(re, v6, matches!(kind, "staticText" | "textField"));
         let own = fixed.over(&own);
         let parts = self.styled_parts(n, kind, &own.over(&base))?;
 
@@ -2469,7 +2521,23 @@ impl Parser {
         }
         let mut conditions: Vec<Expr> = conds.into_iter().map(|(e, _)| e).collect();
         if !dynamic.is_empty() {
-            conditions.push(style_properties_expr(v6, layered, dynamic));
+            let pdf_field = dynamic.iter().any(|(name, _)| name.starts_with(PDF_FIELD_PREFIX)).then(|| {
+                let mut properties = serde_json::Map::new();
+                for p in re.children_named("property") {
+                    if let Some(name) = p.attr("name").and_then(|name| name.strip_prefix(PDF_FIELD_PREFIX)) {
+                        properties
+                            .entry(name.to_string())
+                            .or_insert_with(|| p.attr("value").unwrap_or(&p.text).to_string().into());
+                    }
+                }
+                for (name, value) in &self.report_properties {
+                    if let Some(name) = name.strip_prefix(PDF_FIELD_PREFIX) {
+                        properties.entry(name.to_string()).or_insert_with(|| value.clone().into());
+                    }
+                }
+                properties
+            });
+            conditions.push(style_properties_expr(v6, layered, dynamic, pdf_field));
         }
         let conditional = (!variants.is_empty()).then(|| Box::new(ConditionalStyles { conditions, variants }));
 
@@ -2517,21 +2585,23 @@ impl Parser {
         })
     }
 
-    /// The style properties of an element (`net.sf.jasperreports.style.*`, on `<reportElement>`
+    /// The style and PDF field properties of an element (on `<reportElement>`
     /// in JRXML 6, on `<element>` in 7): the fixed ones, read, and those with an expression,
     /// which win over a fixed one of the same name. An expression that cannot be read is
     /// reported and left out, as is an expression for a property ferroreport reads only as a
     /// fixed one.
-    fn style_properties(&mut self, re: &Node, v6: bool) -> (StyleProps, Vec<(String, Expr)>) {
+    fn style_properties(&mut self, re: &Node, v6: bool, text: bool) -> (StyleProps, Vec<(String, Expr)>) {
         let mut dynamic: Vec<(String, Expr)> = Vec::new();
         let mut expressions = Vec::new();
         for p in re.children_named("propertyExpression") {
             let Some(name) = p.attr("name") else { continue };
-            if name.starts_with(STYLE_PROPERTY_PREFIX) {
+            let field = text && name.starts_with(PDF_FIELD_PREFIX);
+            if name.starts_with(STYLE_PROPERTY_PREFIX) || field {
                 expressions.push(name.to_string());
                 match self.expr(&p.text) {
                     Ok(Some(e)) => dynamic.push((name.to_string(), e)),
-                    // No expression: the property is null, which sets nothing.
+                    // An empty field expression overrides the fixed property with null too.
+                    Ok(None) if field => dynamic.push((name.to_string(), Expr::Lit(crate::value::Value::Null))),
                     Ok(None) => {}
                     Err(e) => self.warn(format!("property expression `{name}` is left out: {e}")),
                 }
@@ -2676,52 +2746,7 @@ impl Parser {
                     suffix: property("net.sf.jasperreports.text.truncate.suffix").filter(|v| !v.is_empty()),
                     keep_full: property("net.sf.jasperreports.print.keep.full.text").is_some_and(|v| parse_bool(&v)),
                 };
-                let field = property("net.sf.jasperreports.export.pdf.field.type").and_then(|kind| {
-                    let p = |k: &str| property(&format!("net.sf.jasperreports.export.pdf.field.{k}"));
-                    let kind = match kind.as_str() {
-                        "Text" => FieldKind::Text,
-                        "Combo" => FieldKind::Combo,
-                        "List" => FieldKind::List,
-                        "Check" => FieldKind::Check,
-                        "Radio" => FieldKind::Radio,
-                        _ => return None,
-                    };
-                    let separators = p("choice.separators").unwrap_or_else(|| "|".into());
-                    let choices = p("choices")
-                        .map(|c| {
-                            c.split(|ch: char| separators.contains(ch))
-                                .map(|v| v.trim().to_string())
-                                .filter(|v| !v.is_empty())
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    let flag = |k: &str| p(k).is_some_and(|v| parse_bool(&v));
-                    Some(Box::new(FormField {
-                        kind,
-                        name: p("name"),
-                        value: p("value"),
-                        choices,
-                        checked: flag("checked"),
-                        check_char: match p("check.type").as_deref() {
-                            Some("Circle") => 'l',
-                            Some("Cross") => '8',
-                            Some("Diamond") => 'u',
-                            Some("Square") => 'n',
-                            Some("Star") => 'H',
-                            _ => '4',
-                        },
-                        read_only: flag("read.only"),
-                        multiline: flag("text.multiline"),
-                        editable: flag("combo.edit"),
-                        border: match p("border.style").as_deref() {
-                            Some("Beveled") => 'B',
-                            Some("Inset") => 'I',
-                            Some("Underline") => 'U',
-                            Some("Dashed") => 'D',
-                            _ => 'S',
-                        },
-                    }))
-                });
+                let field = form_field(|k| property(&format!("{PDF_FIELD_PREFIX}{k}")));
                 // Hyphenation is set for a whole report (see `Parser::report`), not per element.
                 let holder = n.child("reportElement").unwrap_or(n);
                 if holder.children_named("property").any(|p| p.attr("name") == Some(crate::text::HYPHENATE)) {

@@ -6,6 +6,10 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 
 ## Unreleased
 
+- PDF forms: evaluate `pdf.field.*` property expressions when filling text elements, including
+  deferred fields, so expression-derived values, types and options reach the form (#220).
+  Deferred field and style properties also survive bands continuing on another page.
+
 - Faster: a table, list or subreport that goes on over many pages no longer copies what it still
   has to print on every page, nor lays all of it out once a page only to measure it, so the time
   grows with the rows instead of with their square. On a 2-core machine, a 20,000-row table over

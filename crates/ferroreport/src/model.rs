@@ -295,13 +295,13 @@ pub(crate) fn with_element_group(key: Option<&str>, path: &str, bottom: bool) ->
     Some(format!("{ELEMENT_GROUP}{path}{flag}\u{0}{}", own.unwrap_or("")))
 }
 
-/// How an element's `<propertyExpression>`s for `net.sf.jasperreports.style.*` are read, since
+/// How an element's style and PDF field `<propertyExpression>`s are read, since
 /// [`Element`] has no place for them in 1.x: the element gets [`ConditionalStyles`] (with the
 /// one variant it has without conditions, when its style has no conditional styles), whose
 /// last condition is not a condition but an [`Expr::Method`] with this name. Its arguments are
 /// the properties in pairs, an [`Expr::Lit`] with the property name, then its expression; its
 /// target is an [`Expr::Lit`] with what the filler needs to apply them (the element's box,
-/// pens and line spacing before them, for each variant, as JSON).
+/// pens and line spacing before them, for each variant, and fixed PDF field properties, as JSON).
 ///
 /// The filler evaluates them when the element is filled (a text field evaluated later, when
 /// its value is) and applies their values over everything else that styles the element, as
