@@ -346,7 +346,7 @@ lista), así que el JRXML convertido funciona también en JasperReports:
   crosstab sombreadas según su valor (con `java.awt.Color` y `JRColorUtil`). Van por encima del
   estilo y de los atributos del elemento, como en JasperReports: modo, colores (los bordes sin
   color propio siguen al color del texto), fuente, alineación, rotación, markup, patrón, bordes,
-  rellenos, interlineado y sangrías.
+  rellenos, interlineado, sangrías y espaciado de párrafo.
 - Expresiones en Java y en Groovy: la librería de funciones de JasperReports tal como la ofrece
   Jaspersoft Studio (`IF`, `SUM`, `ROUND_HALF_UP`, `LEFT`, `SUBSTITUTE`, `DATEFORMAT`, `EDATE`,
   `WORKDAY`, `NETWORKDAYS`... 78 funciones, 272 casos comprobados contra JasperReports),

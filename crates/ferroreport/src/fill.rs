@@ -931,15 +931,26 @@ fn fitted_height(fonts: &mut FontSet, te: &TextElement, color: Color, w: f32, te
         TextForm::Styled(st) => crate::rich::height_that_fits_in(&st, fonts, te, w, room),
         TextForm::Plain(te) => {
             let hyphenator = fonts.hyphenator();
+            let before = if text.is_empty() { 0.0 } else { fonts.spacing_before(&te) };
             let face_id = fonts.resolve(&te.style.font);
             let face = fonts.face(face_id);
             let cw = (w - p.left - p.right).max(0.0);
             let broken = break_lines_hyphenated(text, face, te.style.font.size, cw, Measure::Fill, hyphenator);
             let vm = vertical_metrics(face, te.style.font.size, te.style.line_spacing);
-            vm.block_height(vm.lines_that_fit(room).min(broken.len()))
+            spaced_block(&vm, before, vm.lines_that_fit(room - before).min(broken.len()))
         }
     };
     lines + p.top + p.bottom
+}
+
+/// The height of `n` lines of a text in one font, with the room `before` its first line
+/// (`spacingBefore`): JasperReports adds it to the first line it measures.
+fn spaced_block(vm: &crate::text::VerticalMetrics, before: f32, n: usize) -> f32 {
+    if n == 0 {
+        0.0
+    } else {
+        before + vm.block_height(n)
+    }
 }
 
 /// The part of a text that fits its box, as JasperReports keeps it in the printed element (a
@@ -990,14 +1001,15 @@ fn printed_text(
     };
     let te = &*te;
     let hyphenator = fonts.hyphenator();
+    let before = fonts.spacing_before(te);
     let face_id = fonts.resolve(&te.style.font);
     let face = fonts.face(face_id);
     let lines = break_lines_hyphenated(text, face, te.style.font.size, cw, Measure::Fill, hyphenator);
-    (printed_plain_text(te, face, text, &lines, cw, ch), Vec::new())
+    (printed_plain_text(te, face, text, &lines, cw, ch - before), Vec::new())
 }
 
 /// [`printed_text`] of a text in one font, from its fill-time `lines` in a box `cw` by `ch`
-/// inside the padding.
+/// inside the padding (less the text's `spacingBefore`).
 fn printed_plain_text(
     te: &TextElement,
     face: &crate::fonts::FaceData,
@@ -1160,7 +1172,7 @@ fn text_item_with_cell(
         TextForm::Plain(te) => {
             let (t, _, fill_lines) = plain_text_item(fonts, &te, color, x, y, w, h, text, true);
             let p = te.boxed.padding;
-            let (cw, ch) = ((w - p.left - p.right).max(0.0), h - p.top - p.bottom);
+            let (cw, ch) = ((w - p.left - p.right).max(0.0), h - p.top - p.bottom - fonts.spacing_before(&te));
             // The face the text was laid out in (`plain_text_item` resolves the element's font).
             let printed = printed_plain_text(&te, fonts.face(t.face), text, &fill_lines, cw, ch);
             (PrintItem::Text(t), Some(printed))
@@ -1185,7 +1197,7 @@ fn text_form<'a>(fonts: &mut FontSet, te: &'a TextElement, color: Color, text: &
         st.resolve_fonts(fonts);
         return TextForm::Styled(st);
     }
-    if text.contains('\t') || fonts.paragraph(te).is_some() {
+    if text.contains('\t') || fonts.paragraph(te).is_some_and(|p| p.lays_out()) {
         // Tab stops and indents are laid out by the styled text engine, a run of one style.
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
         let mut st = crate::rich::StyledText::plain(&text, &run_style(te, color));
@@ -1227,6 +1239,7 @@ fn text_extent(fonts: &mut FontSet, te: &TextElement, color: Color, w: f32, text
     match text_form(fonts, te, color, text) {
         TextForm::Plain(te) => {
             let hyphenator = fonts.hyphenator();
+            let before = fonts.spacing_before(&te);
             let id = fonts.resolve(&te.style.font);
             let face = fonts.face(id);
             let size = te.style.font.size;
@@ -1241,7 +1254,7 @@ fn text_extent(fonts: &mut FontSet, te: &TextElement, color: Color, w: f32, text
                     face.fill_width(&l.text, size)
                 }
             };
-            (lines.iter().map(width).fold(0.0, f32::max), p.top + p.bottom + vm.block_height(lines.len()))
+            (lines.iter().map(width).fold(0.0, f32::max), p.top + p.bottom + spaced_block(&vm, before, lines.len()))
         }
         TextForm::Styled(_) => {
             let (item, needed) = text_item(fonts, te, color, 0.0, 0.0, w, f32::MAX, text, false);
@@ -1357,9 +1370,11 @@ fn plain_text_item(
     // cut; the export-time measurement decides the drawn line breaks.
     let vm = vertical_metrics(face, size, te.style.line_spacing);
     let hyphenator = fonts.hyphenator();
+    // `spacingBefore`: room above the first line, in the height and in what fits.
+    let before = if text.is_empty() { 0.0 } else { fonts.spacing_before(te) };
     let fill_lines = break_lines_hyphenated(text, face, size, cw, Measure::Fill, hyphenator);
-    let needed = p.top + p.bottom + vm.block_height(fill_lines.len());
-    let fit = if clip { vm.lines_that_fit(ch).min(fill_lines.len()) } else { fill_lines.len() };
+    let needed = p.top + p.bottom + spaced_block(&vm, before, fill_lines.len());
+    let fit = if clip { vm.lines_that_fit(ch - before).min(fill_lines.len()) } else { fill_lines.len() };
     let rendered_text = if fit < fill_lines.len() {
         cut_text(text, &fill_lines, fit, face, size, cw, &te.truncate).unwrap_or_else(|| text_before_line(text, &fill_lines, fit))
     } else {
@@ -1374,13 +1389,15 @@ fn plain_text_item(
     };
     let mut lines = break_lines_hyphenated(&rendered_text, face, size, cw, render, hyphenator);
     if clip {
-        lines.truncate(vm.lines_that_fit(ch));
+        lines.truncate(vm.lines_that_fit(ch - before));
     }
     // JasperReports keeps the height it measured when filling (the lines kept of the fill-time
     // layout), and its PDF exporter aligns the lines it lays out again in that height, spaced by
     // its average: when the two layouts break differently (a text measured in DejaVu Sans and
     // written in Helvetica, say), the drawn lines are not centred on the box.
-    let block = vm.block_height(fit);
+    let block = spaced_block(&vm, before, fit);
+    // The lines are spaced by the average of their own heights, the room before them aside
+    // (`TextMeasuredState.getLineSpacingFactor`).
     let advance = vm.advance(fit);
     let voff = match te.style.valign {
         VAlign::Top => 0.0,
@@ -1444,7 +1461,7 @@ fn plain_text_item(
         };
         print_lines.push(PrintLine {
             x: lx,
-            baseline: cy + voff + leading + vm.ascent + advance * k as f32,
+            baseline: cy + voff + before + leading + vm.ascent + advance * k as f32,
             width,
             word_spacing,
             text: l.text,
@@ -1813,7 +1830,9 @@ fn apply_style_properties(
             }
         }
     }
-    if !values.is_empty() {
+    // A text whose properties all have no value still takes its template's paragraph settings
+    // again, over those the values of an earlier row set.
+    if !values.is_empty() || matches!(el.kind, ElementKind::Text(_)) {
         crate::jrxml::apply_style_properties(el, info, variant, &values, fonts);
     }
     if let (Some(properties), ElementKind::Text(te)) = (field_properties.filter(|_| field_visible), &mut el.kind) {
@@ -1883,6 +1902,9 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                 e.forecolor = v.forecolor;
                 e.backcolor = v.backcolor;
                 e.kind = v.kind.clone();
+                if let ElementKind::Text(te) = &e.kind {
+                    le.fonts.pick_paragraph(te, mask);
+                }
                 // Style properties: evaluated now, or with the value of a text field evaluated
                 // later (PropertyStyleProvider: an element whose evaluation time is not Now).
                 if let Some(styled) = styled {
@@ -2341,11 +2363,12 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                             }
                             TextForm::Plain(te) => {
                                 let hyphenator = le.fonts.hyphenator();
+                                let before = le.fonts.spacing_before(&te);
                                 let face = le.fonts.resolve(&te.style.font);
                                 let f = le.fonts.face(face);
                                 let lines = break_lines_hyphenated(&text, f, te.style.font.size, cw, Measure::Fill, hyphenator);
                                 let vm = vertical_metrics(f, te.style.font.size, te.style.line_spacing);
-                                let k = vm.lines_that_fit(room);
+                                let k = vm.lines_that_fit(room - before);
                                 let cont = match k {
                                     0 => Some(freeze(el, Some(text.clone()))),
                                     k if k < lines.len() => Some(freeze(el, Some(text_after_lines(&text, &lines, k)))),

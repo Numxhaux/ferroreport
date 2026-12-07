@@ -20,6 +20,15 @@
 //!   tab follows them.
 //! - A right-aligned or centered element aligns each line as a whole by its last segment.
 //!
+//! `spacingBefore` and `spacingAfter` do not change how a text is broken into lines. In
+//! JasperReports 6.20.6 and 7.1.1 the space before is added once, above the first line of the
+//! text (`TextMeasurer.renderNextLine` adds it to the first line it measures, and
+//! `AbstractTextRenderer.renderParagraph` to the first line of the first paragraph it draws), not
+//! before each paragraph: it counts in the height the text needs, in what fits, and in where
+//! the lines sit, and the rest of a text continued on the next page gets it again. The space
+//! after is not used by the fill or the PDF exporter at all (only by the DOCX, PPTX, ODT and RTF
+//! exporters, as paragraph properties).
+//!
 //! The settings live outside [`crate::model::TextStyle`] in 1.x, whose fields cannot grow: the
 //! parser keeps those of the elements that have any in a hidden report parameter
 //! ([`crate::text::PARAGRAPHS`]), keyed by a fingerprint of the text element, and the filler
@@ -54,6 +63,10 @@ pub(crate) struct Paragraph {
     pub right_indent: i32,
     pub tab_stop_width: i32,
     pub tab_stops: Vec<TabStop>,
+    /// `spacingBefore`, in whole points: room above the first line of the text.
+    pub spacing_before: i32,
+    /// `spacingAfter`, in whole points: kept, though nothing ferroreport draws uses it.
+    pub spacing_after: i32,
 }
 
 impl Default for Paragraph {
@@ -64,6 +77,8 @@ impl Default for Paragraph {
             right_indent: 0,
             tab_stop_width: DEFAULT_TAB_STOP_WIDTH,
             tab_stops: Vec::new(),
+            spacing_before: 0,
+            spacing_after: 0,
         }
     }
 }
@@ -71,6 +86,13 @@ impl Default for Paragraph {
 impl Paragraph {
     pub fn is_default(&self) -> bool {
         *self == Paragraph::default()
+    }
+
+    /// Whether the settings change how lines are broken and placed across the width (indents,
+    /// tab stops): a text with them is laid out a tab segment at a time, as JasperReports lays
+    /// out such a text, where one with only spacing is laid out as any other.
+    pub fn lays_out(&self) -> bool {
+        Paragraph { spacing_before: 0, spacing_after: 0, ..self.clone() } != Paragraph::default()
     }
 
     /// The settings as the hidden report parameter keeps them.
@@ -93,6 +115,8 @@ impl Paragraph {
             "rightIndent": self.right_indent,
             "tabStopWidth": self.tab_stop_width,
             "tabStops": stops,
+            "spacingBefore": self.spacing_before,
+            "spacingAfter": self.spacing_after,
         })
     }
 
@@ -124,6 +148,8 @@ impl Paragraph {
             // A width of zero or less would never reach the next stop.
             tab_stop_width: if width > 0 { width } else { DEFAULT_TAB_STOP_WIDTH },
             tab_stops,
+            spacing_before: int("spacingBefore", 0),
+            spacing_after: int("spacingAfter", 0),
         })
     }
 
