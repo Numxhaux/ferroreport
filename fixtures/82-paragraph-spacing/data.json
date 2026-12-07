@@ -1,0 +1,6 @@
+[
+ {"name": "Anchors", "note": "One line."},
+ {"name": "Bolts", "note": "Two paragraphs:\nthe second one gets no space before it."},
+ {"name": "Cables", "note": "A note long enough to wrap onto a second line in its narrow box, and a third."},
+ {"name": "Drills", "note": "Last row."}
+]

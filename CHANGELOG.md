@@ -35,6 +35,19 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
   each part a sheet of its own (#122).
 - An element with a `bookmarkLevel` but no anchor name is listed by a book's table of contents
   with its text, as in JasperReports; it still makes no PDF bookmark (#122).
+- Paragraph spacing: `<paragraph spacingBefore="..." spacingAfter="..."/>` on a text element
+  or a style (inherited from parent styles, and set by conditional styles), the style
+  properties `net.sf.jasperreports.style.paragraph.spacingBefore` and `spacingAfter`, fixed and
+  from an expression, are read (they were ignored). As in JasperReports 6.20.6 and 7.1.1, the
+  space before is added once, above the first line of the text, not before each paragraph: in
+  plain, styled and HTML text, with tab stops and indents, rotated, and again above the rest of
+  a text continued on the next page. It counts in the height a stretching text takes, in how
+  many lines fit and in where middle and bottom aligned lines sit. The space after changes
+  nothing in the PDF, as in JasperReports, whose fill and PDF exporter do not use it; it is
+  kept, and `.ferro` templates and JRXML 7 keep both. A conditional style that changes only the
+  paragraph settings (spacing, indents, tab stops) of an element now applies to the rows where
+  its condition holds: before, the settings of one variant were used for every row. New
+  fixture `82-paragraph-spacing`, identical to JasperReports 6.20.6 and 7.1.1 (#221).
 
 - PDF forms: evaluate `pdf.field.*` property expressions when filling text elements, including
   deferred fields, so expression-derived values, types and options reach the form (#220).
@@ -68,8 +81,8 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
   `leftIndent`, `rightIndent` and `tabStopWidth`. An expression is evaluated when the element is
   filled, with the value of a text field whose `evaluationTime` is not `Now` (background and
   borders included); a frame keeps the look it had the first time, as in JasperReports 6.20.6
-  and 7.1.1. Not applied: `fill`, `pdfEncoding`, `isPdfEmbedded`, `paragraph.spacingBefore` and
-  `spacingAfter`, which change nothing ferroreport draws. JasperReports' `crosstabs/OrdersReport`
+  and 7.1.1. Not applied: `fill`, `pdfEncoding` and `isPdfEmbedded`, which change nothing
+  ferroreport draws. JasperReports' `crosstabs/OrdersReport`
   sample, whose cells color themselves by their number of orders, now comes out the same as in
   JasperReports 6.20.6 (it differed in 19.2% of its page). Fixture 77 (#113).
 - Expressions: `new java.awt.Color(r, g, b)` (and with alpha, an RGB number or float

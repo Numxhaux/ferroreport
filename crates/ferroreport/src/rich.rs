@@ -836,16 +836,28 @@ fn line_height(m: &LineMetrics, first: bool, spacing: LineSpacing) -> f32 {
     m.below + h
 }
 
-/// Filled height of the first `n` lines.
-fn fill_heights(st: &StyledText, fonts: &mut FontSet, lines: &[RLine], spacing: LineSpacing) -> Vec<LineMetricsH> {
+/// Filled height of each line, the first with the room `before` it (`spacingBefore`), which
+/// JasperReports adds to the first line it measures.
+fn fill_heights(st: &StyledText, fonts: &mut FontSet, lines: &[RLine], spacing: LineSpacing, before: f32) -> Vec<LineMetricsH> {
     lines
         .iter()
         .enumerate()
         .map(|(i, l)| {
             let m = line_metrics(st, fonts, l);
-            LineMetricsH { m, height: line_height(&m, i == 0, spacing) }
+            let room = if i == 0 { before } else { 0.0 };
+            LineMetricsH { m, height: line_height(&m, i == 0, spacing) + room }
         })
         .collect()
+}
+
+/// The room above the first line of the text of `te` (its `spacingBefore`): none for an empty
+/// text, which JasperReports does not measure.
+fn spacing_before(fonts: &FontSet, te: &TextElement, st: &StyledText) -> f32 {
+    if st.text.is_empty() {
+        0.0
+    } else {
+        fonts.spacing_before(te)
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -857,7 +869,7 @@ struct LineMetricsH {
 /// Height the text needs in a box `width` wide (padding excluded), as filled.
 pub fn needed_height(st: &StyledText, fonts: &mut FontSet, width: f32, spacing: LineSpacing) -> f32 {
     let lines = break_rich(st, fonts, width, Measure::Fill);
-    fill_heights(st, fonts, &lines, spacing).iter().map(|l| l.height).sum()
+    fill_heights(st, fonts, &lines, spacing, 0.0).iter().map(|l| l.height).sum()
 }
 
 /// How many filled lines fit in `available` points, and the byte where the rest starts.
@@ -868,8 +880,20 @@ pub fn lines_that_fit(
     spacing: LineSpacing,
     available: f32,
 ) -> (usize, usize, usize) {
+    lines_that_fit_after(st, fonts, width, spacing, available, 0.0)
+}
+
+/// [`lines_that_fit`] with the room `before` the first line.
+fn lines_that_fit_after(
+    st: &StyledText,
+    fonts: &mut FontSet,
+    width: f32,
+    spacing: LineSpacing,
+    available: f32,
+    before: f32,
+) -> (usize, usize, usize) {
     let lines = break_rich(st, fonts, width, Measure::Fill);
-    let hs = fill_heights(st, fonts, &lines, spacing);
+    let hs = fill_heights(st, fonts, &lines, spacing, before);
     let mut total = 0.0;
     let mut k = 0;
     for h in &hs {
@@ -887,7 +911,8 @@ pub fn lines_that_fit(
 /// (indents, tab stops), or the default tab stops of a text with tabs. `None`: the text is
 /// laid out as one block per line, as before tab stops and indents were supported.
 fn tab_settings(fonts: &FontSet, te: &TextElement, st: &StyledText) -> Option<Arc<Paragraph>> {
-    fonts.paragraph(te).or_else(|| st.text.contains('\t').then(|| Arc::new(Paragraph::default())))
+    let tabs = st.text.contains('\t');
+    fonts.paragraph(te).filter(|p| tabs || p.lays_out()).or_else(|| tabs.then(|| Arc::new(Paragraph::default())))
 }
 
 /// The box `w` wide of `te`, as tab stops see it.
@@ -944,11 +969,12 @@ pub(crate) fn lines_that_fit_in(
 ) -> (usize, usize, usize) {
     let pad = te.boxed.padding;
     let cw = (w - pad.left - pad.right).max(0.0);
+    let before = spacing_before(fonts, te, st);
     let Some(p) = tab_settings(fonts, te, st) else {
-        return lines_that_fit(st, fonts, cw, te.style.line_spacing, available);
+        return lines_that_fit_after(st, fonts, cw, te.style.line_spacing, available, before);
     };
     let (lines, _) = break_tabbed(st, fonts, &p, geometry(te, w), Measure::Fill);
-    let hs = fill_heights(st, fonts, &lines, te.style.line_spacing);
+    let hs = fill_heights(st, fonts, &lines, te.style.line_spacing, before);
     let mut total = 0.0;
     let mut k = 0;
     for h in &hs {
@@ -973,7 +999,8 @@ pub(crate) fn height_that_fits_in(st: &StyledText, fonts: &mut FontSet, te: &Tex
         Some(p) => break_tabbed(st, fonts, &p, geometry(te, w), Measure::Fill).0,
     };
     let mut total = 0.0;
-    for h in fill_heights(st, fonts, &lines, te.style.line_spacing) {
+    let before = spacing_before(fonts, te, st);
+    for h in fill_heights(st, fonts, &lines, te.style.line_spacing, before) {
         if total + h.height > available + 1e-3 {
             break;
         }
@@ -1000,10 +1027,11 @@ pub fn layout(
     let p = te.boxed.padding;
     let (cx, cy, cw, ch) = (x + p.left, y + p.top, (w - p.left - p.right).max(0.0), h - p.top - p.bottom);
     let spacing = te.style.line_spacing;
+    let before = spacing_before(fonts, te, st);
 
     // Filling: heights, how much fits.
     let fill_lines = break_rich(st, fonts, cw, Measure::Fill);
-    let fill = fill_heights(st, fonts, &fill_lines, spacing);
+    let fill = fill_heights(st, fonts, &fill_lines, spacing, before);
     let needed = p.top + p.bottom + fill.iter().map(|l| l.height).sum::<f32>();
     let mut fit = fill.len();
     if clip {
@@ -1036,9 +1064,12 @@ pub fn layout(
     let fill = &fill[..fit.min(fill.len())];
     let text_height: f32 = fill.iter().map(|l| l.height).sum();
     let size_sum: f32 = fill.iter().map(|l| l.m.max_size).sum();
-    let factor = if size_sum > 0.0 { text_height / size_sum } else { 1.0 };
+    // The room before the first line is not spread over the lines
+    // (`TextMeasuredState.getLineSpacingFactor`): it moves them all down.
+    let before = if fill.is_empty() { 0.0 } else { before };
+    let factor = if size_sum > 0.0 { (text_height - before) / size_sum } else { 1.0 };
     // The first baseline is the first line's leading (its font's line gap) and ascent below the top.
-    let first_leading = fill.first().map(|l| l.m.leading + l.m.ascent).unwrap_or(0.0);
+    let first_leading = fill.first().map(|l| before + l.m.leading + l.m.ascent).unwrap_or(0.0);
 
     // Exporting: line breaks with iText widths, baselines spaced by factor × largest size.
     let mut lines = break_rich(&shown, fonts, cw, Measure::Render);
@@ -1206,10 +1237,11 @@ fn layout_tabbed(
     let (cy, ch) = (y + p.top, h - p.top - p.bottom);
     let spacing = te.style.line_spacing;
     let geo = geometry(te, w);
+    let before = spacing_before(fonts, te, st);
 
     // Filling: heights, how much fits.
     let (fill_lines, _) = break_tabbed(st, fonts, para, geo, Measure::Fill);
-    let fill = fill_heights(st, fonts, &fill_lines, spacing);
+    let fill = fill_heights(st, fonts, &fill_lines, spacing, before);
     let needed = p.top + p.bottom + fill.iter().map(|l| l.height).sum::<f32>();
     let mut fit = fill.len();
     if clip {
@@ -1263,7 +1295,8 @@ fn layout_tabbed(
     let mut top = cy + voff;
     for (k, (l, tl)) in lines.iter().zip(&tab_lines).enumerate() {
         let m = line_metrics(&shown, fonts, l);
-        let height = line_height(&m, k == 0, spacing);
+        // The first line has the room before it (`AbstractTextRenderer.renderParagraph`).
+        let height = line_height(&m, k == 0, spacing) + if k == 0 { before } else { 0.0 };
         let baseline = top + height - m.descent;
         top += height;
         // A justified line of one segment that does not end its paragraph is spread over the

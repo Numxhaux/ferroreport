@@ -271,6 +271,8 @@ struct StyleProps {
     right_indent: Option<i32>,
     tab_stop_width: Option<i32>,
     tab_stops: Option<Vec<crate::paragraph::TabStop>>,
+    spacing_before: Option<i32>,
+    spacing_after: Option<i32>,
     pattern: Option<String>,
     blank_when_null: Option<bool>,
     radius: Option<f32>,
@@ -369,6 +371,8 @@ impl StyleProps {
             right_indent,
             tab_stop_width,
             tab_stops,
+            spacing_before,
+            spacing_after,
             pattern,
             blank_when_null,
             radius,
@@ -391,8 +395,7 @@ impl StyleProps {
     /// by their exact names, numbers as `Integer.valueOf` or `Float.valueOf` take them. A value
     /// JasperReports would not take changes nothing. `hAlign` and `vAlign`, which set both the
     /// text and the image alignment, are read in JRXML 6 (`v6`) only: 7 dropped them.
-    /// `fill`, `pdfEncoding`, `isPdfEmbedded`, `paragraph.spacingBefore` and
-    /// `paragraph.spacingAfter` change nothing in ferroreport's output.
+    /// `fill`, `pdfEncoding` and `isPdfEmbedded` change nothing in ferroreport's output.
     fn style_property(&mut self, name: &str, value: &str, v6: bool) {
         let halign = |v: &str| match v {
             "Left" => Some(HAlign::Left),
@@ -493,6 +496,8 @@ impl StyleProps {
             "paragraph.firstLineIndent" => set(&mut self.first_line_indent, property_int(value)),
             "paragraph.leftIndent" => set(&mut self.left_indent, property_int(value)),
             "paragraph.rightIndent" => set(&mut self.right_indent, property_int(value)),
+            "paragraph.spacingBefore" => set(&mut self.spacing_before, property_int(value)),
+            "paragraph.spacingAfter" => set(&mut self.spacing_after, property_int(value)),
             _ => {}
         }
     }
@@ -508,7 +513,10 @@ impl StyleProps {
             let Some(name) = name.strip_prefix(STYLE_PROPERTY_PREFIX) else { continue };
             match name {
                 "paragraph.tabStopWidth" => tab_stop_width = true,
-                "paragraph.spacingAfter" => spacing_after = Some(value),
+                "paragraph.spacingAfter" => {
+                    spacing_after = Some(value);
+                    out.style_property(name, value, v6);
+                }
                 _ => out.style_property(name, value, v6),
             }
         }
@@ -526,7 +534,8 @@ impl StyleProps {
     }
 
     /// The parts of the properties that style properties set over without replacing them all:
-    /// the box, the pen of a graphic element and the line spacing (as JSON).
+    /// the box, the pen of a graphic element, the line spacing and the paragraph settings (as
+    /// JSON).
     fn layered_json(&self) -> serde_json::Value {
         let pen = |p: &PenProps| {
             serde_json::json!([
@@ -535,13 +544,18 @@ impl StyleProps {
                 p.style.map(|s| format!("{s:?}"))
             ])
         };
-        serde_json::json!({
+        let mut out = serde_json::json!({
             "padding": self.padding,
             "pens": self.box_pens.iter().map(pen).collect::<Vec<_>>(),
             "pen": pen(&self.graphic_pen),
             "lineSpacing": self.line_spacing,
             "lineSpacingSize": self.line_spacing_size,
-        })
+        });
+        let paragraph = self.paragraph();
+        if !paragraph.is_default() {
+            out["paragraph"] = paragraph.to_json();
+        }
+        out
     }
 
     /// The properties [`Self::layered_json`] wrote.
@@ -559,6 +573,15 @@ impl StyleProps {
         out.graphic_pen = pen(&v["pen"]);
         out.line_spacing = v["lineSpacing"].as_str().map(str::to_string);
         out.line_spacing_size = v["lineSpacingSize"].as_f64().map(|s| s as f32);
+        if let Some(p) = v.get("paragraph").and_then(crate::paragraph::Paragraph::from_json) {
+            out.first_line_indent = Some(p.first_line_indent);
+            out.left_indent = Some(p.left_indent);
+            out.right_indent = Some(p.right_indent);
+            out.tab_stop_width = Some(p.tab_stop_width);
+            out.tab_stops = Some(p.tab_stops);
+            out.spacing_before = Some(p.spacing_before);
+            out.spacing_after = Some(p.spacing_after);
+        }
         out
     }
 
@@ -637,6 +660,8 @@ impl StyleProps {
         self.left_indent = int("leftIndent").or(self.left_indent);
         self.right_indent = int("rightIndent").or(self.right_indent);
         self.tab_stop_width = int("tabStopWidth").or(self.tab_stop_width);
+        self.spacing_before = int("spacingBefore").or(self.spacing_before);
+        self.spacing_after = int("spacingAfter").or(self.spacing_after);
         let stops: Vec<crate::paragraph::TabStop> = p
             .children_named("tabStop")
             .filter_map(|t| {
@@ -654,7 +679,7 @@ impl StyleProps {
         }
     }
 
-    /// The paragraph settings that change how a text is laid out across its width.
+    /// The paragraph settings ferroreport keeps outside the model (see [`crate::paragraph`]).
     fn paragraph(&self) -> crate::paragraph::Paragraph {
         let d = crate::paragraph::Paragraph::default();
         crate::paragraph::Paragraph {
@@ -663,6 +688,8 @@ impl StyleProps {
             right_indent: self.right_indent.unwrap_or(d.right_indent),
             tab_stop_width: self.tab_stop_width.filter(|w| *w > 0).unwrap_or(d.tab_stop_width),
             tab_stops: self.tab_stops.clone().unwrap_or_default(),
+            spacing_before: self.spacing_before.unwrap_or(d.spacing_before),
+            spacing_after: self.spacing_after.unwrap_or(d.spacing_after),
         }
     }
 
@@ -828,8 +855,6 @@ pub(crate) fn apply_style_properties(
     let pen = (p.forecolor.is_some() || p.graphic_pen.is_set()).then(|| merged.graphic_pen.resolve(1.0, forecolor));
     match &mut el.kind {
         ElementKind::Text(te) => {
-            let fingerprint = crate::paragraph::fingerprint(te);
-            let paragraph = fonts.paragraph(te);
             let font = &mut te.style.font;
             if let Some(v) = &p.font_name {
                 font.name = v.clone();
@@ -868,17 +893,13 @@ pub(crate) fn apply_style_properties(
                 te.boxed = b;
             }
             // The paragraph settings are found by the text element's fingerprint, which the
-            // changes above may have changed.
-            if p.first_line_indent.is_some() || p.left_indent.is_some() || p.right_indent.is_some() || p.tab_stop_width.is_some()
-            {
-                let mut par = paragraph.map(|a| (*a).clone()).unwrap_or_default();
-                par.first_line_indent = p.first_line_indent.unwrap_or(par.first_line_indent);
-                par.left_indent = p.left_indent.unwrap_or(par.left_indent);
-                par.right_indent = p.right_indent.unwrap_or(par.right_indent);
-                par.tab_stop_width = p.tab_stop_width.filter(|w| *w > 0).unwrap_or(par.tab_stop_width);
-                fonts.set_paragraph(te, std::sync::Arc::new(par));
-            } else if let Some(par) = paragraph.filter(|_| crate::paragraph::fingerprint(te) != fingerprint) {
-                fonts.set_paragraph(te, par);
+            // changes above may have changed. They are those of the variant as the template
+            // styles it (kept with what the properties set over) under the properties, set
+            // again each time: the element filled before with other values left its own under
+            // the same fingerprint.
+            let par = merged.paragraph();
+            if !par.is_default() || fonts.restyled_paragraph(te) {
+                fonts.restyle_paragraph(te, std::sync::Arc::new(par));
             }
         }
         ElementKind::Frame { boxed: b, .. } => {
@@ -949,6 +970,10 @@ struct Parser {
     /// Paragraph settings of the text elements that have any, by fingerprint (see
     /// [`crate::paragraph`]).
     paragraphs: Vec<(u64, crate::paragraph::Paragraph)>,
+    /// Paragraph settings of the conditional-style variants of text elements whose variants
+    /// differ in them, by fingerprint and variant: variants that differ in nothing else have
+    /// one fingerprint, so the filler takes the settings of the variant it picks from here.
+    variant_paragraphs: Vec<(u64, usize, crate::paragraph::Paragraph)>,
     /// The application's own classes that parameters, fields and variables are declared with
     /// (simple names): their static fields are taken as enum constants, see [`enum_constants`].
     own_classes: Vec<String>,
@@ -1088,6 +1113,7 @@ impl Parser {
                 .collect(),
             chart_render_type: None,
             paragraphs: Vec::new(),
+            variant_paragraphs: Vec::new(),
             own_classes: own_classes(root),
         };
         const RENDER_TYPE: &str = "net.sf.jasperreports.chart.render.type";
@@ -1294,9 +1320,12 @@ impl Parser {
             }
         }
         // Paragraph settings have no place in the model in 1.x: they go in a hidden parameter.
-        if !self.paragraphs.is_empty() {
-            let table: serde_json::Map<String, serde_json::Value> =
+        if !self.paragraphs.is_empty() || !self.variant_paragraphs.is_empty() {
+            let mut table: serde_json::Map<String, serde_json::Value> =
                 self.paragraphs.iter().map(|(key, p)| (format!("{key:016x}"), p.to_json())).collect();
+            for (key, variant, p) in &self.variant_paragraphs {
+                table.insert(format!("{key:016x}/{variant}"), p.to_json());
+            }
             report.parameters.push(Parameter {
                 name: crate::text::PARAGRAPHS.to_string(),
                 class: JavaType::Object,
@@ -2618,6 +2647,8 @@ impl Parser {
         let mut variants = Vec::new();
         // What the style property expressions set over, for each variant.
         let mut layered = Vec::new();
+        // The paragraph settings of each variant.
+        let mut paragraphs = Vec::new();
         if !conds.is_empty() {
             variants.reserve(1 << conds.len());
             for mask in 0..(1usize << conds.len()) {
@@ -2631,7 +2662,15 @@ impl Parser {
                 if !dynamic.is_empty() {
                     layered.push(props.layered_json());
                 }
+                paragraphs.push(props.paragraph());
                 variants.push(self.styled_parts(n, kind, &props)?);
+            }
+            if paragraphs.iter().any(|p| *p != paragraphs[0]) {
+                for (mask, (v, p)) in variants.iter().zip(paragraphs).enumerate() {
+                    if let ElementKind::Text(te) = &v.kind {
+                        self.variant_paragraphs.push((crate::paragraph::fingerprint(te), mask, p));
+                    }
+                }
             }
         } else if !dynamic.is_empty() {
             layered.push(own.over(&base).layered_json());
