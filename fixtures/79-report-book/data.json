@@ -1,0 +1,317 @@
+[
+ {
+  "chapter": "Building",
+  "items": [
+   {
+    "category": "Fasteners",
+    "product": "Hex nut 1",
+    "price": 131.81
+   },
+   {
+    "category": "Fasteners",
+    "product": "Hex nut 2",
+    "price": 73.03
+   },
+   {
+    "category": "Fasteners",
+    "product": "Staple 3",
+    "price": 47.35
+   },
+   {
+    "category": "Fasteners",
+    "product": "Rivet 4",
+    "price": 9.89
+   },
+   {
+    "category": "Fasteners",
+    "product": "Machine bolt 5",
+    "price": 292.35
+   },
+   {
+    "category": "Fasteners",
+    "product": "Staple 6",
+    "price": 215.51
+   },
+   {
+    "category": "Fasteners",
+    "product": "Hex nut 7",
+    "price": 123.58
+   },
+   {
+    "category": "Fasteners",
+    "product": "Rivet 8",
+    "price": 185.94
+   },
+   {
+    "category": "Fasteners",
+    "product": "Machine bolt 9",
+    "price": 115.26
+   },
+   {
+    "category": "Fasteners",
+    "product": "Anchor 10",
+    "price": 234.14
+   },
+   {
+    "category": "Fasteners",
+    "product": "Staple 11",
+    "price": 13.27
+   },
+   {
+    "category": "Fasteners",
+    "product": "Rivet 12",
+    "price": 215.96
+   },
+   {
+    "category": "Fasteners",
+    "product": "Staple 13",
+    "price": 225.12
+   },
+   {
+    "category": "Fasteners",
+    "product": "Wood screw 14",
+    "price": 137.83
+   },
+   {
+    "category": "Fasteners",
+    "product": "Machine bolt 15",
+    "price": 72.83
+   },
+   {
+    "category": "Paint",
+    "product": "Spray can 1",
+    "price": 82.1
+   },
+   {
+    "category": "Paint",
+    "product": "Primer 2",
+    "price": 298.41
+   },
+   {
+    "category": "Paint",
+    "product": "Varnish 3",
+    "price": 140.46
+   },
+   {
+    "category": "Paint",
+    "product": "Primer 4",
+    "price": 20.0
+   },
+   {
+    "category": "Paint",
+    "product": "Roller 5",
+    "price": 198.63
+   },
+   {
+    "category": "Paint",
+    "product": "Roller 6",
+    "price": 110.03
+   },
+   {
+    "category": "Paint",
+    "product": "Acrylic gallon 7",
+    "price": 45.09
+   },
+   {
+    "category": "Paint",
+    "product": "Primer 8",
+    "price": 267.08
+   },
+   {
+    "category": "Paint",
+    "product": "Brush 9",
+    "price": 82.53
+   },
+   {
+    "category": "Paint",
+    "product": "Thinner 10",
+    "price": 299.54
+   },
+   {
+    "category": "Paint",
+    "product": "Roller 11",
+    "price": 240.73
+   },
+   {
+    "category": "Paint",
+    "product": "Brush 12",
+    "price": 48.2
+   },
+   {
+    "category": "Paint",
+    "product": "Thinner 13",
+    "price": 150.84
+   },
+   {
+    "category": "Paint",
+    "product": "Roller 14",
+    "price": 189.52
+   },
+   {
+    "category": "Paint",
+    "product": "Roller 15",
+    "price": 206.14
+   },
+   {
+    "category": "Tools",
+    "product": "Saw 1",
+    "price": 5.99
+   },
+   {
+    "category": "Tools",
+    "product": "Chisel 2",
+    "price": 37.66
+   },
+   {
+    "category": "Tools",
+    "product": "Hammer 3",
+    "price": 3.21
+   },
+   {
+    "category": "Tools",
+    "product": "Tape measure 4",
+    "price": 121.28
+   },
+   {
+    "category": "Tools",
+    "product": "Wrench 5",
+    "price": 148.15
+   },
+   {
+    "category": "Tools",
+    "product": "Tape measure 6",
+    "price": 110.91
+   },
+   {
+    "category": "Tools",
+    "product": "Tape measure 7",
+    "price": 255.57
+   },
+   {
+    "category": "Tools",
+    "product": "Tape measure 8",
+    "price": 224.83
+   },
+   {
+    "category": "Tools",
+    "product": "Pliers 9",
+    "price": 142.48
+   },
+   {
+    "category": "Tools",
+    "product": "Hammer 10",
+    "price": 285.44
+   },
+   {
+    "category": "Tools",
+    "product": "Pliers 11",
+    "price": 147.47
+   },
+   {
+    "category": "Tools",
+    "product": "Screwdriver set 12",
+    "price": 52.82
+   },
+   {
+    "category": "Tools",
+    "product": "Wrench 13",
+    "price": 209.4
+   },
+   {
+    "category": "Tools",
+    "product": "Screwdriver set 14",
+    "price": 247.4
+   },
+   {
+    "category": "Tools",
+    "product": "Level 15",
+    "price": 129.89
+   }
+  ]
+ },
+ {
+  "chapter": "Installations",
+  "items": [
+   {
+    "category": "Plumbing",
+    "product": "Valve 1",
+    "price": 222.03
+   },
+   {
+    "category": "Plumbing",
+    "product": "Elbow 2",
+    "price": 57.3
+   },
+   {
+    "category": "Plumbing",
+    "product": "Sealant tape 3",
+    "price": 77.01
+   },
+   {
+    "category": "Plumbing",
+    "product": "Elbow 4",
+    "price": 54.06
+   },
+   {
+    "category": "Plumbing",
+    "product": "PVC pipe 5",
+    "price": 177.36
+   },
+   {
+    "category": "Plumbing",
+    "product": "Valve 6",
+    "price": 1.78
+   },
+   {
+    "category": "Plumbing",
+    "product": "PVC pipe 7",
+    "price": 297.84
+   },
+   {
+    "category": "Plumbing",
+    "product": "PVC pipe 8",
+    "price": 211.19
+   },
+   {
+    "category": "Electrical",
+    "product": "Junction box 1",
+    "price": 212.65
+   },
+   {
+    "category": "Electrical",
+    "product": "Outlet 2",
+    "price": 214.33
+   },
+   {
+    "category": "Electrical",
+    "product": "Junction box 3",
+    "price": 107.37
+   },
+   {
+    "category": "Electrical",
+    "product": "Breaker 4",
+    "price": 244.14
+   },
+   {
+    "category": "Electrical",
+    "product": "Outlet 5",
+    "price": 243.24
+   },
+   {
+    "category": "Electrical",
+    "product": "Bulb 6",
+    "price": 227.0
+   },
+   {
+    "category": "Electrical",
+    "product": "Outlet 7",
+    "price": 235.48
+   },
+   {
+    "category": "Electrical",
+    "product": "Outlet 8",
+    "price": 224.44
+   }
+  ]
+ }
+]

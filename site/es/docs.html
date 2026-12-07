@@ -779,6 +779,14 @@ std::fs::write("invoice.pdf", pdf)?;</pre>
 &lt;subreportExpression&gt;&lt;![CDATA["lines.jasper"]]&gt;&lt;/subreportExpression&gt;    # se lee de lines.jrxml</pre>
       <p><code>JRBeanCollectionDataSource</code>, <code>((JsonDataSource)$P{REPORT_DATA_SOURCE}).subDataSource("lines")</code> y
         <code>JREmptyDataSource</code> funcionan igual. Se soportan los parámetros de los subreportes y los valores que devuelven.</p>
+      <p>Un libro de reportes (<code>sectionType="Part"</code>) pone otros reportes uno tras otro: cada <code>&lt;part&gt;</code> llena el
+        reporte que nombra su <code>&lt;p:subreportPart&gt;</code>, buscado igual, en páginas propias (su tamaño, su numeración). Una parte
+        evaluada en Report se llena al final en su lugar, y con <code>net.sf.jasperreports.bookmarks.data.source.parameter</code> en
+        <code>REPORT_DATA_SOURCE</code> sus filas son los marcadores de las partes que la siguen (<code>level</code>, <code>label</code>,
+        <code>pageIndex</code>): una tabla de contenido. Para eso el libro necesita <code>net.sf.jasperreports.print.create.bookmarks</code>.
+        Una parte recibe filas propias como parámetro <code>REPORT_DATA_SOURCE</code>
+        (<code>new JRMapCollectionDataSource($F{items})</code>), o de su consulta si se le pasa <code>REPORT_CONNECTION</code> y hay base de
+        datos.</p>
       <p>Las plantillas de estilos se buscan igual: <code>&lt;template&gt;&lt;![CDATA["styles.jrtx"]]&gt;&lt;/template&gt;</code> lee
         <code>styles.jrtx</code> de la carpeta de la plantilla, de una carpeta de recursos o de los recursos en memoria (por HTTP, los
         <code>resources</code> de la petición). Un <code>.jrtx</code> que incluye otro se lee con él, y el incluido se busca
@@ -1201,7 +1209,7 @@ invoice.jrxml: report `invoice`
         las plantillas que suben tus usuarios.</p>
 
       <h2 id="support">Qué está soportado</h2>
-      <p>Bandas y saltos de página, grupos y variables, frames, imágenes, subreportes, tablas (<code>jr:table</code>), listas (<code>jr:list</code>), crosstabs, todos los tipos de gráfico de JasperReports, códigos de barras (QR, DataMatrix, PDF417, Code 128, EAN-128, Code 39, EAN-13, EAN-8, UPC-A, UPC-E, Interleaved 2 of 5, Codabar, POSTNET, Royal Mail, USPS Intelligent Mail, y todos los tipos del componente Barbecue menos PostNet), enlaces, anclas y marcadores, campos de formulario PDF, icon labels, texto con estilos, HTML y RTF, sangrías de párrafo y tabulaciones,
+      <p>Bandas y saltos de página, grupos y variables, frames, imágenes, subreportes, libros de reportes (partes), tablas (<code>jr:table</code>), listas (<code>jr:list</code>), crosstabs, todos los tipos de gráfico de JasperReports, códigos de barras (QR, DataMatrix, PDF417, Code 128, EAN-128, Code 39, EAN-13, EAN-8, UPC-A, UPC-E, Interleaved 2 of 5, Codabar, POSTNET, Royal Mail, USPS Intelligent Mail, y todos los tipos del componente Barbecue menos PostNet), enlaces, anclas y marcadores, campos de formulario PDF, icon labels, texto con estilos, HTML y RTF, sangrías de párrafo y tabulaciones,
         rotación, varias columnas en cualquiera de los dos órdenes de impresión, estilos condicionales, plantillas de estilos y propiedades de estilo (<code>net.sf.jasperreports.style.*</code>, fijas o con expresiones), imágenes PNG, JPEG, GIF, TIFF, WebP y SVG (también RealHeight y RealSize), datos de JSON o de bases de datos SQL, expresiones Groovy y la librería de funciones de JasperReports, desde plantillas JRXML 6, JRXML 7 o
         <code>.ferro</code>, exportado a PDF (etiquetado, PDF/UA-1; PDF/A-2 y PDF/A-3 con adjuntos; cifrado; firmado), Excel, Word, PowerPoint, OpenDocument (ODS, ODT), CSV o HTML. La
         <a href="https://github.com/cristianEncarnacion/ferroreport#compatibility">tabla de compatibilidad</a> del repositorio (en inglés) lista cada

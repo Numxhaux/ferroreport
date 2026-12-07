@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<jasperReport xmlns="http://jasperreports.sourceforge.net/jasperreports" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://jasperreports.sourceforge.net/jasperreports http://jasperreports.sourceforge.net/xsd/jasperreport.xsd" name="book" pageWidth="595" pageHeight="842" sectionType="Part" columnWidth="555" leftMargin="20" rightMargin="20" topMargin="30" bottomMargin="30">
+	<property name="net.sf.jasperreports.print.create.bookmarks" value="true"/>
+	<field name="name" class="java.lang.String"/>
+	<field name="n" class="java.lang.Integer"/>
+	<variable name="total" class="java.lang.Integer" calculation="Sum"><variableExpression><![CDATA[$F{n}]]></variableExpression></variable>
+	<group name="g">
+		<groupExpression><![CDATA[$F{name}.substring(0,1)]]></groupExpression>
+		<groupHeader>
+			
+			<part>
+				<partNameExpression><![CDATA["Cover" + $F{name}]]></partNameExpression>
+				<p:subreportPart xmlns:p="http://jasperreports.sourceforge.net/jasperreports/parts">
+					<subreportParameter name="Name"><subreportParameterExpression><![CDATA["Cover" + $F{name}]]></subreportParameterExpression></subreportParameter>
+					<subreportParameter name="Info"><subreportParameterExpression><![CDATA["hdr R" + $V{REPORT_COUNT} + " P" + $V{PAGE_NUMBER} + " T" + $V{total} + " F" + $F{name} + " G" + $V{g_COUNT}]]></subreportParameterExpression></subreportParameter>
+					<subreportExpression><![CDATA["content.jasper"]]></subreportExpression>
+				</p:subreportPart>
+			</part>
+			<part evaluationTime="Group" evaluationGroup="g">
+				<partNameExpression><![CDATA["GroupEnd"]]></partNameExpression>
+				<p:subreportPart xmlns:p="http://jasperreports.sourceforge.net/jasperreports/parts">
+					<subreportParameter name="Name"><subreportParameterExpression><![CDATA["GroupTime" + $F{name}]]></subreportParameterExpression></subreportParameter>
+					<subreportParameter name="Info"><subreportParameterExpression><![CDATA["grp R" + $V{REPORT_COUNT} + " P" + $V{PAGE_NUMBER} + " T" + $V{total} + " F" + $F{name} + " G" + $V{g_COUNT}]]></subreportParameterExpression></subreportParameter>
+					<subreportExpression><![CDATA["content.jasper"]]></subreportExpression>
+				</p:subreportPart>
+			</part>
+		</groupHeader>
+		<groupFooter>
+			<part>
+				<partNameExpression><![CDATA["Footer"]]></partNameExpression>
+				<p:subreportPart xmlns:p="http://jasperreports.sourceforge.net/jasperreports/parts">
+					<subreportParameter name="Name"><subreportParameterExpression><![CDATA["Footer" + $F{name}]]></subreportParameterExpression></subreportParameter>
+					<subreportParameter name="Info"><subreportParameterExpression><![CDATA["ftr R" + $V{REPORT_COUNT} + " P" + $V{PAGE_NUMBER} + " T" + $V{total} + " F" + $F{name} + " G" + $V{g_COUNT}]]></subreportParameterExpression></subreportParameter>
+					<subreportExpression><![CDATA["content.jasper"]]></subreportExpression>
+				</p:subreportPart>
+			</part>
+		</groupFooter>
+	</group>
+	<detail>
+		<part>
+			<printWhenExpression><![CDATA[!"skip".equals($F{name})]]></printWhenExpression>
+			<partNameExpression><![CDATA[$F{name}]]></partNameExpression>
+			<p:subreportPart xmlns:p="http://jasperreports.sourceforge.net/jasperreports/parts">
+				<subreportParameter name="Name"><subreportParameterExpression><![CDATA[$F{name}]]></subreportParameterExpression></subreportParameter>
+				<subreportParameter name="Info"><subreportParameterExpression><![CDATA["det R" + $V{REPORT_COUNT} + " P" + $V{PAGE_NUMBER} + " T" + $V{total} + " F" + $F{name} + " G" + $V{g_COUNT}]]></subreportParameterExpression></subreportParameter>
+				<subreportExpression><![CDATA["content.jasper"]]></subreportExpression>
+			</p:subreportPart>
+		</part>
+	</detail>
+</jasperReport>

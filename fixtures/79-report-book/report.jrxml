@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<jasperReport xmlns="http://jasperreports.sourceforge.net/jasperreports" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://jasperreports.sourceforge.net/jasperreports http://jasperreports.sourceforge.net/xsd/jasperreport.xsd" name="ReportBook" pageWidth="595" pageHeight="842" sectionType="Part" columnWidth="555" leftMargin="20" rightMargin="20" topMargin="30" bottomMargin="30">
+	<property name="net.sf.jasperreports.print.create.bookmarks" value="true"/>
+	<parameter name="CatalogueTitle" class="java.lang.String">
+		<defaultValueExpression><![CDATA["Hardware catalogue"]]></defaultValueExpression>
+	</parameter>
+	<field name="chapter" class="java.lang.String"/>
+	<field name="items" class="java.util.List"/>
+	<variable name="chapters" class="java.lang.Integer" calculation="Count">
+		<variableExpression><![CDATA[$F{chapter}]]></variableExpression>
+	</variable>
+	<group name="book">
+		<groupExpression><![CDATA[1]]></groupExpression>
+		<groupHeader>
+			<part evaluationTime="Report">
+				<property name="net.sf.jasperreports.bookmarks.data.source.parameter" value="REPORT_DATA_SOURCE"/>
+				<partNameExpression><![CDATA["Contents"]]></partNameExpression>
+				<p:subreportPart xmlns:p="http://jasperreports.sourceforge.net/jasperreports/parts" xsi:schemaLocation="http://jasperreports.sourceforge.net/jasperreports/parts http://jasperreports.sourceforge.net/xsd/parts.xsd">
+					<subreportParameter name="Chapters">
+						<subreportParameterExpression><![CDATA[$V{chapters}]]></subreportParameterExpression>
+					</subreportParameter>
+					<subreportExpression><![CDATA["toc.jasper"]]></subreportExpression>
+				</p:subreportPart>
+			</part>
+			<part>
+				<partNameExpression><![CDATA["Cover"]]></partNameExpression>
+				<p:subreportPart xmlns:p="http://jasperreports.sourceforge.net/jasperreports/parts" xsi:schemaLocation="http://jasperreports.sourceforge.net/jasperreports/parts http://jasperreports.sourceforge.net/xsd/parts.xsd">
+					<subreportParameter name="Title">
+						<subreportParameterExpression><![CDATA[$P{CatalogueTitle}]]></subreportParameterExpression>
+					</subreportParameter>
+					<subreportExpression><![CDATA["cover.jasper"]]></subreportExpression>
+				</p:subreportPart>
+			</part>
+		</groupHeader>
+		<groupFooter>
+			<part>
+				<partNameExpression><![CDATA["Summary"]]></partNameExpression>
+				<p:subreportPart xmlns:p="http://jasperreports.sourceforge.net/jasperreports/parts" xsi:schemaLocation="http://jasperreports.sourceforge.net/jasperreports/parts http://jasperreports.sourceforge.net/xsd/parts.xsd">
+					<subreportParameter name="Chapters">
+						<subreportParameterExpression><![CDATA[$V{chapters}]]></subreportParameterExpression>
+					</subreportParameter>
+					<subreportParameter name="LastChapter">
+						<subreportParameterExpression><![CDATA[$F{chapter}]]></subreportParameterExpression>
+					</subreportParameter>
+					<subreportExpression><![CDATA["summary.jasper"]]></subreportExpression>
+				</p:subreportPart>
+			</part>
+		</groupFooter>
+	</group>
+	<detail>
+		<part>
+			<partNameExpression><![CDATA[$F{chapter}]]></partNameExpression>
+			<p:subreportPart xmlns:p="http://jasperreports.sourceforge.net/jasperreports/parts" xsi:schemaLocation="http://jasperreports.sourceforge.net/jasperreports/parts http://jasperreports.sourceforge.net/xsd/parts.xsd">
+				<subreportParameter name="Chapter">
+					<subreportParameterExpression><![CDATA[$F{chapter}]]></subreportParameterExpression>
+				</subreportParameter>
+				<subreportParameter name="Number">
+					<subreportParameterExpression><![CDATA[$V{REPORT_COUNT}]]></subreportParameterExpression>
+				</subreportParameter>
+				<subreportParameter name="REPORT_DATA_SOURCE">
+					<subreportParameterExpression><![CDATA[new net.sf.jasperreports.engine.data.JRMapCollectionDataSource($F{items})]]></subreportParameterExpression>
+				</subreportParameter>
+				<subreportExpression><![CDATA["chapter.jasper"]]></subreportExpression>
+			</p:subreportPart>
+		</part>
+	</detail>
+</jasperReport>

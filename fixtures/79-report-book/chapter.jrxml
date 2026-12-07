@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<jasperReport xmlns="http://jasperreports.sourceforge.net/jasperreports" name="Chapter" pageWidth="595" pageHeight="842" columnWidth="515" leftMargin="40" rightMargin="40" topMargin="40" bottomMargin="40">
+	<style name="Base" isDefault="true" fontName="DejaVu Sans" fontSize="10"/>
+	<parameter name="Chapter" class="java.lang.String"/>
+	<parameter name="Number" class="java.lang.Integer"/>
+	<field name="category" class="java.lang.String"/>
+	<field name="product" class="java.lang.String"/>
+	<field name="price" class="java.lang.Double"/>
+	<variable name="categoryTotal" class="java.lang.Double" resetType="Group" resetGroup="category" calculation="Sum">
+		<variableExpression><![CDATA[$F{price}]]></variableExpression>
+	</variable>
+	<group name="category">
+		<groupExpression><![CDATA[$F{category}]]></groupExpression>
+		<groupHeader>
+			<band height="30">
+				<textField bookmarkLevel="2">
+					<reportElement mode="Opaque" x="0" y="8" width="515" height="20" backcolor="#DDEBF7"/>
+					<textElement verticalAlignment="Middle"><font size="12" isBold="true"/><paragraph leftIndent="4"/></textElement>
+					<textFieldExpression><![CDATA[$F{category}]]></textFieldExpression>
+					<anchorNameExpression><![CDATA[$F{category}]]></anchorNameExpression>
+				</textField>
+			</band>
+		</groupHeader>
+		<groupFooter>
+			<band height="20">
+				<textField pattern="#,##0.00">
+					<reportElement x="315" y="2" width="200" height="16"/>
+					<box><topPen lineWidth="0.5"/></box>
+					<textElement textAlignment="Right"><font isBold="true"/></textElement>
+					<textFieldExpression><![CDATA[$V{categoryTotal}]]></textFieldExpression>
+				</textField>
+			</band>
+		</groupFooter>
+	</group>
+	<title>
+		<band height="50">
+			<textField bookmarkLevel="1">
+				<reportElement x="0" y="0" width="515" height="36"/>
+				<box><bottomPen lineWidth="1.0"/></box>
+				<textElement><font size="22"/></textElement>
+				<textFieldExpression><![CDATA[$P{Number} + ". " + $P{Chapter}]]></textFieldExpression>
+				<anchorNameExpression><![CDATA[$P{Chapter}]]></anchorNameExpression>
+			</textField>
+		</band>
+	</title>
+	<detail>
+		<band height="16">
+			<textField>
+				<reportElement x="10" y="0" width="380" height="16"/>
+				<textFieldExpression><![CDATA[$F{product}]]></textFieldExpression>
+			</textField>
+			<textField pattern="#,##0.00">
+				<reportElement x="390" y="0" width="125" height="16"/>
+				<textElement textAlignment="Right"/>
+				<textFieldExpression><![CDATA[$F{price}]]></textFieldExpression>
+			</textField>
+		</band>
+	</detail>
+	<pageFooter>
+		<band height="24">
+			<textField>
+				<reportElement x="0" y="6" width="300" height="16"/>
+				<textElement><font size="8"/></textElement>
+				<textFieldExpression><![CDATA[$P{Chapter} + ", page " + $V{PAGE_NUMBER}]]></textFieldExpression>
+			</textField>
+			<textField evaluationTime="Master">
+				<reportElement x="300" y="6" width="215" height="16"/>
+				<textElement textAlignment="Right"><font size="8"/></textElement>
+				<textFieldExpression><![CDATA["Page " + $V{MASTER_CURRENT_PAGE} + " of " + $V{MASTER_TOTAL_PAGES}]]></textFieldExpression>
+			</textField>
+		</band>
+	</pageFooter>
+</jasperReport>
