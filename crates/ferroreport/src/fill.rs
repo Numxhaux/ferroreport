@@ -538,7 +538,10 @@ fn freeze(el: &Element, text: Option<String>) -> Element {
     let mut e = el.clone();
     e.print_when = None;
     e.print_repeated_values = true;
-    e.conditional = None;
+    // The conditional variant is settled, but deferred properties still need their value.
+    if text.is_some() || later_style(el).is_none() {
+        e.conditional = None;
+    }
     if let (ElementKind::Text(te), Some(t)) = (&mut e.kind, text) {
         te.content = TextContent::Static(t);
     }
@@ -1769,31 +1772,65 @@ fn one_variant(styled: &Expr, variant: usize) -> Expr {
     out
 }
 
-/// Evaluates the style property expressions of an element ([`crate::model::STYLE_PROPERTIES`])
-/// and applies their values to it, styled as its conditional-style variant `variant`. One that
-/// gives null, or that cannot be evaluated, sets nothing (the element keeps its style).
+/// Evaluates the style and PDF field properties of an element ([`crate::model::STYLE_PROPERTIES`]).
+/// A null or failed style expression keeps the underlying style. Field expressions override
+/// their fixed properties, including null, and evaluation failures propagate like text failures.
+/// Returns the print condition when it was checked for field properties, to reuse during layout.
 fn apply_style_properties(
     el: &mut Element,
     styled: &Expr,
     variant: usize,
+    part: StyledPart,
     scope: &dyn Scope,
     env: &EvalEnv,
     fonts: &mut FontSet,
-) {
-    let Expr::Method { target, args, .. } = styled else { return };
-    let Expr::Lit(Value::Json(info)) = target.as_ref() else { return };
+) -> Result<Option<bool>> {
+    let Expr::Method { target, args, .. } = styled else { return Ok(None) };
+    let Expr::Lit(Value::Json(info)) = target.as_ref() else { return Ok(None) };
+    let field_properties = info.get("pdf_field").filter(|_| part == StyledPart::Text).and_then(|v| v.as_object());
+    // Deferred elements have already passed printWhen when their band was laid out.
+    let field_visible = field_properties.is_some()
+        && (evaluated_later(el)
+            || match &el.print_when {
+                Some(e) => condition(&eval(e, scope, env)?, env)?,
+                None => true,
+            });
     let mut values = Vec::new();
+    let mut field_values = Vec::new();
     for pair in args.chunks(2) {
         if let [Expr::Lit(name), e] = pair {
-            match eval(e, scope, env) {
-                Ok(Value::Null) | Err(_) => {}
-                Ok(v) => values.push((name.to_java_string(), v.to_java_string())),
+            let name = name.to_java_string();
+            if let Some(name) = name.strip_prefix(crate::jrxml::PDF_FIELD_PREFIX) {
+                if field_visible {
+                    let value = eval(e, scope, env)?;
+                    field_values.push((name.to_string(), (!matches!(value, Value::Null)).then(|| value.to_java_string())));
+                }
+            } else {
+                match eval(e, scope, env) {
+                    Ok(Value::Null) | Err(_) => {}
+                    Ok(v) => values.push((name, v.to_java_string())),
+                }
             }
         }
     }
     if !values.is_empty() {
         crate::jrxml::apply_style_properties(el, info, variant, &values, fonts);
     }
+    if let (Some(properties), ElementKind::Text(te)) = (field_properties.filter(|_| field_visible), &mut el.kind) {
+        te.field = crate::jrxml::form_field(|name| {
+            if let Some((_, value)) = field_values.iter().find(|(n, _)| n == name) {
+                // A present null value suppresses the PDF writer's fallback to the text.
+                if name == "value" {
+                    Some(value.clone().unwrap_or_default())
+                } else {
+                    value.clone()
+                }
+            } else {
+                properties.get(name).and_then(|v| v.as_str()).map(str::to_string)
+            }
+        });
+    }
+    Ok(field_properties.map(|_| field_visible))
 }
 
 /// Moves down what floats below element `i` after it stretched, and what floats below those
@@ -1825,9 +1862,12 @@ fn push_down(i: usize, elements: &[&Element], ey: &[f32], new_y: &mut [f32], mea
 fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avail: Option<f32>) -> Result<BandLayout> {
     let min_height = std::mem::take(&mut le.min_height);
     // 0. Pick each element's conditional-style variant.
-    let mut resolved: Vec<std::borrow::Cow<Element>> = Vec::with_capacity(original.len());
+    let mut resolved: Vec<(std::borrow::Cow<Element>, Option<bool>)> = Vec::with_capacity(original.len());
     for el in original {
-        resolved.push(match &el.conditional {
+        let mut visible = None;
+        let element = match &el.conditional {
+            // A continuation already has its variant, with properties awaiting evaluation.
+            Some(_) if later_style(el).is_some() => std::borrow::Cow::Borrowed(el),
             Some(c) => {
                 let (conditions, styled) = crate::model::style_properties(c);
                 let mut mask = 0;
@@ -1860,7 +1900,7 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                                 e.kind = look.kind.clone();
                             }
                             None => {
-                                apply_style_properties(&mut e, styled, mask, le.scope, le.env, le.fonts);
+                                apply_style_properties(&mut e, styled, mask, StyledPart::Text, le.scope, le.env, le.fonts)?;
                                 let look = StyledParts {
                                     mode: e.mode,
                                     forecolor: e.forecolor,
@@ -1871,34 +1911,38 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                             }
                         }
                     } else {
-                        apply_style_properties(&mut e, styled, mask, le.scope, le.env, le.fonts);
+                        visible = apply_style_properties(&mut e, styled, mask, StyledPart::Text, le.scope, le.env, le.fonts)?;
                     }
                 }
                 std::borrow::Cow::Owned(e)
             }
             None => std::borrow::Cow::Borrowed(el),
-        });
+        };
+        resolved.push((element, visible));
     }
     // 0b. A table or list printed in a frame of its own (model::COMPONENT_BOX) is laid out as
     // the component, its box kept aside.
     let mut boxes: Vec<Option<crate::table::ComponentBox>> = Vec::with_capacity(resolved.len());
-    for r in resolved.iter_mut() {
+    for (r, _) in resolved.iter_mut() {
         let unwrapped = crate::table::unwrap(&r.kind).map(|(kind, b)| (crate::table::with_kind(r, kind.clone()), b));
         boxes.push(unwrapped.as_ref().map(|(_, b)| *b));
         if let Some((el, _)) = unwrapped {
             *r = std::borrow::Cow::Owned(el);
         }
     }
-    let elements: Vec<&Element> = resolved.iter().map(|c| c.as_ref()).collect();
+    let elements: Vec<&Element> = resolved.iter().map(|(c, _)| c.as_ref()).collect();
     let mut printed_values = Vec::new();
     let mut returns = Vec::new();
 
     // 1. Evaluate and measure every element at its own size.
     let mut measured = Vec::with_capacity(elements.len());
     for (idx, el) in elements.iter().enumerate() {
-        let visible = match &el.print_when {
-            Some(e) => condition(&eval(e, le.scope, le.env)?, le.env)?,
-            None => true,
+        let visible = match resolved[idx].1 {
+            Some(visible) => visible,
+            None => match &el.print_when {
+                Some(e) => condition(&eval(e, le.scope, le.env)?, le.env)?,
+                None => true,
+            },
         };
         let mut m = Measured {
             visible,
@@ -4905,7 +4949,7 @@ impl<'a> Filler<'a> {
                 expr.iter().chain(pattern_expr.iter()).for_each(|e| e.variables(&mut names));
             }
         }
-        // And what its style property expressions read.
+        // And what its style and PDF field property expressions read.
         if let Some(Expr::Method { args, .. }) = d.styled.as_deref().and_then(|(el, _)| later_style(el)) {
             args.iter().for_each(|e| e.variables(&mut names));
         }
@@ -5608,7 +5652,7 @@ impl<'a> Filler<'a> {
                 Deferred::Text(_) if d.styled.is_some() => {
                     let (mut el, part) = d.styled.as_deref().cloned().unwrap_or_else(|| unreachable!());
                     if let Some(styled) = later_style(&el).cloned() {
-                        apply_style_properties(&mut el, &styled, 0, &ctx, self.env, self.fonts);
+                        apply_style_properties(&mut el, &styled, 0, part, &ctx, self.env, self.fonts)?;
                     }
                     let ElementKind::Text(te) = &el.kind else { unreachable!("a deferred text is a text element") };
                     let back = (el.mode == Mode::Opaque).then_some(el.backcolor);
@@ -6439,4 +6483,69 @@ fn new_filler<'a>(
         flow_started: false,
         paging: FlowPaging::default(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn deferred_field_properties_are_evaluated_only_for_text() {
+        struct CountingScope(Cell<usize>);
+
+        impl Scope for CountingScope {
+            fn field(&self, name: &str) -> Result<Value> {
+                assert_eq!(name, "value");
+                self.0.set(self.0.get() + 1);
+                Ok(Value::str("bad"))
+            }
+
+            fn param(&self, _name: &str) -> Result<Value> {
+                unreachable!()
+            }
+
+            fn variable(&self, _name: &str) -> Result<Value> {
+                unreachable!()
+            }
+        }
+
+        let report = crate::parse(
+            r##"<jasperReport name="deferred-fields">
+                <field name="value" class="java.lang.String"/>
+                <detail><band height="20"><textField evaluationTime="Report">
+                    <reportElement x="0" y="0" width="100" height="20">
+                        <property name="net.sf.jasperreports.export.pdf.field.type" value="Text"/>
+                        <propertyExpression name="net.sf.jasperreports.export.pdf.field.value">
+                            "value=" + Integer.parseInt($F{value})
+                        </propertyExpression>
+                        <propertyExpression name="net.sf.jasperreports.style.forecolor">"#FF0000"</propertyExpression>
+                    </reportElement>
+                    <textFieldExpression>"displayed"</textFieldExpression>
+                </textField></band></detail>
+            </jasperReport>"##,
+        )
+        .unwrap();
+        let element = &report.detail[0].elements[0];
+        let (_, styled) = crate::model::style_properties(element.conditional.as_deref().unwrap());
+        let env = EvalEnv {
+            locale: &crate::format::locale::EN_US,
+            groovy: false,
+            now: chrono::DateTime::from_timestamp(0, 0).unwrap().naive_utc(),
+        };
+        let mut fonts = FontSet::new();
+        for part in [StyledPart::Background, StyledPart::Borders, StyledPart::Text] {
+            let mut el = element.clone();
+            let scope = CountingScope(Cell::new(0));
+            let result = apply_style_properties(&mut el, styled.unwrap(), 0, part, &scope, &env, &mut fonts);
+            if part == StyledPart::Text {
+                assert!(result.unwrap_err().to_string().contains("NumberFormatException"));
+                assert_eq!(scope.0.get(), 1);
+            } else {
+                result.unwrap();
+                assert_eq!(scope.0.get(), 0);
+                assert_eq!(el.forecolor, Color { r: 255, g: 0, b: 0 });
+            }
+        }
+    }
 }

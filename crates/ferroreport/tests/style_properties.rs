@@ -299,7 +299,7 @@ fn doctor_names_the_property_expressions_it_does_not_evaluate() {
             <reportElement x="0" y="0" width="100" height="20">
                 <propertyExpression name="net.sf.jasperreports.style.backcolor"><![CDATA["#FF0000"]]></propertyExpression>
                 <propertyExpression name="net.sf.jasperreports.style.forecolor"><![CDATA["#FF0000" +]]></propertyExpression>
-                <propertyExpression name="net.sf.jasperreports.export.pdf.field.type"><![CDATA["Text"]]></propertyExpression>
+                <propertyExpression name="net.sf.jasperreports.text.truncate.suffix"><![CDATA["Text"]]></propertyExpression>
                 <propertyExpression name="net.sf.jasperreports.export.xls.sheet.name"><![CDATA["Sheet"]]></propertyExpression>
             </reportElement>
             <textFieldExpression><![CDATA["x"]]></textFieldExpression>
@@ -311,7 +311,7 @@ fn doctor_names_the_property_expressions_it_does_not_evaluate() {
     let w = &report.warnings;
     assert_eq!(w.len(), 2, "{w:?}");
     assert!(w[0].contains("`net.sf.jasperreports.style.forecolor` is left out"), "{w:?}");
-    assert!(w[1].contains("`net.sf.jasperreports.export.pdf.field.type` is not evaluated"), "{w:?}");
+    assert!(w[1].contains("`net.sf.jasperreports.text.truncate.suffix` is not evaluated"), "{w:?}");
 }
 
 #[test]
