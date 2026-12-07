@@ -644,7 +644,14 @@ impl Renderer {
     /// files) from the renderer's resources: its resource folders and the files added with
     /// [`Renderer::add_resource`].
     pub fn parse(&self, template: &str) -> Result<Report> {
-        jrxml::parse_report_with(template, &|location| self.images.read_resource(location))
+        jrxml::parse_report_with(template, &|location| {
+            if location == jrxml::EVERY_EXTENSION_PROPERTIES {
+                // Every extension's properties (XML chart themes may be registered in any).
+                let all = self.images.read_every(fonts::EXTENSION_PROPERTIES);
+                return (!all.is_empty()).then(|| all.join(jrxml::EXTENSION_SEPARATOR));
+            }
+            self.images.read_resource(location)
+        })
     }
 
     /// Exports a filled document in the given format.

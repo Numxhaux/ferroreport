@@ -25,6 +25,7 @@ mod category;
 mod jfree;
 mod meter;
 mod pie;
+pub(crate) mod theme;
 mod thermometer;
 mod xy;
 
@@ -372,7 +373,7 @@ pub struct ChartElement {
 /// that builds a `ChartElement` with a struct literal): the parser records them here, keyed by
 /// what the chart is, and drawing looks them up. A copy of a chart has the same key; a chart
 /// changed after parsing gets its settings with [`copy_settings`].
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Settings {
     /// Drawn as SVG (`net.sf.jasperreports.chart.render.type=svg`) rather than straight on the
     /// page: JFreeChart then measures text glyph by glyph in whole points, and otherwise rounds
@@ -388,6 +389,13 @@ pub(crate) struct Settings {
     /// Thermometers without a `mercuryColor`: the mercury takes the color of the range the
     /// value is in, and `DialPlot::mercury` (JFreeChart's light gray) outside them.
     pub mercury_by_range: bool,
+    /// The chart theme it is drawn with (`theme`, `net.sf.jasperreports.chart.theme`), when
+    /// not the default one.
+    pub theme: Option<Arc<theme::Theme>>,
+    /// Charts with a theme: where the title goes (the template's `position`, or the theme's).
+    pub title_position: Edge,
+    /// The series take the theme's colors (the template gives them none).
+    pub theme_series: bool,
 }
 
 impl Default for Settings {
@@ -399,6 +407,9 @@ impl Default for Settings {
             show_open_ticks: false,
             show_close_ticks: false,
             mercury_by_range: false,
+            theme: None,
+            title_position: Edge::Top,
+            theme_series: false,
         }
     }
 }
@@ -444,7 +455,7 @@ pub(crate) fn set_settings(ch: &ChartElement, s: Settings) {
 /// The settings of `ch` (the defaults for a chart the parser did not make).
 pub(crate) fn settings(ch: &ChartElement) -> Settings {
     let key = settings_key(ch);
-    settings_table().lock().unwrap_or_else(|e| e.into_inner()).get(&key).copied().unwrap_or_default()
+    settings_table().lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned().unwrap_or_default()
 }
 
 /// Gives `to`, a changed copy of `from`, the settings of `from`.
@@ -584,6 +595,11 @@ fn series_color(colors: &[Color], i: usize) -> Color {
         1 if i > 0 => rgb(PALETTE[i % PALETTE.len()]),
         n => colors[i % n],
     }
+}
+
+/// JFreeChart's default series colors.
+pub(crate) fn default_palette() -> impl Iterator<Item = Color> {
+    PALETTE.iter().map(|&n| rgb(n))
 }
 
 fn rgb(n: u32) -> Color {
@@ -731,6 +747,41 @@ impl Canvas<'_> {
         let items = inner.items;
         self.items.push(PrintItem::Transform([1.0, 0.0, 0.0, 1.0, 0.0, 0.0], items));
     }
+    /// `r` filled with a theme's paint; a gradient runs down over 70% of `r`'s height, as
+    /// JasperReports' themes size it.
+    fn paint_rect(&mut self, r: jfree::Rect, paint: theme::Paint) {
+        match paint {
+            theme::Paint::Color(c) => self.fill_rect(r, c),
+            theme::Paint::Gradient(a, b) => self.gradient_rect(r, a, b, false, r.h * 0.7),
+        }
+    }
+    /// `r` filled with a linear gradient from `a`, at its top (its left edge when `across`), to
+    /// `b` `length` further, and `b` beyond; drawn as thin bands of solid color, which every
+    /// output format can show.
+    fn gradient_rect(&mut self, r: jfree::Rect, a: Color, b: Color, across: bool, length: f64) {
+        let total = if across { r.w } else { r.h };
+        if total <= 0.0 {
+            return;
+        }
+        self.fill_rect(r, b);
+        let len = length.min(total);
+        if len <= 0.0 || a == b {
+            if a == b {
+                self.fill_rect(r, a);
+            }
+            return;
+        }
+        let n = ((len / 0.5).ceil() as usize).clamp(1, 512);
+        let step = len / n as f64;
+        for i in 0..n {
+            let s0 = i as f64 * step;
+            let c = theme::mix(a, b, (s0 + step / 2.0) / length);
+            // Each band reaches into the next, so that no seam shows between them.
+            let ext = (s0 + step * 1.5).min(total) - s0;
+            let band = if across { jfree::Rect::new(r.x + s0, r.y, ext, r.h) } else { jfree::Rect::new(r.x, r.y + s0, r.w, ext) };
+            self.fill_rect(band, c);
+        }
+    }
     fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, fill: Option<Color>, stroke: Option<Pen>) {
         self.items.push(PrintItem::Rect { x, y, w, h, fill, stroke, radius: 0.0, path: false });
     }
@@ -867,13 +918,34 @@ pub fn render(
     let p = ch.boxed.padding;
     let (x, y, w, h) = (x + p.left, y + p.top, (w - p.left - p.right).max(0.0), (h - p.top - p.bottom).max(0.0));
     cv.origin = (x as f64, y as f64);
+    let theme = settings(ch).theme.filter(|t| !(t.bare_meters && ch.kind == ChartKind::Meter));
     if let Some(bg) = ch.backcolor {
         cv.rect(x, y, w, h, Some(bg), None);
+    } else if let Some(paint) = theme.as_ref().and_then(|t| t.background) {
+        cv.paint_rect(jfree::Rect::new(x as f64, y as f64, w as f64, h as f64), paint);
     }
+    // A theme's chart border (JFreeChart draws it a point in from the right and bottom), and
+    // its padding: room the titles, legend and plot leave inside the chart.
+    if let Some(Some((color, width))) = theme.as_ref().and_then(|t| t.border) {
+        let ops = jfree::rect_ops(x as f64, y as f64, w as f64 - 1.0, h as f64 - 1.0);
+        cv.path(ops, None, Some((color, width as f32)), None);
+    }
+    let inner = match &theme {
+        Some(t) => {
+            let p = t.padding_for(w as f64, h as f64);
+            jfree::Rect::new(
+                x as f64 + p.left,
+                y as f64 + p.top,
+                (w as f64 - p.left - p.right).max(0.0),
+                (h as f64 - p.top - p.bottom).max(0.0),
+            )
+        }
+        None => jfree::Rect::new(x as f64, y as f64, w as f64, h as f64),
+    };
     let color_of = |i: usize| series_color(&ch.series_colors, i);
 
     if ch.kind == ChartKind::Meter {
-        let mut area = jfree::Rect::new(x as f64, y as f64, w as f64, h as f64);
+        let mut area = inner;
         titles_and_legend(&mut cv, ch, texts, &mut area, meter::legend_items(ch));
         meter::draw(&mut cv, ch, data, texts, locale, area);
         return clip_to(cv.items, x, y, w, h);
@@ -889,7 +961,7 @@ pub fn render(
             | ChartKind::StackedArea
     ) && ch.dataset.kind == DataKind::Category
     {
-        let mut area = jfree::Rect::new(x as f64, y as f64, w as f64, h as f64);
+        let mut area = inner;
         let items = data
             .series
             .iter()
@@ -910,7 +982,7 @@ pub fn render(
                 )
         })
     {
-        let mut area = jfree::Rect::new(x as f64, y as f64, w as f64, h as f64);
+        let mut area = inner;
         let parts: Vec<category::AxisPart> = ch
             .axes
             .iter()
@@ -938,7 +1010,7 @@ pub fn render(
         return clip_to(cv.items, x, y, w, h);
     }
     if ch.kind == ChartKind::Gantt && ch.dataset.kind == DataKind::Gantt {
-        let mut area = jfree::Rect::new(x as f64, y as f64, w as f64, h as f64);
+        let mut area = inner;
         let items = data
             .gantt
             .iter()
@@ -966,7 +1038,7 @@ pub fn render(
         ch.dataset.kind,
         DataKind::Xy | DataKind::TimeSeries | DataKind::TimePeriod | DataKind::Xyz | DataKind::HighLow
     ) {
-        let mut area = jfree::Rect::new(x as f64, y as f64, w as f64, h as f64);
+        let mut area = inner;
         let names: Vec<String> = match ch.dataset.kind {
             DataKind::Xy => data.xy.iter().map(|(k, _)| k.clone()).collect(),
             DataKind::Xyz => data.xyz.iter().map(|(k, _)| k.clone()).collect(),
@@ -983,7 +1055,7 @@ pub fn render(
         return clip_to(cv.items, x, y, w, h);
     }
     if ch.kind.is_pie() && ch.dataset.kind == DataKind::Pie {
-        let mut area = jfree::Rect::new(x as f64, y as f64, w as f64, h as f64);
+        let mut area = inner;
         let section_color = |i: usize| color_of(pie::color_index(ch, data, i));
         let total: f64 = data.pie.iter().map(|(_, v)| v.max(0.0)).sum();
         let items = pie::legend_sections(data)
@@ -998,12 +1070,12 @@ pub fn render(
             })
             .collect();
         titles_and_legend(&mut cv, ch, texts, &mut area, items);
-        pie::draw(&mut cv, ch, data, locale, area, &section_color);
+        pie::draw(&mut cv, ch, data, locale, area, jfree::Rect::new(x as f64, y as f64, w as f64, h as f64), &section_color);
         return clip_to(cv.items, x, y, w, h);
     }
     if ch.kind == ChartKind::Thermometer {
         // ThermometerPlot has no legend items.
-        let mut area = jfree::Rect::new(x as f64, y as f64, w as f64, h as f64);
+        let mut area = inner;
         titles_and_legend(&mut cv, ch, texts, &mut area, Vec::new());
         thermometer::draw(&mut cv, ch, data, texts, locale, area);
         return clip_to(cv.items, x, y, w, h);
@@ -1140,20 +1212,45 @@ fn titles_and_legend(
     area: &mut jfree::Rect,
     items: Vec<jfree::LegendItem>,
 ) {
-    if let Some(t) = texts.title.as_deref() {
-        jfree::text_title(cv, area, t, &ch.title_font, ch.title_color, jfree::Side::Top);
+    let st = settings(ch);
+    let side_of = |e: Edge| match e {
+        Edge::Top => jfree::Side::Top,
+        Edge::Left => jfree::Side::Left,
+        Edge::Right => jfree::Side::Right,
+        Edge::Bottom => jfree::Side::Bottom,
+    };
+    let Some(theme) = st.theme.as_deref() else {
+        if let Some(t) = texts.title.as_deref() {
+            jfree::text_title(cv, area, t, &ch.title_font, ch.title_color, jfree::Side::Top);
+        }
+        if ch.show_legend {
+            jfree::legend(cv, area, &items, &ch.legend_font, ch.legend_color, ch.legend_back, side_of(ch.legend_position));
+        }
+        if let Some(t) = texts.subtitle.as_deref() {
+            jfree::text_title(cv, area, t, &ch.subtitle_font, ch.subtitle_color, jfree::Side::Top);
+        }
+        return;
+    };
+    // With a theme: where the theme puts each, aligned and padded as it says.
+    let one = theme::Insets { top: 1.0, left: 1.0, bottom: 1.0, right: 1.0 };
+    let title_look = |t: &theme::TitleTheme| (t.align.unwrap_or(theme::Align::Center), t.padding.unwrap_or(one));
+    if let Some(t) = texts.title.as_deref().filter(|_| theme.title.show != Some(false)) {
+        let (align, pad) = title_look(&theme.title);
+        jfree::text_title_aligned(cv, area, t, &ch.title_font, ch.title_color, side_of(st.title_position), align, pad);
     }
     if ch.show_legend {
-        let side = match ch.legend_position {
-            Edge::Top => jfree::Side::Top,
-            Edge::Left => jfree::Side::Left,
-            Edge::Right => jfree::Side::Right,
-            Edge::Bottom => jfree::Side::Bottom,
+        let frame = match theme.legend.frame {
+            Some(theme::Frame::Line(c, w)) => Some((c, w)),
+            _ => None,
         };
-        jfree::legend(cv, area, &items, &ch.legend_font, ch.legend_color, ch.legend_back, side);
+        let align = theme.legend.align.unwrap_or(theme::Align::Center);
+        let side = side_of(ch.legend_position);
+        jfree::legend_framed(cv, area, &items, &ch.legend_font, ch.legend_color, ch.legend_back, side, align, frame);
     }
-    if let Some(t) = texts.subtitle.as_deref() {
-        jfree::text_title(cv, area, t, &ch.subtitle_font, ch.subtitle_color, jfree::Side::Top);
+    if let Some(t) = texts.subtitle.as_deref().filter(|_| theme.subtitle.show != Some(false)) {
+        let (align, pad) = title_look(&theme.subtitle);
+        let side = side_of(theme.subtitle.position.unwrap_or(Edge::Top));
+        jfree::text_title_aligned(cv, area, t, &ch.subtitle_font, ch.subtitle_color, side, align, pad);
     }
 }
 

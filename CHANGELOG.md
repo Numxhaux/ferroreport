@@ -63,6 +63,24 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
   longer leaves a 2-point row at the end of its first page); its PDF and every other fixture
   and example render as before. New fixture `83-frame-move-next-page`, identical to 6.20.6 and
   7.1.1.
+- Chart themes: a chart's `theme`, or `net.sf.jasperreports.chart.theme` in the report's properties
+  or a `jasperreports.properties` among the resources, now changes how the chart is drawn. The
+  themes of jasperreports-chart-themes (`eye.candy.sixties`, `aegean`, `generic`,
+  `default.spring`) are built in, and XML chart themes (`.jrctx`) are read from the resources,
+  where a `jasperreports_extension.properties` registers them
+  (`net.sf.jasperreports.xml.chart.theme.<name>=themes/mine.jrctx`). Drawn: chart backgrounds
+  (gradients too), borders and padding, series colors and bar gradients, the fonts, colors,
+  places and alignment of the title, subtitle and legend, legend frames, plot backgrounds and
+  outlines, grid lines, axis lines, tick marks, label fonts, label rotation and tick counts. What
+  the template sets on the chart still wins over the theme, as in JasperReports. Not drawn: the
+  round dial meters of `eye.candy.sixties` and `aegean` (meters keep the default look, without
+  the chart's background), and background images, title backgrounds and series strokes of XML
+  themes; `doctor` names what a template's theme uses of these, and a theme that is not found
+  (drawn with the default look). JasperReports' `chartthemes` sample (`AllChartsReport`, theme
+  `eye.candy.sixties`) now differs from JasperReports 6.20.6 in 0.4 to 10% of the ink of each
+  page with bar, pie, area, line and XY charts instead of 86 to 91% (the meter page stays at
+  94%); fixture `80-chart-themes`, the same bar and pie charts with `eye.candy.sixties`, `aegean`
+  and an XML theme, in 13.5% instead of 73% (#127).
 
 - PDF forms: evaluate `pdf.field.*` property expressions when filling text elements, including
   deferred fields, so expression-derived values, types and options reach the form (#220).

@@ -3,6 +3,7 @@
 
 use super::category::OUTLINE;
 use super::jfree::{BlockAnchor, HAnchor, LegendGraphic, Rect, TextBlock, VAnchor};
+use super::theme::PieShadow;
 use super::{arc, blend, pie_label, Canvas, ChartElement, DataState};
 use crate::format::Locale;
 use crate::model::Color;
@@ -116,13 +117,27 @@ pub(crate) fn draw(
     data: &DataState,
     locale: &Locale,
     area: Rect,
+    chart_box: Rect,
     color_of: &dyn Fn(usize) -> Color,
 ) {
     // PiePlot's insets.
     let plot = area.trim(0.0, 5.0, 5.0, 5.0);
-    if let Some(bg) = ch.plot_backcolor {
-        cv.fill_rect(plot, bg);
-    }
+    let st = super::settings(ch);
+    let theme = st.theme.as_deref();
+    super::category::plot_background(cv, ch, theme, plot);
+    sections_and_labels(cv, ch, data, locale, plot, chart_box, color_of);
+    super::category::plot_outline(cv, theme, plot);
+}
+
+fn sections_and_labels(
+    cv: &mut Canvas,
+    ch: &ChartElement,
+    data: &DataState,
+    locale: &Locale,
+    plot: Rect,
+    chart_box: Rect,
+    color_of: &dyn Fn(usize) -> Color,
+) {
     let total: f64 = data.pie.iter().map(|(_, v)| if *v > 0.0 { *v } else { 0.0 }).sum();
     if data.pie.is_empty() || total <= 0.0 {
         return;
@@ -175,8 +190,24 @@ pub(crate) fn draw(
             super::bitmap::stroke_bitmap(cv, &ops, OUTLINE, 0.5);
         }
     }
-    for &(_, a1, a2) in sections.iter().filter(|_| !bitmaps) {
-        cv.path(wedge(cx + 4.0, cy + 4.0, r, a1, a2), Some(shadow), None, None);
+    let theme_shadow = st.theme.as_deref().and_then(|t| t.pie_shadow);
+    match theme_shadow {
+        // A theme's shadow: none, or a gradient down the lower half of the chart.
+        Some(PieShadow::None) => {}
+        Some(PieShadow::Gradient { from, to, dx, dy }) if !bitmaps => {
+            for &(_, a1, a2) in &sections {
+                let half = Rect::new(chart_box.x, chart_box.y + chart_box.h / 2.0, chart_box.w, chart_box.h / 2.0);
+                cv.clipped_path(wedge(cx + dx, cy + dy, r, a1, a2), |cv| {
+                    cv.fill_rect(Rect::new(chart_box.x, chart_box.y, chart_box.w, chart_box.h / 2.0), from);
+                    cv.gradient_rect(half, from, to, false, half.h);
+                });
+            }
+        }
+        _ => {
+            for &(_, a1, a2) in sections.iter().filter(|_| !bitmaps) {
+                cv.path(wedge(cx + 4.0, cy + 4.0, r, a1, a2), Some(shadow), None, None);
+            }
+        }
     }
     for &(i, a1, a2) in sections.iter().filter(|_| !bitmaps) {
         let color = color_of(i);
@@ -197,6 +228,8 @@ pub(crate) fn draw(
     // Labels, left of the pie for sections whose middle is left of it, right of it otherwise.
     let font = ch.font.clone();
     let label_back = Color::WHITE;
+    // A theme's labels without the box, as transparent label paints leave them.
+    let plain = st.theme.as_deref().is_some_and(|t| t.plain_pie_labels);
     let (mut left, mut right) = (Vec::new(), Vec::new());
     let mut running = 0.0;
     let lgap = plot.w * 0.025;
@@ -247,17 +280,19 @@ pub(crate) fn draw(
             let (tx, ty) = (target_x as f32 as f64, target_y as f32 as f64);
             let x = if side == 0 { tx - w } else { tx };
             let y = ty - h / 2.0;
-            let shadow_box = Rect::new(x + 2.0, y + 2.0, w, h);
-            cv.fill_rect(shadow_box, LABEL_SHADOW);
-            // The link lines under the (translucent) shadow.
-            cv.clipped(shadow_box, |cv| {
-                for &(x1, y1, x2, y2) in &segments {
-                    cv.line_square(x1, y1, x2, y2, LINK_UNDER_SHADOW, 0.5);
-                }
-            });
-            let bx = Rect::new(x, y, w, h);
-            cv.fill_rect(bx, label_back);
-            cv.stroke_closed(super::jfree::rect_ops(x, y, w, h), Color::BLACK, 0.5);
+            if !plain {
+                let shadow_box = Rect::new(x + 2.0, y + 2.0, w, h);
+                cv.fill_rect(shadow_box, LABEL_SHADOW);
+                // The link lines under the (translucent) shadow.
+                cv.clipped(shadow_box, |cv| {
+                    for &(x1, y1, x2, y2) in &segments {
+                        cv.line_square(x1, y1, x2, y2, LINK_UNDER_SHADOW, 0.5);
+                    }
+                });
+                let bx = Rect::new(x, y, w, h);
+                cv.fill_rect(bx, label_back);
+                cv.stroke_closed(super::jfree::rect_ops(x, y, w, h), Color::BLACK, 0.5);
+            }
             l.block.draw(
                 cv,
                 &font,

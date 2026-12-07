@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<chart-theme>
+  <chart-settings border-visible="true">
+    <background-paint type="gradient-paint" color1="#DCE8F5" color2="#FFFFFF"/>
+    <border-paint type="color" color="#1F4E79"/>
+    <stroke width="2.0"/>
+  </chart-settings>
+  <title-settings position="Top" show-title="true" horizontal-alignment="HorizontalAlignment.LEFT">
+    <font font-size="13.0" bold="true"/>
+    <foreground-paint type="color" color="#1F4E79"/>
+  </title-settings>
+  <subtitle-settings position="Bottom" show-title="true" horizontal-alignment="HorizontalAlignment.RIGHT">
+    <font font-size="8.0" italic="true"/>
+    <foreground-paint type="color" color="#7F7F7F"/>
+  </subtitle-settings>
+  <legend-settings position="Right" show-legend="true">
+    <font font-size="8.0"/>
+    <foreground-paint type="color" color="#1F4E79"/>
+    <background-paint type="color" color="#FFFFFF"/>
+  </legend-settings>
+  <plot-settings outline-visible="true" domain-gridline-visible="false" range-gridline-visible="true">
+    <background-paint type="color" color="#F4F8FC"/>
+    <outline-paint type="color" color="#1F4E79"/>
+    <stroke width="1.0"/>
+    <series-color-sequence type="color" color="#1F4E79"/>
+    <series-color-sequence type="color" color="#2E75B6"/>
+    <series-color-sequence type="color" color="#9DC3E6"/>
+    <series-color-sequence type="color" color="#C55A11"/>
+    <range-gridline-paint type="color" color="#9DC3E6"/>
+    <range-gridline-stroke width="0.5"/>
+  </plot-settings>
+  <domain-axis-settings visible="true" line-visible="true" label-visible="true" tick-labels-visible="true" tick-marks-visible="true">
+    <line-paint type="color" color="#1F4E79"/>
+    <label-paint type="color" color="#1F4E79"/>
+    <label-font font-size="9.0" bold="true"/>
+    <tick-label-paint type="color" color="#404040"/>
+  </domain-axis-settings>
+  <range-axis-settings visible="true" line-visible="false" label-visible="true" tick-labels-visible="true" tick-marks-visible="false">
+    <label-paint type="color" color="#1F4E79"/>
+    <label-font font-size="9.0" bold="true"/>
+    <tick-label-paint type="color" color="#404040"/>
+  </range-axis-settings>
+</chart-theme>

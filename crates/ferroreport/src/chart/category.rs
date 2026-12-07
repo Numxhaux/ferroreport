@@ -2,9 +2,10 @@
 //! JFreeChart 1.5 draws them for JasperReports 7.
 
 use super::jfree::{CategoryAxis, DateAxis, LegendGraphic, NumberAxis, Rect, Side, ValueAxis};
+use super::theme::{Line, Theme};
 use super::{series_shape, Canvas, ChartElement, ChartKind, ChartTexts, DataState};
 use crate::format::Locale;
-use crate::model::Color;
+use crate::model::{Color, FontSpec};
 use crate::print::PathOp;
 
 /// JFreeChart's default grid lines: light gray, half a point, dashed 2 on 2.
@@ -29,12 +30,55 @@ pub(crate) fn legend_graphic(ch: &ChartElement, series: usize, color: Color) -> 
 
 /// A grid line across `data` at `p` (dashed, butt ends).
 pub(crate) fn grid_line(cv: &mut Canvas, data: Rect, p: f64, vertical_axis: bool) {
+    grid_line_styled(cv, data, p, vertical_axis, Line { color: GRID, width: 0.5, dash: Some([2.0, 2.0]) });
+}
+
+/// A grid line across `data` at `p`, as `style` says.
+pub(crate) fn grid_line_styled(cv: &mut Canvas, data: Rect, p: f64, vertical_axis: bool, style: Line) {
     let ops = if vertical_axis {
         vec![PathOp::Move(data.x, p), PathOp::Line(data.max_x(), p)]
     } else {
         vec![PathOp::Move(p, data.y), PathOp::Line(p, data.max_y())]
     };
-    cv.path(ops, None, Some((GRID, 0.5)), Some([2.0, 2.0]));
+    cv.path(ops, None, Some((style.color, style.width as f32)), style.dash);
+}
+
+/// The range grid lines of a plot: `None` hides them; JFreeChart's dashed light gray unless the
+/// chart's theme says otherwise.
+pub(crate) fn range_grid(theme: Option<&Theme>) -> Option<Line> {
+    match theme.and_then(|t| t.range_grid) {
+        Some(g) => g,
+        None => Some(Line { color: GRID, width: 0.5, dash: Some([2.0, 2.0]) }),
+    }
+}
+
+/// A theme's look for a plot's axes: its fonts, colors and lines, the category labels'
+/// rotation and the value axis' tick unit for its tick count.
+pub(crate) fn theme_axes(theme: &Theme, font: &FontSpec, caxis: &mut CategoryAxis, vaxis: &mut NumberAxis) {
+    theme.style_axis(true, caxis.look(), font);
+    theme.style_axis(false, vaxis.look(), font);
+    if let Some(deg) = theme.label_rotation {
+        caxis.rotation = deg.to_radians();
+    }
+    if let Some(n) = theme.range_axis.tick_count {
+        vaxis.fixed_unit = theme.tick_unit(vaxis.lower, vaxis.upper, n);
+    }
+}
+
+/// The theme's plot background over `data_area` (when the template gives the plot none).
+pub(crate) fn plot_background(cv: &mut Canvas, ch: &ChartElement, theme: Option<&Theme>, data_area: Rect) {
+    if let Some(bg) = ch.plot_backcolor {
+        cv.fill_rect(data_area, bg);
+    } else if let Some(paint) = theme.and_then(|t| t.plot_background) {
+        cv.paint_rect(data_area, paint);
+    }
+}
+
+/// The theme's plot outline around `data_area`.
+pub(crate) fn plot_outline(cv: &mut Canvas, theme: Option<&Theme>, data_area: Rect) {
+    if let Some(Some((color, width))) = theme.and_then(|t| t.plot_outline) {
+        cv.stroke_closed(super::jfree::rect_ops(data_area.x, data_area.y, data_area.w, data_area.h), color, width);
+    }
 }
 
 /// Draws a category plot in `area` (what the titles and legend leave).
@@ -96,6 +140,15 @@ pub(crate) fn draw(
     if matches!(ch.kind, ChartKind::Area | ChartKind::StackedArea) {
         caxis.category_margin = 0.0;
     }
+    let theme = super::settings(ch).theme;
+    let theme = theme.as_deref();
+    if let Some(t) = theme {
+        theme_axes(t, &font, &mut caxis, &mut vaxis);
+        // The template's axis color stays over the theme's.
+        if let Some(c) = ch.axis_color {
+            (vaxis.line_color, vaxis.tick_label_color, vaxis.label_color) = (c, c, c);
+        }
+    }
 
     // CategoryPlot.draw: insets, room for the axes, the data area in whole points.
     let plot = area.trim(4.0, 8.0, 4.0, 8.0);
@@ -111,9 +164,7 @@ pub(crate) fn draw(
     if data_area.w <= 0.0 || data_area.h <= 0.0 {
         return;
     }
-    if let Some(bg) = ch.plot_backcolor {
-        cv.fill_rect(data_area, bg);
-    }
+    plot_background(cv, ch, theme, data_area);
     // Axes: those at the bottom before those on the left.
     let cursor = |side: Side| match side {
         Side::Top => data_area.y,
@@ -131,13 +182,17 @@ pub(crate) fn draw(
         vaxis.draw(cv, cursor(rng_side), plot, data_area, rng_side, locale)
     };
     // What follows is clipped to the data area.
+    let grid = range_grid(theme);
     cv.clipped(data_area, |cv| {
-        for (v, _) in &ticks {
-            let p = vaxis.java2d(*v, data_area, rng_side);
-            grid_line(cv, data_area, p, !horizontal);
+        if let Some(g) = grid {
+            for (v, _) in &ticks {
+                let p = vaxis.java2d(*v, data_area, rng_side);
+                grid_line_styled(cv, data_area, p, !horizontal, g);
+            }
         }
         items(cv, ch, data, &caxis, &vaxis, data_area, dom_side, rng_side, color_of, 0);
     });
+    plot_outline(cv, theme, data_area);
 }
 
 /// The renderer's items, category by category, series by series.
@@ -168,18 +223,31 @@ fn items(
         }
     };
     let (lower_clip, upper_clip) = (vaxis.lower, vaxis.upper);
+    let st = super::settings(ch);
+    let theme = st.theme;
+    // A theme's bar gradients (series without one are drawn in their color), left to right,
+    // unless the template gives the series their colors.
+    let gradients: &[(Color, Color)] = match &theme {
+        Some(t) if st.theme_series => &t.series_gradients,
+        _ => &[],
+    };
+    let bar = |cv: &mut Canvas, r: Rect, s: usize| match gradients.get(s) {
+        Some(&(a, b)) => cv.gradient_rect(r, a, b, true, r.w),
+        None => cv.fill_rect(r, color_of(s)),
+    };
+    let item_margin = theme.as_ref().and_then(|t| t.item_margin).unwrap_or(0.2);
     match ch.kind {
         ChartKind::Bar | ChartKind::Bar3D => {
             for c in 0..ncat {
                 for s in 0..nser {
                     let Some(v) = value(s, c) else { continue };
-                    let (w0, bar_w) = bar_place(caxis, c, s, ncat, nser, data_area, dom_side);
+                    let (w0, bar_w) = bar_place(caxis, c, s, ncat, nser, data_area, dom_side, item_margin);
                     let (low, high) = (v.min(0.0), v.max(0.0));
                     if high < lower_clip || low > upper_clip {
                         continue;
                     }
                     let (low, high) = (low.max(lower_clip), high.min(upper_clip));
-                    cv.fill_rect(rect(w0, bar_w, pos(low), pos(high)), color_of(s));
+                    bar(cv, rect(w0, bar_w, pos(low), pos(high)), s);
                 }
             }
         }
@@ -207,7 +275,7 @@ fn items(
                     if l1 < l0 {
                         continue;
                     }
-                    cv.fill_rect(rect(w0, bar_w, pos(l0), pos(l1)), color_of(s));
+                    bar(cv, rect(w0, bar_w, pos(l0), pos(l1)), s);
                 }
             }
         }
@@ -347,15 +415,25 @@ fn items(
 
 /// BarRenderer's bars: of equal width, 20% of the room between the series of a category.
 /// Where the bar of series `s` in category `c` starts across the category axis, and its width.
-fn bar_place(caxis: &CategoryAxis, c: usize, s: usize, ncat: usize, nser: usize, area: Rect, side: Side) -> (f64, f64) {
+#[allow(clippy::too_many_arguments)]
+fn bar_place(
+    caxis: &CategoryAxis,
+    c: usize,
+    s: usize,
+    ncat: usize,
+    nser: usize,
+    area: Rect,
+    side: Side,
+    margin: f64,
+) -> (f64, f64) {
     let space = if matches!(side, Side::Left | Side::Right) { area.h } else { area.w };
     let cat_margin = if ncat > 1 { caxis.category_margin } else { 0.0 };
-    let item_margin = if nser > 1 { 0.2 } else { 0.0 };
+    let item_margin = if nser > 1 { margin } else { 0.0 };
     let used = space * (1.0 - caxis.lower_margin - caxis.upper_margin - cat_margin - item_margin);
     let bar_w = if nser * ncat > 0 { (used / (nser * ncat) as f64).min(space) } else { 0.0 };
     let w0 = if nser > 1 {
-        let gap = space * 0.2 / (ncat * (nser - 1)) as f64;
-        let series_w = space * (1.0 - caxis.lower_margin - caxis.upper_margin - cat_margin - 0.2) / (ncat * nser) as f64;
+        let gap = space * margin / (ncat * (nser - 1)) as f64;
+        let series_w = space * (1.0 - caxis.lower_margin - caxis.upper_margin - cat_margin - margin) / (ncat * nser) as f64;
         caxis.start(c, ncat, area, side) + s as f64 * (series_w + gap) + series_w / 2.0 - bar_w / 2.0
     } else {
         caxis.middle(c, ncat, area, side) - bar_w / 2.0
@@ -421,7 +499,7 @@ pub(crate) fn draw_gantt(
         for (s, (_, list)) in data.gantt.iter().enumerate() {
             for t in list {
                 let Some(c) = tasks.iter().position(|n| *n == t.task) else { continue };
-                let (w0, bar_w) = bar_place(&caxis, c, s, ncat, nser, data_area, dom_side);
+                let (w0, bar_w) = bar_place(&caxis, c, s, ncat, nser, data_area, dom_side, 0.2);
                 let parts: Vec<(f64, f64, Option<f64>)> =
                     if t.subtasks.is_empty() { vec![(t.start, t.end, t.percent)] } else { t.subtasks.clone() };
                 for (a, b, percent) in parts {
