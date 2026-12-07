@@ -7,6 +7,7 @@ pub mod locale;
 mod locale_names;
 pub mod message;
 pub mod number;
+mod styles;
 
 pub use locale::Locale;
 pub use number::NumberPattern;
@@ -49,7 +50,14 @@ pub fn short_date_time(locale: &Locale) -> &'static str {
 
 pub fn format_value(value: &Value, pattern: Option<&str>, locale: &Locale) -> String {
     match (value, pattern) {
-        (Value::Date(dt), Some(p)) if !p.is_empty() => date::format_date(p, dt, locale).unwrap_or_else(|| value.to_java_string()),
+        // `medium,hide`, `short,short`, `long`...: the locale's date and time styles, as
+        // JasperReports reads them (DefaultFormatFactory.createDateFormat). A blank pattern, as
+        // Java's `trim()` sees one, is no pattern.
+        (Value::Date(dt), Some(p)) if !p.trim_matches(|c| c <= ' ').is_empty() => match date::style_pattern(p, locale) {
+            Some(styled) => date::format_date(&styled, dt, locale),
+            None => date::format_date(p, dt, locale),
+        }
+        .unwrap_or_else(|| value.to_java_string()),
         // A date with no pattern is written in the locale's short date and time, as
         // JasperReports does (DateFormat.SHORT, SHORT).
         (Value::Date(dt), _) => date::format_date(short_date_time(locale), dt, locale).unwrap_or_else(|| value.to_java_string()),

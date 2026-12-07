@@ -6,6 +6,19 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 
 ## Unreleased
 
+- Text field patterns that name the locale's date and time styles, as JasperReports reads them,
+  print the date in those styles instead of `Date.toString()`: `medium,hide` is `Jul 4, 2016` in
+  en_US and `4 jul 2016` in es_DO, `short,short` is `7/4/16, 12:00 AM`, `hide,long` the time
+  alone. Each part is `short`, `medium`, `long`, `full`, `default` (medium) or `hide`, in any
+  case; one word is both the date's and the time's style. The patterns are Java 21's
+  (`DateFormat.getDateTimeInstance`, `getDateInstance`, `getTimeInstance`) for every locale
+  ferroreport has data for, checked against JasperReports 6.20.6 and 7.1.1 for all of them;
+  en_PK, en_BZ and en_MT take their own medium and long dates. JasperReports' LateOrdersReport
+  sample now comes out the same on its 17 pages (16 of them differed) (#224).
+- `zzzz` in a date pattern names the report's time zone, UTC, in the locale's language, as Java
+  does (`Koordinierte Weltzeit`, `temps universel coordonné`, `hora universal coordinada`...);
+  it was always in English. `z` stays `UTC`.
+
 - PDF forms: evaluate `pdf.field.*` property expressions when filling text elements, including
   deferred fields, so expression-derived values, types and options reach the form (#220).
   Deferred field and style properties also survive bands continuing on another page.

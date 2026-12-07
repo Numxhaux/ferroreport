@@ -27,10 +27,13 @@ pub(crate) const EN_001: Locale =
 /// en_AE: `dd/MM/y, h:mm a` for the short date and time, weeks starting on Saturday.
 pub(crate) const EN_AE: Locale = Locale { tag: "en_AE", currency_symbol: "AED", ..EN_US };
 
-/// en_AG, and en_BS, en_DM, en_JM, en_MO, en_PK, en_TT, en_WS: `Sept` for short month names,
+/// en_AG, and en_BS, en_DM, en_JM, en_MO, en_TT, en_WS: `Sept` for short month names,
 /// `am`/`pm`, `dd/MM/y, h:mm a` for the short date and time, weeks starting on Sunday.
 pub(crate) const EN_AG: Locale =
     Locale { tag: "en_AG", currency_symbol: "$", short_months: SEPT_SHORT_MONTHS, am_pm: ["am", "pm"], ..EN_US };
+
+/// en_PK: as en_AG, with `dd-MMM-y` for the medium date.
+pub(crate) const EN_PK: Locale = Locale { tag: "en_PK", currency_symbol: "Rs", ..EN_AG };
 
 /// en_AU: `June`, `July`, `Sept` for short month names, `am`/`pm`, `d/M/yy, h:mm a` for the short
 /// date and time, weeks starting on Monday.
@@ -52,10 +55,13 @@ pub(crate) const EN_BE: Locale = Locale {
 /// en_BI: `M/d/yy, HH:mm` for the short date and time, weeks starting on Monday.
 pub(crate) const EN_BI: Locale = Locale { tag: "en_BI", currency_symbol: "FBu", ..EN_US };
 
-/// en_BW, and en_BZ: `Sept` for short month names, `am`/`pm`, `dd/MM/yy, HH:mm` for the short date
+/// en_BW: `Sept` for short month names, `am`/`pm`, `dd/MM/yy, HH:mm` for the short date
 /// and time, weeks starting on Sunday.
 pub(crate) const EN_BW: Locale =
     Locale { tag: "en_BW", currency_symbol: "P", short_months: SEPT_SHORT_MONTHS, am_pm: ["am", "pm"], ..EN_US };
+
+/// en_BZ: as en_BW, with `dd-MMM-y` for the medium date.
+pub(crate) const EN_BZ: Locale = Locale { tag: "en_BZ", currency_symbol: "$", ..EN_BW };
 
 /// en_CA: `a.m.`/`p.m.`, `y-MM-dd, h:mm a` for the short date and time, weeks starting on Sunday.
 pub(crate) const EN_CA: Locale = Locale { tag: "en_CA", currency_symbol: "$", am_pm: ["a.m.", "p.m."], ..EN_US };
@@ -127,10 +133,13 @@ pub(crate) const EN_IL: Locale =
 pub(crate) const EN_IN: Locale =
     Locale { tag: "en_IN", currency_symbol: "\u{20B9}", short_months: SEPT_SHORT_MONTHS, am_pm: ["am", "pm"], ..EN_US };
 
-/// en_KE, and en_MT: `Sept` for short month names, `am`/`pm`, `dd/MM/y, HH:mm` for the short date
+/// en_KE: `Sept` for short month names, `am`/`pm`, `dd/MM/y, HH:mm` for the short date
 /// and time, weeks starting on Sunday.
 pub(crate) const EN_KE: Locale =
     Locale { tag: "en_KE", currency_symbol: "Ksh", short_months: SEPT_SHORT_MONTHS, am_pm: ["am", "pm"], ..EN_US };
+
+/// en_MT: as en_KE, with two-digit days in the long and medium dates (`dd MMMM y`, `dd MMM y`).
+pub(crate) const EN_MT: Locale = Locale { tag: "en_MT", currency_symbol: "\u{20AC}", ..EN_KE };
 
 /// en_MP: weeks starting on Monday.
 pub(crate) const EN_MP: Locale = Locale { tag: "en_MP", currency_symbol: "$", ..EN_US };
@@ -204,11 +213,13 @@ pub(crate) fn locale(country: &str) -> Option<&'static Locale> {
         "001" | "BB" | "BM" | "CY" | "ER" | "FJ" | "FM" | "GD" | "GH" | "GM" | "GY" | "KI" | "KN" | "KY" | "LC" | "LR" | "LS"
         | "MW" | "MY" | "NA" | "PG" | "PW" | "SB" | "SL" | "SS" | "SZ" | "TC" | "TO" | "VC" | "VG" | "VU" | "ZM" => &EN_001,
         "AE" => &EN_AE,
-        "AG" | "BS" | "DM" | "JM" | "MO" | "PK" | "TT" | "WS" => &EN_AG,
+        "AG" | "BS" | "DM" | "JM" | "MO" | "TT" | "WS" => &EN_AG,
+        "PK" => &EN_PK,
         "AU" => &EN_AU,
         "BE" => &EN_BE,
         "BI" => &EN_BI,
-        "BW" | "BZ" => &EN_BW,
+        "BW" => &EN_BW,
+        "BZ" => &EN_BZ,
         "CA" => &EN_CA,
         "CH" => &EN_CH,
         "AT" | "DE" | "NL" => &EN_DE,
@@ -218,7 +229,8 @@ pub(crate) fn locale(country: &str) -> Option<&'static Locale> {
         "IE" => &EN_IE,
         "IL" => &EN_IL,
         "IN" => &EN_IN,
-        "KE" | "MT" => &EN_KE,
+        "KE" => &EN_KE,
+        "MT" => &EN_MT,
         "MP" => &EN_MP,
         "MV" => &EN_MV,
         "NZ" => &EN_NZ,
@@ -285,8 +297,26 @@ const FORMATS: &[(&str, Formats)] = &[
         },
     ),
     ("en_BE", Formats { short_date_time: "dd/MM/yy, HH:mm", time: "HH:mm:ss z", standalone_short_months: SEPT_SHORT_MONTHS }),
+    (
+        "en_PK",
+        Formats {
+            short_date_time: "dd/MM/y, h:mm\u{202F}a",
+            time: "h:mm:ss\u{202F}a z",
+            standalone_short_months: SEPT_SHORT_MONTHS,
+        },
+    ),
+    (
+        "en_AU",
+        Formats {
+            short_date_time: "d/M/yy, h:mm\u{202F}a",
+            time: "h:mm:ss\u{202F}a z",
+            standalone_short_months: SEPT_SHORT_MONTHS,
+        },
+    ),
+    ("en_BE", Formats { short_date_time: "dd/MM/yy, HH:mm", time: "HH:mm:ss z", standalone_short_months: SEPT_SHORT_MONTHS }),
     ("en_BI", Formats { short_date_time: "M/d/yy, HH:mm", time: "HH:mm:ss z", standalone_short_months: EN_SHORT_MONTHS }),
     ("en_BW", Formats { short_date_time: "dd/MM/yy, HH:mm", time: "HH:mm:ss z", standalone_short_months: SEPT_SHORT_MONTHS }),
+    ("en_BZ", Formats { short_date_time: "dd/MM/yy, HH:mm", time: "HH:mm:ss z", standalone_short_months: SEPT_SHORT_MONTHS }),
     (
         "en_CA",
         Formats {
@@ -318,6 +348,7 @@ const FORMATS: &[(&str, Formats)] = &[
         },
     ),
     ("en_KE", Formats { short_date_time: "dd/MM/y, HH:mm", time: "HH:mm:ss z", standalone_short_months: SEPT_SHORT_MONTHS }),
+    ("en_MT", Formats { short_date_time: "dd/MM/y, HH:mm", time: "HH:mm:ss z", standalone_short_months: SEPT_SHORT_MONTHS }),
     (
         "en_MP",
         Formats {

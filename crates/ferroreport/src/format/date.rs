@@ -76,7 +76,8 @@ pub fn format_date(pattern: &str, dt: &NaiveDateTime, locale: &Locale) -> Option
             'm' => out.push_str(&pad(dt.minute() as i64, n)),
             's' => out.push_str(&pad(dt.second() as i64, n)),
             'S' => out.push_str(&pad((dt.nanosecond() / 1_000_000) as i64, n)),
-            'z' => out.push_str(if n >= 4 { "Coordinated Universal Time" } else { "UTC" }),
+            // The report's time zone is UTC: `UTC` in every locale, its long name in the locale's language.
+            'z' => out.push_str(if n >= 4 { locale.utc_long_name() } else { "UTC" }),
             'Z' => out.push_str("+0000"),
             'X' => out.push('Z'),
             'G' => {
@@ -88,6 +89,38 @@ pub fn format_date(pattern: &str, dt: &NaiveDateTime, locale: &Locale) -> Option
         }
     }
     Some(out)
+}
+
+/// The SimpleDateFormat pattern of a text field pattern that names the locale's date and time
+/// styles, as JasperReports reads one (`DefaultFormatFactory.createDateFormat`): `date,time`,
+/// or one style for both (`medium` is `medium,medium`), each `short`, `medium`, `long`, `full`,
+/// `default` (medium) or `hide` (that part left out), in any case. The date and the time are put
+/// together as `DateFormat.getDateTimeInstance` puts them. `None` when `pattern` is not one.
+pub(crate) fn style_pattern(pattern: &str, locale: &Locale) -> Option<String> {
+    let (date, time) = match pattern.split_once(',') {
+        Some((date, time)) => (style(date)?, style(time)?),
+        None => {
+            let both = style(pattern)?;
+            (both, both)
+        }
+    };
+    let styles = super::styles::styles(locale.tag);
+    Some(match (date, time) {
+        (Some(d), Some(t)) => [styles.date[d], styles.glue[d.max(t)], styles.time[t]].concat(),
+        (Some(d), None) => styles.date[d].to_string(),
+        (None, Some(t)) => styles.time[t].to_string(),
+        (None, None) => String::new(),
+    })
+}
+
+/// A style word of [`style_pattern`]: `Some(None)` for `hide`, `Some(Some(style))` with
+/// `java.text.DateFormat`'s numbering (FULL 0 to SHORT 3) for the others.
+fn style(word: &str) -> Option<Option<usize>> {
+    let styles = [("full", 0), ("long", 1), ("medium", 2), ("default", 2), ("short", 3)];
+    if word.eq_ignore_ascii_case("hide") {
+        return Some(None);
+    }
+    styles.iter().find(|(name, _)| word.eq_ignore_ascii_case(name)).map(|&(_, n)| Some(n))
 }
 
 /// True when the pattern has a single field (one run of one letter outside quotes), whatever
