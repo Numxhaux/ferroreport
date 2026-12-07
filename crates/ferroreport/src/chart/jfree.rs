@@ -8,6 +8,7 @@
 //! exact ascent and descent where it is anchored by its baseline. The glyphs themselves are
 //! drawn with their exact advances.
 
+use super::theme::{Align, Insets};
 use super::Canvas;
 use crate::model::{Color, FontSpec};
 use crate::print::PathOp;
@@ -410,6 +411,22 @@ fn line_breaks(chars: &[char]) -> Vec<usize> {
 
 /// A text title (`TextTitle`): lines centered, 1 point of padding around.
 pub(crate) fn text_title(cv: &mut Canvas, area: &mut Rect, text: &str, font: &FontSpec, color: Color, side: Side) {
+    text_title_aligned(cv, area, text, font, color, side, Align::Center, Insets { top: 1.0, left: 1.0, bottom: 1.0, right: 1.0 });
+}
+
+/// A text title placed by `align` in its band (titles on top or at the bottom), with `padding`
+/// around its text.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn text_title_aligned(
+    cv: &mut Canvas,
+    area: &mut Rect,
+    text: &str,
+    font: &FontSpec,
+    color: Color,
+    side: Side,
+    align: Align,
+    pad: Insets,
+) {
     if text.is_empty() {
         return;
     }
@@ -433,9 +450,9 @@ pub(crate) fn text_title(cv: &mut Canvas, area: &mut Rect, text: &str, font: &Fo
         block.draw_rotated(cv, font, color, x, y, BlockAnchor(HAnchor::Center, VAnchor::Top), angle);
         return;
     }
-    let block = TextBlock::wrap(cv, font, text, area.w - 2.0, usize::MAX);
+    let block = TextBlock::wrap(cv, font, text, area.w - (pad.left + pad.right), usize::MAX);
     let (_, bh) = block.size(cv, font);
-    let total = bh + 2.0;
+    let total = bh + (pad.top + pad.bottom);
     let rect = if side == Side::Top {
         let r = Rect::new(area.x, area.y, area.w, total);
         area.y += total;
@@ -446,11 +463,16 @@ pub(crate) fn text_title(cv: &mut Canvas, area: &mut Rect, text: &str, font: &Fo
         area.h -= total;
         r
     };
-    let c = rect.trim(1.0, 1.0, 1.0, 1.0);
+    let c = rect.trim(pad.top, pad.left, pad.bottom, pad.right);
+    let (x, h) = match align {
+        Align::Center => (c.center_x(), HAnchor::Center),
+        Align::Left => (c.x, HAnchor::Left),
+        Align::Right => (c.max_x(), HAnchor::Right),
+    };
     if side == Side::Top {
-        block.draw(cv, font, color, c.center_x(), c.y, BlockAnchor(HAnchor::Center, VAnchor::Top));
+        block.draw(cv, font, color, x, c.y, BlockAnchor(h, VAnchor::Top));
     } else {
-        block.draw(cv, font, color, c.center_x(), c.max_y(), BlockAnchor(HAnchor::Center, VAnchor::Bottom));
+        block.draw(cv, font, color, x, c.max_y(), BlockAnchor(h, VAnchor::Bottom));
     }
 }
 
@@ -535,9 +557,27 @@ pub(crate) fn legend(
     background: Option<Color>,
     side: Side,
 ) {
+    legend_framed(cv, area, items, font, color, background, side, Align::Center, None);
+}
+
+/// A legend placed by `align` in its band (legends on top or at the bottom), in a line
+/// `frame` (color, width; 1 point of inset) when it has one.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn legend_framed(
+    cv: &mut Canvas,
+    area: &mut Rect,
+    items: &[LegendItem],
+    font: &FontSpec,
+    color: Color,
+    background: Option<Color>,
+    side: Side,
+    align: Align,
+    frame: Option<(Color, f64)>,
+) {
     if items.is_empty() {
         return;
     }
+    let fi = if frame.is_some() { 1.0 } else { 0.0 };
     let h_text = cv.metrics(font).height;
     // Each item: the graphic (2 of padding around) left of the label (2 of padding around).
     let sizes: Vec<(f64, f64, f64)> = items
@@ -555,7 +595,7 @@ pub(crate) fn legend(
     let (cw, ch);
     if !side.vertical() {
         // FlowArrangement: one row if it fits, otherwise rows as wide as the area.
-        let avail = area.w - 4.0;
+        let avail = area.w - 4.0 - 2.0 * fi;
         let natural: f64 = sizes.iter().map(|s| s.0).sum::<f64>() + 2.0 * (sizes.len() as f64 - 1.0);
         if natural <= avail {
             let mut x = 0.0;
@@ -600,16 +640,21 @@ pub(crate) fn legend(
         cw = widest;
         ch = y;
     }
-    let (tw, th) = (cw + 4.0, ch + 4.0);
+    let (tw, th) = (cw + 4.0 + 2.0 * fi, ch + 4.0 + 2.0 * fi);
+    let left = match align {
+        Align::Center => area.center_x() - tw / 2.0,
+        Align::Left => area.x,
+        Align::Right => area.max_x() - tw,
+    };
     let rect = match side {
         Side::Top => {
-            let r = Rect::new(area.center_x() - tw / 2.0, area.y, tw, th);
+            let r = Rect::new(left, area.y, tw, th);
             area.y += th;
             area.h -= th;
             r
         }
         Side::Bottom => {
-            let r = Rect::new(area.center_x() - tw / 2.0, area.max_y() - th, tw, th);
+            let r = Rect::new(left, area.max_y() - th, tw, th);
             area.h -= th;
             r
         }
@@ -628,7 +673,16 @@ pub(crate) fn legend(
     if let Some(bg) = background {
         cv.fill_rect(rect.trim(1.0, 1.0, 1.0, 1.0), bg);
     }
-    let content = rect.trim(2.0, 2.0, 2.0, 2.0);
+    if let Some((fc, fw)) = frame {
+        // LineBorder: its lines half its insets in from the edges.
+        let f = rect.trim(1.0, 1.0, 1.0, 1.0);
+        let (x0, x1, y0, y1) = (f.x + 0.5, f.max_x() - 0.5, f.y + 0.5, f.max_y() - 0.5);
+        cv.line_square(x0, y1, x0, y0, fc, fw);
+        cv.line_square(x1, y1, x1, y0, fc, fw);
+        cv.line_square(x0, y1, x1, y1, fc, fw);
+        cv.line_square(x0, y0, x1, y0, fc, fw);
+    }
+    let content = rect.trim(2.0 + fi, 2.0 + fi, 2.0 + fi, 2.0 + fi);
     let m = cv.metrics(font);
     for ((item, &(px, py)), &(iw, gw, ih)) in items.iter().zip(&placed).zip(&sizes) {
         let (ix, iy) = (content.x + px, content.y + py);
@@ -734,6 +788,9 @@ pub(crate) struct NumberAxis {
     pub label_color: Color,
     pub tick_label_color: Color,
     pub line_color: Color,
+    /// The axis line's width, and its tick marks' color (the line's when `None`): a theme's.
+    pub line_width: f64,
+    pub tick_mark_color: Option<Color>,
     /// The axis line (`setAxisLineVisible`); tick marks are drawn either way.
     pub line_visible: bool,
     pub tick_marks: bool,
@@ -741,6 +798,9 @@ pub(crate) struct NumberAxis {
     /// Where the last `draw` left the cursor (past the tick labels and the label).
     pub end_cursor: f64,
     pub inverted: bool,
+    /// A tick unit set by a chart theme's tick count, labeled with the locale's number
+    /// format, instead of one chosen from the standard units.
+    pub fixed_unit: Option<f64>,
 }
 
 impl NumberAxis {
@@ -758,11 +818,14 @@ impl NumberAxis {
             label_color: Color::BLACK,
             tick_label_color: Color::BLACK,
             line_color: Color::BLACK,
+            line_width: 0.5,
+            tick_mark_color: None,
             line_visible: true,
             tick_marks: true,
             tick_labels: true,
             end_cursor: 0.0,
             inverted: false,
+            fixed_unit: None,
         }
     }
 
@@ -884,8 +947,17 @@ impl NumberAxis {
 
     /// `refreshTicks`: the tick values and labels for `area`.
     pub fn ticks(&mut self, cv: &mut Canvas, area: Rect, side: Side, locale: &crate::format::Locale) -> Vec<(f64, String)> {
-        self.select_unit(cv, area, side, locale);
+        match self.fixed_unit {
+            Some(u) => {
+                self.unit = u;
+                self.unit_pattern = "#,##0.###";
+            }
+            None => self.select_unit(cv, area, side, locale),
+        }
         let size = self.unit;
+        if size <= 0.0 || !size.is_finite() {
+            return Vec::new();
+        }
         let lowest = (self.lower / size).ceil() * size;
         let count = ((self.upper / size).floor() - (self.lower / size).ceil() + 1.0) as i64;
         let mut out = Vec::new();
@@ -922,6 +994,8 @@ impl NumberAxis {
         let style = AxisStyle {
             font: self.font.clone(),
             line_color: self.line_color,
+            line_width: self.line_width,
+            tick_mark_color: self.tick_mark_color,
             line_visible: self.line_visible,
             tick_label_color: self.tick_label_color,
             tick_marks: self.tick_marks,
@@ -984,10 +1058,14 @@ pub(crate) struct CategoryAxis {
     pub label_color: Color,
     pub tick_label_color: Color,
     pub line_color: Color,
+    /// The axis line's width, and its tick marks' color (the line's when `None`): a theme's.
+    pub line_width: f64,
+    pub tick_mark_color: Option<Color>,
     pub tick_marks: bool,
     pub tick_labels: bool,
     /// Turned labels (`labelRotation`, radians; negative turns them up).
     pub rotation: f64,
+    pub line_visible: bool,
 }
 
 impl CategoryAxis {
@@ -1003,9 +1081,12 @@ impl CategoryAxis {
             label_color: Color::BLACK,
             tick_label_color: Color::BLACK,
             line_color: Color::BLACK,
+            line_width: 0.5,
+            tick_mark_color: None,
             tick_marks: true,
             tick_labels: true,
             rotation: 0.0,
+            line_visible: true,
         }
     }
 
@@ -1125,18 +1206,20 @@ impl CategoryAxis {
     pub fn draw(&self, cv: &mut Canvas, cursor: f64, plot: Rect, data: Rect, side: Side) {
         let n = self.categories.len();
         match side {
-            Side::Left | Side::Right => cv.line_square(cursor, data.y, cursor, data.max_y(), self.line_color, 0.5),
-            Side::Top | Side::Bottom => cv.line_square(data.x, cursor, data.max_x(), cursor, self.line_color, 0.5),
+            _ if !self.line_visible => {}
+            Side::Left | Side::Right => cv.line_square(cursor, data.y, cursor, data.max_y(), self.line_color, self.line_width),
+            Side::Top | Side::Bottom => cv.line_square(data.x, cursor, data.max_x(), cursor, self.line_color, self.line_width),
         }
         let mut cursor = cursor;
+        let tick_color = self.tick_mark_color.unwrap_or(self.line_color);
         if self.tick_marks {
             for i in 0..n {
                 let p = self.middle(i, n, data, side);
                 match side {
-                    Side::Bottom => cv.line_square(p, cursor, p, cursor + 2.0, self.line_color, 0.5),
-                    Side::Top => cv.line_square(p, cursor, p, cursor - 2.0, self.line_color, 0.5),
-                    Side::Left => cv.line_square(cursor, p, cursor - 2.0, p, self.line_color, 0.5),
-                    Side::Right => cv.line_square(cursor, p, cursor + 2.0, p, self.line_color, 0.5),
+                    Side::Bottom => cv.line_square(p, cursor, p, cursor + 2.0, tick_color, 0.5),
+                    Side::Top => cv.line_square(p, cursor, p, cursor - 2.0, tick_color, 0.5),
+                    Side::Left => cv.line_square(cursor, p, cursor - 2.0, p, tick_color, 0.5),
+                    Side::Right => cv.line_square(cursor, p, cursor + 2.0, p, tick_color, 0.5),
                 }
             }
             cursor = match side {
@@ -1361,6 +1444,10 @@ pub(crate) struct DateAxis {
     pub label_color: Color,
     pub tick_label_color: Color,
     pub line_color: Color,
+    /// The axis line's width, and its tick marks' color (the line's when `None`): a theme's.
+    pub line_width: f64,
+    pub tick_mark_color: Option<Color>,
+    pub line_visible: bool,
     pub tick_marks: bool,
     pub tick_labels: bool,
 }
@@ -1378,6 +1465,9 @@ impl DateAxis {
             label_color: Color::BLACK,
             tick_label_color: Color::BLACK,
             line_color: Color::BLACK,
+            line_width: 0.5,
+            tick_mark_color: None,
+            line_visible: true,
             tick_marks: true,
             tick_labels: true,
         }
@@ -1518,7 +1608,9 @@ impl ValueAxis {
                 let style = AxisStyle {
                     font: a.font.clone(),
                     line_color: a.line_color,
-                    line_visible: true,
+                    line_width: a.line_width,
+                    tick_mark_color: a.tick_mark_color,
+                    line_visible: a.line_visible,
                     tick_label_color: a.tick_label_color,
                     tick_marks: a.tick_marks,
                     tick_labels: a.tick_labels,
@@ -1534,10 +1626,62 @@ impl ValueAxis {
     }
 }
 
+/// The settings of an axis a chart theme may change.
+pub(crate) struct AxisLook<'a> {
+    pub font: &'a mut FontSpec,
+    pub label: &'a mut Option<String>,
+    pub label_font: &'a mut FontSpec,
+    pub label_color: &'a mut Color,
+    pub tick_label_color: &'a mut Color,
+    pub line_color: &'a mut Color,
+    pub line_width: &'a mut f64,
+    pub line_visible: &'a mut bool,
+    pub tick_mark_color: &'a mut Option<Color>,
+    pub tick_marks: &'a mut bool,
+    pub tick_labels: &'a mut bool,
+}
+
+macro_rules! axis_look {
+    ($t:ty) => {
+        impl $t {
+            pub fn look(&mut self) -> AxisLook<'_> {
+                AxisLook {
+                    font: &mut self.font,
+                    label: &mut self.label,
+                    label_font: &mut self.label_font,
+                    label_color: &mut self.label_color,
+                    tick_label_color: &mut self.tick_label_color,
+                    line_color: &mut self.line_color,
+                    line_width: &mut self.line_width,
+                    line_visible: &mut self.line_visible,
+                    tick_mark_color: &mut self.tick_mark_color,
+                    tick_marks: &mut self.tick_marks,
+                    tick_labels: &mut self.tick_labels,
+                }
+            }
+        }
+    };
+}
+axis_look!(NumberAxis);
+axis_look!(CategoryAxis);
+axis_look!(DateAxis);
+
+impl ValueAxis {
+    pub fn look(&mut self) -> AxisLook<'_> {
+        match self {
+            ValueAxis::Number(a) => a.look(),
+            ValueAxis::Date(a) => a.look(),
+        }
+    }
+}
+
 /// What a value axis looks like.
 pub(crate) struct AxisStyle {
     pub font: FontSpec,
     pub line_color: Color,
+    /// The axis line's width, and its tick marks' color (the line's when `None`): a theme's.
+    pub line_width: f64,
+    pub tick_mark_color: Option<Color>,
     pub line_visible: bool,
     pub tick_label_color: Color,
     pub tick_marks: bool,
@@ -1571,9 +1715,10 @@ pub(crate) fn draw_value_axis(
 ) -> f64 {
     match side {
         _ if !s.line_visible => {}
-        Side::Left | Side::Right => cv.line_square(cursor, data.y, cursor, data.max_y(), s.line_color, 0.5),
-        Side::Top | Side::Bottom => cv.line_square(data.x, cursor, data.max_x(), cursor, s.line_color, 0.5),
+        Side::Left | Side::Right => cv.line_square(cursor, data.y, cursor, data.max_y(), s.line_color, s.line_width),
+        Side::Top | Side::Bottom => cv.line_square(data.x, cursor, data.max_x(), cursor, s.line_color, s.line_width),
     }
+    let tick_color = s.tick_mark_color.unwrap_or(s.line_color);
     for ((_, label), &p) in ticks.iter().zip(positions) {
         let p = p as f32 as f64;
         if s.tick_labels {
@@ -1587,10 +1732,10 @@ pub(crate) fn draw_value_axis(
         }
         if s.tick_marks {
             match side {
-                Side::Left => cv.line_square(cursor - 2.0, p, cursor, p, s.line_color, 0.5),
-                Side::Right => cv.line_square(cursor + 2.0, p, cursor, p, s.line_color, 0.5),
-                Side::Top => cv.line_square(p, cursor - 2.0, p, cursor, s.line_color, 0.5),
-                Side::Bottom => cv.line_square(p, cursor + 2.0, p, cursor, s.line_color, 0.5),
+                Side::Left => cv.line_square(cursor - 2.0, p, cursor, p, tick_color, 0.5),
+                Side::Right => cv.line_square(cursor + 2.0, p, cursor, p, tick_color, 0.5),
+                Side::Top => cv.line_square(p, cursor - 2.0, p, cursor, tick_color, 0.5),
+                Side::Bottom => cv.line_square(p, cursor + 2.0, p, cursor, tick_color, 0.5),
             }
         }
     }

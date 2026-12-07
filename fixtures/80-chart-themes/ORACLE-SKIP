@@ -1,0 +1,3 @@
+The chart themes come from jasperreports-chart-themes (the eye.candy.sixties and aegean themes,
+and the XML theme factory), which JasperReports 6.20.6's lib folder has and 7.1.1's does not:
+without it JasperReports 7.1.1 does not find the themes. Compared with JasperReports 6.20.6.

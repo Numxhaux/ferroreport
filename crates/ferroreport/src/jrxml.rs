@@ -160,7 +160,7 @@ fn attr<'a>(node: &'a Node, names: &[&str]) -> Option<&'a str> {
     names.iter().find_map(|n| node.attr(n))
 }
 
-fn parse_color(v: &str) -> Option<Color> {
+pub(crate) fn parse_color(v: &str) -> Option<Color> {
     let v = v.trim();
     if let Some(hex) = v.strip_prefix('#') {
         // Only hexadecimal digits make a color (and anything else could not be sliced by bytes).
@@ -946,6 +946,14 @@ struct Parser {
     /// How charts are drawn (`net.sf.jasperreports.chart.render.type`), from the report's
     /// properties or a `jasperreports.properties` among the resources.
     chart_render_type: Option<String>,
+    /// The chart theme of charts that name none (`net.sf.jasperreports.chart.theme`), from the
+    /// report's properties or a `jasperreports.properties` among the resources.
+    chart_theme: Option<String>,
+    /// The XML chart themes the resources' `jasperreports_extension.properties` register: name,
+    /// and the file's content (or why it could not be read).
+    xml_themes: Vec<(String, std::result::Result<Vec<u8>, String>)>,
+    /// Chart themes already looked up, by name (`None`: drawn without a theme).
+    themes: HashMap<String, Option<std::sync::Arc<crate::chart::theme::Theme>>>,
     /// Paragraph settings of the text elements that have any, by fingerprint (see
     /// [`crate::paragraph`]).
     paragraphs: Vec<(u64, crate::paragraph::Paragraph)>,
@@ -1000,6 +1008,52 @@ fn java_property(text: &str, key: &str) -> Option<String> {
         let at = l.find(['=', ':']).unwrap_or(l.len());
         (l[..at].trim() == key).then(|| l.get(at + 1..).unwrap_or("").trim().to_string())
     })
+}
+
+/// What a loader returns for [`EVERY_EXTENSION_PROPERTIES`]: every
+/// `jasperreports_extension.properties` among the resources (as a Java class path has one in
+/// each folder and jar), joined with [`EXTENSION_SEPARATOR`]. A loader that does not know the
+/// name returns `None`, and the one at the resources' root is read instead.
+pub(crate) const EVERY_EXTENSION_PROPERTIES: &str = "\0every jasperreports_extension.properties";
+pub(crate) const EXTENSION_SEPARATOR: &[u8] = b"\n\0\n";
+
+/// The XML chart themes the resources register (`net.sf.jasperreports.xml.chart.theme.<name>`
+/// in a `jasperreports_extension.properties`), each read from the location it is given; the
+/// first registration of a name wins, as JasperReports takes the first theme of that name.
+fn xml_chart_themes(load: Loader) -> Vec<(String, std::result::Result<Vec<u8>, String>)> {
+    let every = load(EVERY_EXTENSION_PROPERTIES).or_else(|| load(crate::fonts::EXTENSION_PROPERTIES)).unwrap_or_default();
+    let mut out: Vec<(String, std::result::Result<Vec<u8>, String>)> = Vec::new();
+    for chunk in split_bytes(&every, EXTENSION_SEPARATOR) {
+        if !chunk.windows(b".xml.chart.theme.".len()).any(|w| w == b".xml.chart.theme.") {
+            continue;
+        }
+        for (name, location) in crate::chart::theme::registered(chunk) {
+            if out.iter().any(|(n, _)| *n == name) {
+                continue;
+            }
+            let content = load(&location).ok_or_else(|| format!("`{location}` not found"));
+            out.push((name, content));
+        }
+    }
+    out
+}
+
+/// `bytes` cut at every `sep`.
+fn split_bytes<'a>(bytes: &'a [u8], sep: &[u8]) -> Vec<&'a [u8]> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+    while i + sep.len() <= bytes.len() {
+        if &bytes[i..i + sep.len()] == sep {
+            out.push(&bytes[start..i]);
+            i += sep.len();
+            start = i;
+        } else {
+            i += 1;
+        }
+    }
+    out.push(&bytes[start..]);
+    out
 }
 
 /// Most conditional styles one element may combine (variants are precomputed per subset).
@@ -1087,6 +1141,9 @@ impl Parser {
                 })
                 .collect(),
             chart_render_type: None,
+            chart_theme: None,
+            xml_themes: Vec::new(),
+            themes: HashMap::new(),
             paragraphs: Vec::new(),
             own_classes: own_classes(root),
         };
@@ -1095,6 +1152,14 @@ impl Parser {
             parser.report_properties.iter().find(|(k, _)| k == RENDER_TYPE).map(|(_, v)| v.clone()).or_else(|| {
                 load("jasperreports.properties").and_then(|b| java_property(&String::from_utf8_lossy(&b), RENDER_TYPE))
             });
+        const THEME: &str = "net.sf.jasperreports.chart.theme";
+        parser.chart_theme = parser
+            .report_properties
+            .iter()
+            .find(|(k, _)| k == THEME)
+            .map(|(_, v)| v.trim().to_string())
+            .or_else(|| load("jasperreports.properties").and_then(|b| java_property(&String::from_utf8_lossy(&b), THEME)));
+        parser.xml_themes = xml_chart_themes(load);
         for (name, cond, props) in raw_conditionals {
             if let Some(e) = parser.expr(&cond)? {
                 parser.conditionals.entry(name).or_default().push((e, props));
@@ -2055,6 +2120,16 @@ impl Parser {
         if chart.and_then(|c| c.attr("customizerClass")).is_some() {
             self.warnings.push("chart customizers (customizerClass) are ignored".into());
         }
+        // The chart's theme: its own, or the report's.
+        let theme_name = chart.and_then(|c| c.attr("theme")).map(str::to_string).or_else(|| self.chart_theme.clone());
+        let theme = theme_name.and_then(|name| self.chart_theme(&name));
+        // A font of the chart: the theme's settings (`pick`) over the chart's font, the
+        // template's own over those.
+        let themed_font =
+            |node: Option<&Node>, pick: fn(&crate::chart::theme::Theme) -> &crate::chart::theme::FontTheme| match &theme {
+                Some(t) => font_from(node, &t.font(pick(t), &font, &Default::default())),
+                None => font_from(node, &font),
+            };
 
         // Dataset.
         let ds_node = n.children.iter().find(|c| c.name.ends_with("Dataset"));
@@ -2199,6 +2274,21 @@ impl Parser {
             None => Ok(None),
         };
         self.chart_count += 1;
+        let edge = |v: Option<&str>| match v {
+            Some("Top") => Some(Edge::Top),
+            Some("Left") => Some(Edge::Left),
+            Some("Right") => Some(Edge::Right),
+            Some("Bottom") => Some(Edge::Bottom),
+            _ => None,
+        };
+        let title_position = match &theme {
+            Some(t) => edge(title.and_then(|t| t.attr("position"))).or(t.title.position).unwrap_or(Edge::Top),
+            None => Edge::Top,
+        };
+        let theme_paint_color = |p: Option<crate::chart::theme::Paint>| match p {
+            Some(crate::chart::theme::Paint::Color(c)) | Some(crate::chart::theme::Paint::Gradient(c, _)) => Some(c),
+            None => None,
+        };
         let settings = crate::chart::Settings {
             show_open_ticks: flag(plot_node, &["isShowOpenTicks", "showOpenTicks"], false),
             show_close_ticks: flag(plot_node, &["isShowCloseTicks", "showCloseTicks"], false),
@@ -2215,6 +2305,9 @@ impl Parser {
                 Some("circle") => crate::chart::MeterShape::Circle,
                 _ => crate::chart::MeterShape::Pie,
             },
+            theme_series: theme.as_ref().is_some_and(|t| !t.series_colors.is_empty()) && series_colors.is_empty(),
+            theme: theme.clone(),
+            title_position,
         };
         let element = ChartElement {
             dial,
@@ -2232,24 +2325,21 @@ impl Parser {
                 Some(t) => self.child_expr(t, &["titleExpression"])?,
                 None => None,
             },
-            title_font: font_from(title, &font),
-            title_color: color(title, "color").unwrap_or(Color::BLACK),
+            title_font: themed_font(title, |t| &t.title.font),
+            title_color: color(title, "color").or(theme.as_ref().and_then(|t| t.title.color)).unwrap_or(Color::BLACK),
             subtitle: match subtitle {
                 Some(t) => self.child_expr(t, &["subtitleExpression"])?,
                 None => None,
             },
-            subtitle_font: font_from(subtitle, &font),
-            subtitle_color: color(subtitle, "color").unwrap_or(Color::BLACK),
-            show_legend: flag(chart, &["isShowLegend", "showLegend"], true),
-            legend_font: font_from(legend, &font),
-            legend_color: color(legend, "textColor").unwrap_or(Color::BLACK),
-            legend_back: color(legend, "backgroundColor"),
-            legend_position: match legend.and_then(|l| l.attr("position")) {
-                Some("Top") => Edge::Top,
-                Some("Left") => Edge::Left,
-                Some("Right") => Edge::Right,
-                _ => Edge::Bottom,
-            },
+            subtitle_font: themed_font(subtitle, |t| &t.subtitle.font),
+            subtitle_color: color(subtitle, "color").or(theme.as_ref().and_then(|t| t.subtitle.color)).unwrap_or(Color::BLACK),
+            show_legend: flag(chart, &["isShowLegend", "showLegend"], theme.as_ref().and_then(|t| t.legend.show).unwrap_or(true)),
+            legend_font: themed_font(legend, |t| &t.legend.font),
+            legend_color: color(legend, "textColor").or(theme.as_ref().and_then(|t| t.legend.color)).unwrap_or(Color::BLACK),
+            legend_back: color(legend, "backgroundColor").or(theme_paint_color(theme.as_ref().and_then(|t| t.legend.background))),
+            legend_position: edge(legend.and_then(|l| l.attr("position")))
+                .or(theme.as_ref().and_then(|t| t.legend.position))
+                .unwrap_or(Edge::Bottom),
             font,
             evaluation_time,
             evaluation_group: chart.and_then(|c| c.attr("evaluationGroup")).map(str::to_string),
@@ -2272,7 +2362,13 @@ impl Parser {
             value_axis_label: label(self, &["valueAxisLabelExpression", "yAxisLabelExpression", "yaxisLabelExpression"])?,
             value_min: label(self, &["rangeAxisMinValueExpression"])?,
             value_max: label(self, &["rangeAxisMaxValueExpression"])?,
-            series_colors: series_colors.into_iter().map(|(_, c)| c).collect(),
+            // The theme's series colors, then JFreeChart's, when the template gives none.
+            series_colors: match &theme {
+                Some(t) if series_colors.is_empty() && !t.series_colors.is_empty() => {
+                    t.series_colors.iter().copied().chain(crate::chart::default_palette()).collect()
+                }
+                _ => series_colors.into_iter().map(|(_, c)| c).collect(),
+            },
             show_labels: flag(plot_node, &["isShowLabels", "showLabels"], true),
             show_lines: flag(plot_node, &["isShowLines", "showLines"], true),
             show_shapes: flag(plot_node, &["isShowShapes", "showShapes"], true),
@@ -2284,6 +2380,51 @@ impl Parser {
         };
         crate::chart::set_settings(&element, settings);
         Ok(element)
+    }
+
+    /// The chart theme `name` (a chart's `theme`, or the report's), `None` for the default one.
+    /// Says once per theme what is not drawn as JasperReports draws it.
+    fn chart_theme(&mut self, name: &str) -> Option<std::sync::Arc<crate::chart::theme::Theme>> {
+        use crate::chart::theme;
+        let name = name.trim();
+        if name.is_empty() || name == "default" {
+            return None;
+        }
+        if let Some(t) = self.themes.get(name) {
+            return t.clone();
+        }
+        let found = if let Some(t) = theme::built_in(name) {
+            if matches!(name, "eye.candy.sixties" | "aegean") {
+                self.warnings.push(format!(
+                    "chart theme `{name}`: meters and thermometers keep the default look (the theme's round dial meter is not drawn)"
+                ));
+            }
+            Some(std::sync::Arc::new(t))
+        } else if let Some((_, content)) = self.xml_themes.iter().find(|(n, _)| n == name) {
+            match content.as_ref().map_err(String::clone).and_then(|b| theme::parse_xml(name, &String::from_utf8_lossy(b))) {
+                Ok(t) => {
+                    let source = String::from_utf8_lossy(content.as_ref().map(Vec::as_slice).unwrap_or_default()).into_owned();
+                    let missing = theme::unsupported_xml(&source);
+                    if !missing.is_empty() {
+                        self.warnings.push(format!("chart theme `{name}`: its {} are not drawn", missing.join(", ")));
+                    }
+                    Some(std::sync::Arc::new(t))
+                }
+                Err(e) => {
+                    self.warnings
+                        .push(format!("chart theme `{name}` cannot be read ({e}): its charts are drawn with the default theme"));
+                    None
+                }
+            }
+        } else {
+            self.warnings.push(format!(
+                "chart theme `{name}` is not found (not one of {} nor an XML theme registered in a jasperreports_extension.properties): its charts are drawn with the default theme",
+                theme::BUILT_IN.join(", ")
+            ));
+            None
+        };
+        self.themes.insert(name.to_string(), found.clone());
+        found
     }
 
     /// The plot of a meter or thermometer (`<meterPlot>`, `<thermometerPlot>`).

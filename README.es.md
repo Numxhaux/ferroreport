@@ -371,6 +371,15 @@ lista), así que el JRXML convertido funciona también en JasperReports:
   los de varios ejes hechos de gráficos XY, que siguen el estilo de JFreeChart sin ser iguales. JasperReports 6 (JFreeChart 1.0.19)
   enmarca la leyenda y dibuja en 3D los gráficos 3D; ferroreport no. El texto de los gráficos va
   como contornos, igual que en JasperReports, así que no se puede seleccionar.
+- Temas de gráficos (`theme`, `net.sf.jasperreports.chart.theme` en el reporte o en un
+  `jasperreports.properties`): los de jasperreports-chart-themes (`eye.candy.sixties`, `aegean`,
+  `generic`, `default.spring`) y los temas XML (`.jrctx`) registrados en un
+  `jasperreports_extension.properties` entre los recursos, con sus fondos (también degradados),
+  bordes, márgenes, colores de las series, barras degradadas, fuentes, colores y posición de
+  título, subtítulo y leyenda, fondo y borde del área de trazado, líneas de cuadrícula y ejes,
+  medidos contra JasperReports 6.20.6. No se dibujan los medidores de esfera redonda de
+  `eye.candy.sixties` y `aegean` (se dibuja el medidor por defecto), ni las imágenes de fondo,
+  fondos de título y trazos de series de los temas XML.
 - Tablas (`jr:table`) como las crea el asistente de Jaspersoft Studio: grupos de columnas, encabezados
   y pies de tabla, de columna y de grupo, columnas ocultas, celda sin datos, encabezados que se
   repiten en cada página, y el borde, el relleno y el fondo de su estilo alrededor de su parte en
