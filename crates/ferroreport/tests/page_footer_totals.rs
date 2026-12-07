@@ -137,14 +137,18 @@ fn table_page_variables_start_again_on_each_page() {
     );
     let pages = fixture_pages(&dir, &template);
     assert_eq!(pages.len(), 3);
-    // Sum, Count, Auto, Page and Group, as the page ends. (The Report column, a page variable
-    // printed with evaluationTime="Report", is left out: see the CHANGELOG.)
-    let footers: Vec<Vec<String>> =
-        pages.iter().map(|p| row(p, "Column footer").into_iter().filter(|t| !t.starts_with('R')).collect()).collect();
+    // Sum, Count, Auto, Page and Group, as the page ends; Report, the last page's total on
+    // every page (#214).
+    let footers: Vec<Vec<String>> = pages.iter().map(|p| row(p, "Column footer")).collect();
     assert_eq!(
         footers,
-        [["S126", "C10", "A126", "T126", "K116"], ["S176", "C24", "A176", "T176", "K147"], ["S87", "C30", "A87", "T87", "K147"]]
+        [
+            ["S126", "C10", "A126", "R87", "T126", "K116"],
+            ["S176", "C24", "A176", "R87", "T176", "K147"],
+            ["S87", "C30", "A87", "R87", "T87", "K147"],
+        ]
     );
+    assert_eq!(row(&pages[0], "Grand total (Report)")[0], "87");
     // The running total in the detail cells and the group footers starts again on each page.
     assert_eq!(after(&pages[0], "Item 10", 2), ["11", "126"]);
     assert_eq!(after(&pages[1], "Item 11", 2), ["5", "5"]);
@@ -152,7 +156,7 @@ fn table_page_variables_start_again_on_each_page() {
     assert_eq!(after(&pages[2], "Item 25", 2), ["9", "9"]);
     assert_eq!(row(&pages[1], "Subtotal Software"), ["G116", "S116"]);
     assert_eq!(row(&pages[2], "Subtotal Services"), ["G147", "S87"]);
-    assert_eq!(row(&pages[2], "Table footer")[..3], ["S87", "C30", "A87"]);
+    assert_eq!(row(&pages[2], "Table footer"), ["S87", "C30", "A87", "R87"]);
 }
 
 #[test]
@@ -324,4 +328,54 @@ fn list_page_variables_run_on_over_the_pages() {
     assert_eq!(after(&pages[0], "Item 11", 1), ["p131"]);
     assert_eq!(after(&pages[1], "Item 12", 1), ["p147"]);
     assert_eq!(after(&pages[2], "Item 30", 1), ["p389"]);
+}
+
+/// Texts evaluated later (`evaluationTime` Report, Page, Column, Group and Auto) in a table and a
+/// subreport whose page variables start again on each of the pages they go on over: evaluated
+/// when the table or subreport ends, on every page it printed, with the values of the page, the
+/// group or the report they wait for, as JasperReports 6.20.6 and 7.1.1 print fixture 81.
+#[test]
+fn delayed_values_of_a_split_table_and_subreport_are_those_of_their_moment() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/81-deferred-split-content");
+    let template = std::fs::read_to_string(dir.join("report.jrxml")).unwrap();
+    let pages = fixture_pages(&dir, &template);
+    assert_eq!(pages.len(), 6);
+    // Amount, page total; then Report, Page, Group, Auto and Column.
+    let cells = |page: usize, item: &str| after(&pages[page], item, 7);
+    // The table: its last page's total is 162, its pages' 131, 209 and 162; the group Software
+    // ends on page 2 with a page total of 111, Services on page 2 with 49.
+    assert!(pages[0].iter().any(|t| t == "Last page 162"));
+    assert_eq!(cells(0, "Item 01"), ["12", "12", "R162", "T131", "K126", "A131/126", "C131"]);
+    assert_eq!(cells(0, "Item 11"), ["5", "131", "R162", "T131", "K111", "A131/116", "C131"]);
+    assert_eq!(cells(1, "Item 12"), ["16", "16", "R162", "T209", "K111", "A209/116", "C209"]);
+    assert_eq!(cells(1, "Item 21"), ["15", "126", "R162", "T209", "K49", "A209/147", "C209"]);
+    assert_eq!(after(&pages[0], "Page", 7), ["P131", "S131", "R162", "T131", "K116", "A131", "C131"]);
+    assert_eq!(after(&pages[1], "Page", 7), ["P209", "S340", "R162", "T209", "K147", "A209", "C209"]);
+    // The subreport, from page 4 on: its last page's total is 143, its pages' 155, 204 and 143.
+    assert!(pages[3].iter().any(|t| t == "Subreport, last page 143, total 502"));
+    assert_eq!(cells(3, "Item 01"), ["12", "12", "R143", "T155", "K126", "A155/126", "C155"]);
+    assert_eq!(cells(3, "Item 13"), ["8", "155", "R143", "T155", "K87", "A155/116", "C155"]);
+    assert_eq!(cells(4, "Item 14"), ["19", "19", "R143", "T204", "K87", "A204/116", "C204"]);
+    assert_eq!(cells(4, "Item 21"), ["15", "102", "R143", "T204", "K30", "A204/147", "C204"]);
+    assert_eq!(after(&pages[3], "Sub page", 7), ["P155", "S155", "R143", "T155", "K116", "A155", "C155"]);
+    assert_eq!(after(&pages[4], "Sub page", 7), ["P204", "S359", "R143", "T204", "K147", "A204", "C204"]);
+}
+
+/// A table without page variables, its running total printed in the rows with
+/// `evaluationTime="Page"`: each page's rows show the total where that page ends, as
+/// JasperReports 6.20.6 prints it (not the table's final total on every page).
+#[test]
+fn page_evaluated_rows_of_a_split_table_show_the_total_where_their_page_ends() {
+    let dir = fixture();
+    let cell = r#"<jr:detailCell height="14"><textField><reportElement x="0" y="0" width="45" height="14"/><box rightPadding="3"/><textElement textAlignment="Right"/><textFieldExpression><![CDATA[$V{total}]]>"#;
+    let template = std::fs::read_to_string(dir.join("report.jrxml")).unwrap();
+    assert!(template.contains(cell));
+    let template = template.replace(cell, &cell.replace("<textField>", r#"<textField evaluationTime="Page">"#));
+    let pages = fixture_pages(&dir, &template);
+    assert_eq!(pages.len(), 3);
+    assert_eq!(after(&pages[0], "Item 01", 2), ["12", "126"]);
+    assert_eq!(after(&pages[0], "Item 10", 2), ["11", "126"]);
+    assert_eq!(after(&pages[1], "Item 11", 2), ["5", "302"]);
+    assert_eq!(after(&pages[1], "Item 24", 2), ["20", "302"]);
+    assert_eq!(after(&pages[2], "Item 30", 2), ["30", "389"]);
 }

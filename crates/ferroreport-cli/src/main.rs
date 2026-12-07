@@ -1626,6 +1626,10 @@ fn count_elements(band: &Band, counts: &mut std::collections::BTreeMap<String, u
                 }
                 ElementKind::Break | ElementKind::ColumnBreak => "break".into(),
                 ElementKind::Image(_) => "image".into(),
+                // A part of a report book.
+                ElementKind::Subreport(_) if e.key.as_deref().is_some_and(|k| k.starts_with(ferroreport::model::PART)) => {
+                    "part".into()
+                }
                 ElementKind::Subreport(_) | ElementKind::Content { .. } => "subreport".into(),
                 ElementKind::Table(_) => "table".into(),
                 ElementKind::List(_) => "list".into(),
@@ -1711,6 +1715,13 @@ fn doctor(args: &[String]) -> CliResult {
     println!("  elements: {}", if list.is_empty() { "none".into() } else { list.join(", ") });
     // Pictures the template names itself, found next to it, whose format cannot be drawn.
     let mut issues = report.warnings.clone();
+    if counts.contains_key("part") {
+        // PDF and the other page formats print a book's parts one after the other, as
+        // JasperReports does; its Excel and ODS exporters put each part on a sheet of its own.
+        issues.push(
+            "report book: XLSX and ODS put every part on one sheet (JasperReports gives each part a sheet of its own)".into(),
+        );
+    }
     let mut images = ferroreport::image::ImageStore::new();
     for root in &roots {
         images.add_root(root);

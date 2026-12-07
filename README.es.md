@@ -335,6 +335,12 @@ lista), así que el JRXML convertido funciona también en JasperReports:
   Codabar, POSTNET, Royal Mail y USPS Intelligent Mail. Cada barra se verifica contra barcode4j.
   Y todos los del componente Barbecue menos PostNet (USPS, SCC-14, GTIN, UCC-128, PDF417,
   Bookland y los demás), también rotados, verificados barra por barra contra Barbecue.
+- Libros de reportes (`sectionType="Part"`): cada parte (`<p:subreportPart>`) llena su reporte
+  en páginas propias (con su tamaño y orientación, y su propia numeración), una tras otra; las
+  partes evaluadas en `Report` o `Group` se llenan al terminar el reporte o el grupo, en su
+  lugar, y así una tabla de contenido al inicio lista los marcadores de las partes que la
+  siguen. `MASTER_CURRENT_PAGE` y `MASTER_TOTAL_PAGES` cuentan las páginas del libro. En XLSX y
+  ODS todas las partes van en una hoja (JasperReports da una hoja a cada parte).
 - Imágenes con `scaleImage` RealHeight y RealSize: el elemento toma el tamaño de la imagen, como
   en JasperReports.
 - Campos de formulario PDF (`net.sf.jasperreports.export.pdf.field.*`): texto, listas
@@ -346,7 +352,7 @@ lista), así que el JRXML convertido funciona también en JasperReports:
   crosstab sombreadas según su valor (con `java.awt.Color` y `JRColorUtil`). Van por encima del
   estilo y de los atributos del elemento, como en JasperReports: modo, colores (los bordes sin
   color propio siguen al color del texto), fuente, alineación, rotación, markup, patrón, bordes,
-  rellenos, interlineado y sangrías.
+  rellenos, interlineado, sangrías y espaciado de párrafo.
 - Expresiones en Java y en Groovy: la librería de funciones de JasperReports tal como la ofrece
   Jaspersoft Studio (`IF`, `SUM`, `ROUND_HALF_UP`, `LEFT`, `SUBSTITUTE`, `DATEFORMAT`, `EDATE`,
   `WORKDAY`, `NETWORKDAYS`... 78 funciones, 272 casos comprobados contra JasperReports),
@@ -371,6 +377,15 @@ lista), así que el JRXML convertido funciona también en JasperReports:
   los de varios ejes hechos de gráficos XY, que siguen el estilo de JFreeChart sin ser iguales. JasperReports 6 (JFreeChart 1.0.19)
   enmarca la leyenda y dibuja en 3D los gráficos 3D; ferroreport no. El texto de los gráficos va
   como contornos, igual que en JasperReports, así que no se puede seleccionar.
+- Temas de gráficos (`theme`, `net.sf.jasperreports.chart.theme` en el reporte o en un
+  `jasperreports.properties`): los de jasperreports-chart-themes (`eye.candy.sixties`, `aegean`,
+  `generic`, `default.spring`) y los temas XML (`.jrctx`) registrados en un
+  `jasperreports_extension.properties` entre los recursos, con sus fondos (también degradados),
+  bordes, márgenes, colores de las series, barras degradadas, fuentes, colores y posición de
+  título, subtítulo y leyenda, fondo y borde del área de trazado, líneas de cuadrícula y ejes,
+  medidos contra JasperReports 6.20.6. No se dibujan los medidores de esfera redonda de
+  `eye.candy.sixties` y `aegean` (se dibuja el medidor por defecto), ni las imágenes de fondo,
+  fondos de título y trazos de series de los temas XML.
 - Tablas (`jr:table`) como las crea el asistente de Jaspersoft Studio: grupos de columnas, encabezados
   y pies de tabla, de columna y de grupo, columnas ocultas, celda sin datos, encabezados que se
   repiten en cada página, y el borde, el relleno y el fondo de su estilo alrededor de su parte en

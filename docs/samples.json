@@ -1,8 +1,8 @@
 {
  "jasperreports": "6.20.6",
  "templates": 140,
- "same": 43,
- "differs": 40,
+ "same": 45,
+ "differs": 38,
  "not_rendered": 5,
  "no_reference": 52,
  "compared": 88,
@@ -123,15 +123,16 @@
   },
   {
    "template": "book/reports/BookReport.jrxml",
-   "issues": [],
+   "issues": [
+    "report book: XLSX and ODS put every part on one sheet (JasperReports gives each part a sheet of its own)"
+   ],
    "rows": 9,
    "ferroreport_seconds": 0.006,
    "jasper_seconds": 4.61,
-   "result": "differs",
+   "result": "same",
    "pages_jasper": 1,
    "pages_ferroreport": 1,
-   "worst_page": 0.9931,
-   "reason": ""
+   "worst_page": 0.0
   },
   {
    "template": "book/reports/OrdersReport.jrxml",
@@ -1444,15 +1445,16 @@
   },
   {
    "template": "tableofcontents/reports/TableOfContentsReport.jrxml",
-   "issues": [],
+   "issues": [
+    "report book: XLSX and ODS put every part on one sheet (JasperReports gives each part a sheet of its own)"
+   ],
    "rows": 1,
    "ferroreport_seconds": 0.004,
    "jasper_seconds": 2.65,
-   "result": "differs",
+   "result": "same",
    "pages_jasper": 2,
-   "pages_ferroreport": 1,
-   "worst_page": 1.0,
-   "reason": "a different number of pages"
+   "pages_ferroreport": 2,
+   "worst_page": 0.0001
   },
   {
    "template": "tableofcontents/reports/TablePart.jrxml",

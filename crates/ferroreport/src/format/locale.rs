@@ -427,6 +427,21 @@ impl Locale {
         }
     }
 
+    /// The long name of the UTC time zone (`zzzz`) in the locale's language, as Java 21 has it.
+    pub(crate) fn utc_long_name(&self) -> &'static str {
+        match self.tag.split('_').next().unwrap_or("") {
+            "es" if matches!(self.tag, "es" | "es_ES" | "es_EA" | "es_IC" | "es_GQ" | "es_PH") => "tiempo universal coordinado",
+            "es" => "hora universal coordinada",
+            "fr" => "temps universel coordonné",
+            "pt" if matches!(self.tag, "pt" | "pt_BR") => "Horário Universal Coordenado",
+            "pt" => "Hora Coordenada Universal",
+            "it" => "Tempo coordinato universale",
+            "de" => "Koordinierte Weltzeit",
+            "ja" => "協定世界時",
+            _ => "Coordinated Universal Time",
+        }
+    }
+
     /// Java 21's `DecimalFormatSymbols.getExponentSeparator` for the supported locales.
     pub(crate) fn exponent_separator(&self) -> &'static str {
         match self.tag {

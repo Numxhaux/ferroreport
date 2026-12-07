@@ -1,8 +1,9 @@
 //! XY plots (`XYPlot`): XY line, scatter, time series, XY area, XY bar, bubble, candlestick and
 //! high-low charts as JFreeChart 1.5 draws them for JasperReports 7.
 
-use super::category::{grid_line, OUTLINE};
+use super::category::{grid_line_styled, GRID, OUTLINE};
 use super::jfree::{translate, DateAxis, LegendGraphic, NumberAxis, Rect, Side, ValueAxis};
+use super::theme::Line;
 use super::{arc, series_shape, Canvas, ChartElement, ChartKind, ChartTexts, DataKind, DataState};
 use crate::format::Locale;
 use crate::model::Color;
@@ -201,6 +202,21 @@ pub(crate) fn draw(
     if let Some(c) = ch.axis_color {
         (raxis.line_color, raxis.tick_label_color, raxis.label_color) = (c, c, c);
     }
+    let theme = super::settings(ch).theme;
+    let theme = theme.as_deref();
+    if let Some(t) = theme {
+        t.style_axis(true, daxis.look(), &font);
+        t.style_axis(false, raxis.look(), &font);
+        if let Some(c) = ch.axis_color {
+            (raxis.line_color, raxis.tick_label_color, raxis.label_color) = (c, c, c);
+        }
+        if let Some(n) = t.range_axis.tick_count {
+            raxis.fixed_unit = t.tick_unit(raxis.lower, raxis.upper, n);
+        }
+        if let (Some(n), ValueAxis::Number(d)) = (t.domain_axis.tick_count, &mut daxis) {
+            d.fixed_unit = t.tick_unit(d.lower, d.upper, n);
+        }
+    }
     let mut raxis = ValueAxis::Number(raxis);
 
     // XYPlot.draw: insets, room for the range axis, then for the domain axis in what is left,
@@ -219,9 +235,7 @@ pub(crate) fn draw(
     if data_area.w <= 0.0 || data_area.h <= 0.0 {
         return;
     }
-    if let Some(bg) = ch.plot_backcolor {
-        cv.fill_rect(data_area, bg);
-    }
+    super::category::plot_background(cv, ch, theme, data_area);
     let cursor = |side: Side| match side {
         Side::Top => data_area.y,
         Side::Bottom => data_area.max_y(),
@@ -241,12 +255,18 @@ pub(crate) fn draw(
     let xpos = |v: f64| daxis.java2d(v, data_area, dom_side);
     let ypos = |v: f64| raxis.java2d(v, data_area, rng_side);
     let point = |x: f64, y: f64| if ch.horizontal { (ypos(y), xpos(x)) } else { (xpos(x), ypos(y)) };
+    // Grid lines: JFreeChart's dashed gray both ways, unless the theme says otherwise.
+    let domain_grid = match theme.and_then(|t| t.domain_grid) {
+        Some(g) => g,
+        None => Some(Line { color: GRID, width: 0.5, dash: Some([2.0, 2.0]) }),
+    };
+    let rng_grid = super::category::range_grid(theme);
     cv.clipped(data_area, |cv| {
-        for (v, _) in &dticks {
-            grid_line(cv, data_area, xpos(*v), ch.horizontal);
+        for (v, _) in dticks.iter().filter(|_| domain_grid.is_some()) {
+            grid_line_styled(cv, data_area, xpos(*v), ch.horizontal, domain_grid.expect("filtered"));
         }
-        for (v, _) in &rticks {
-            grid_line(cv, data_area, ypos(*v), !ch.horizontal);
+        for (v, _) in rticks.iter().filter(|_| rng_grid.is_some()) {
+            grid_line_styled(cv, data_area, ypos(*v), !ch.horizontal, rng_grid.expect("filtered"));
         }
         // Series last to first (SeriesRenderingOrder.REVERSE), pass by pass.
         let order: Vec<usize> = (0..series.len()).rev().collect();
@@ -401,4 +421,5 @@ pub(crate) fn draw(
             }
         }
     });
+    super::category::plot_outline(cv, theme, data_area);
 }

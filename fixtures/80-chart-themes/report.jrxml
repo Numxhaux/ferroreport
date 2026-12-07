@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<jasperReport xmlns="http://jasperreports.sourceforge.net/jasperreports" name="chart-themes" pageWidth="595" pageHeight="842" columnWidth="535" leftMargin="30" rightMargin="30" topMargin="30" bottomMargin="30">
+	<property name="net.sf.jasperreports.chart.theme" value="eye.candy.sixties"/>
+	<style name="B" isDefault="true" fontName="DejaVu Sans" fontSize="9"/>
+	<field name="region" class="java.lang.String"/>
+	<field name="quarter" class="java.lang.String"/>
+	<field name="sales" class="java.lang.Double"/>
+	<variable name="region_total" class="java.lang.Double" resetType="Group" resetGroup="region" calculation="Sum"><variableExpression><![CDATA[$F{sales}]]></variableExpression></variable>
+	<group name="region"><groupExpression><![CDATA[$F{region}]]></groupExpression></group>
+	<title><band height="24"><staticText><reportElement x="0" y="0" width="535" height="20"/><textElement><font size="14" isBold="true"/></textElement><text><![CDATA[Chart themes]]></text></staticText></band></title>
+	<summary>
+		<band height="740">
+			<barChart>
+				<chart evaluationTime="Report">
+					<reportElement x="0" y="0" width="300" height="230"/>
+					<chartTitle><titleExpression><![CDATA["Bars, eye.candy.sixties"]]></titleExpression></chartTitle>
+					<chartSubtitle><subtitleExpression><![CDATA["Sales by quarter"]]></subtitleExpression></chartSubtitle>
+					<chartLegend/>
+				</chart>
+				<categoryDataset>
+					<categorySeries>
+						<seriesExpression><![CDATA[$F{region}]]></seriesExpression>
+						<categoryExpression><![CDATA[$F{quarter}]]></categoryExpression>
+						<valueExpression><![CDATA[$F{sales}]]></valueExpression>
+					</categorySeries>
+				</categoryDataset>
+				<barPlot><plot/><categoryAxisLabelExpression><![CDATA["Quarter"]]></categoryAxisLabelExpression><valueAxisLabelExpression><![CDATA["Sales"]]></valueAxisLabelExpression></barPlot>
+			</barChart>
+			<pieChart>
+				<chart evaluationTime="Report">
+					<reportElement x="310" y="0" width="225" height="230"/>
+					<chartTitle><titleExpression><![CDATA["Pie, eye.candy.sixties"]]></titleExpression></chartTitle>
+					<chartLegend/>
+				</chart>
+				<pieDataset>
+					<dataset incrementType="Group" incrementGroup="region"/>
+					<keyExpression><![CDATA[$F{region}]]></keyExpression>
+					<valueExpression><![CDATA[$V{region_total}]]></valueExpression>
+				</pieDataset>
+				<piePlot><plot/></piePlot>
+			</pieChart>
+			<barChart>
+				<chart evaluationTime="Report" theme="aegean">
+					<reportElement x="0" y="250" width="300" height="230"/>
+					<chartTitle><titleExpression><![CDATA["Bars, aegean"]]></titleExpression></chartTitle>
+					<chartSubtitle><subtitleExpression><![CDATA["Sales by quarter"]]></subtitleExpression></chartSubtitle>
+					<chartLegend/>
+				</chart>
+				<categoryDataset>
+					<categorySeries>
+						<seriesExpression><![CDATA[$F{region}]]></seriesExpression>
+						<categoryExpression><![CDATA[$F{quarter}]]></categoryExpression>
+						<valueExpression><![CDATA[$F{sales}]]></valueExpression>
+					</categorySeries>
+				</categoryDataset>
+				<barPlot><plot/><categoryAxisLabelExpression><![CDATA["Quarter"]]></categoryAxisLabelExpression><valueAxisLabelExpression><![CDATA["Sales"]]></valueAxisLabelExpression></barPlot>
+			</barChart>
+			<pieChart>
+				<chart evaluationTime="Report" theme="aegean">
+					<reportElement x="310" y="250" width="225" height="230"/>
+					<chartTitle><titleExpression><![CDATA["Pie, aegean"]]></titleExpression></chartTitle>
+					<chartLegend/>
+				</chart>
+				<pieDataset>
+					<dataset incrementType="Group" incrementGroup="region"/>
+					<keyExpression><![CDATA[$F{region}]]></keyExpression>
+					<valueExpression><![CDATA[$V{region_total}]]></valueExpression>
+				</pieDataset>
+				<piePlot><plot/></piePlot>
+			</pieChart>
+			<barChart>
+				<chart evaluationTime="Report" theme="ferro.blue">
+					<reportElement x="0" y="500" width="300" height="230"/>
+					<chartTitle><titleExpression><![CDATA["Bars, ferro.blue (XML)"]]></titleExpression></chartTitle>
+					<chartSubtitle><subtitleExpression><![CDATA["Sales by quarter"]]></subtitleExpression></chartSubtitle>
+					<chartLegend/>
+				</chart>
+				<categoryDataset>
+					<categorySeries>
+						<seriesExpression><![CDATA[$F{region}]]></seriesExpression>
+						<categoryExpression><![CDATA[$F{quarter}]]></categoryExpression>
+						<valueExpression><![CDATA[$F{sales}]]></valueExpression>
+					</categorySeries>
+				</categoryDataset>
+				<barPlot><plot/><categoryAxisLabelExpression><![CDATA["Quarter"]]></categoryAxisLabelExpression><valueAxisLabelExpression><![CDATA["Sales"]]></valueAxisLabelExpression></barPlot>
+			</barChart>
+			<pieChart>
+				<chart evaluationTime="Report" theme="ferro.blue">
+					<reportElement x="310" y="500" width="225" height="230"/>
+					<chartTitle><titleExpression><![CDATA["Pie, ferro.blue (XML)"]]></titleExpression></chartTitle>
+					<chartLegend/>
+				</chart>
+				<pieDataset>
+					<dataset incrementType="Group" incrementGroup="region"/>
+					<keyExpression><![CDATA[$F{region}]]></keyExpression>
+					<valueExpression><![CDATA[$V{region_total}]]></valueExpression>
+				</pieDataset>
+				<piePlot><plot/></piePlot>
+			</pieChart>
+		</band>
+	</summary>
+</jasperReport>

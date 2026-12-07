@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<jasperReport xmlns="http://jasperreports.sourceforge.net/jasperreports" name="Summary" pageWidth="842" pageHeight="595" orientation="Landscape" whenNoDataType="AllSectionsNoDetail" columnWidth="762" leftMargin="40" rightMargin="40" topMargin="40" bottomMargin="40">
+	<style name="Base" isDefault="true" fontName="DejaVu Sans" fontSize="12"/>
+	<parameter name="Chapters" class="java.lang.Integer"/>
+	<parameter name="LastChapter" class="java.lang.String"/>
+	<title>
+		<band height="120">
+			<staticText>
+				<reportElement x="0" y="0" width="762" height="36"/>
+				<box><bottomPen lineWidth="1.0"/></box>
+				<textElement><font size="22"/></textElement>
+				<text><![CDATA[Summary (a landscape part)]]></text>
+			</staticText>
+			<textField>
+				<reportElement x="0" y="50" width="762" height="20"/>
+				<textFieldExpression><![CDATA[$P{Chapters} + " chapters, the last one: " + $P{LastChapter}]]></textFieldExpression>
+			</textField>
+			<textField evaluationTime="Master">
+				<reportElement x="0" y="80" width="762" height="20"/>
+				<textFieldExpression><![CDATA["Page " + $V{MASTER_CURRENT_PAGE} + " of " + $V{MASTER_TOTAL_PAGES}]]></textFieldExpression>
+			</textField>
+		</band>
+	</title>
+</jasperReport>

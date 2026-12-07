@@ -801,6 +801,9 @@ pub struct PdfStream<W: std::io::Write> {
     options: PdfOptions,
     page_width: f32,
     page_height: f32,
+    /// The width and height of the pages that are not the document's size (by number), as
+    /// their [`crate::print::PAGE_SIZE`] item gives them.
+    sizes: BTreeMap<usize, (f32, f32)>,
     faces: BTreeMap<FaceId, FaceUse>,
     /// The standard fonts used (index into `standard::STANDARD`).
     standard: std::collections::BTreeSet<u8>,
@@ -871,6 +874,7 @@ impl<W: std::io::Write> PdfStream<W> {
             options,
             page_width,
             page_height,
+            sizes: BTreeMap::new(),
             faces: BTreeMap::new(),
             standard: Default::default(),
             fields: BTreeMap::new(),
@@ -1169,6 +1173,11 @@ impl<W: std::io::Write> PdfStream<W> {
         Ok(())
     }
 
+    /// The width and height of page `number` (from 0).
+    fn size(&self, number: usize) -> (f32, f32) {
+        self.sizes.get(&number).copied().unwrap_or((self.page_width, self.page_height))
+    }
+
     /// The content stream that draws `items`.
     /// The content stream of `items`, and with tagging the pieces of content in it, in the
     /// order of their marked-content numbers.
@@ -1177,7 +1186,7 @@ impl<W: std::io::Write> PdfStream<W> {
         let tagged = self.tags.is_some();
         let mut flat = Vec::with_capacity(items.len());
         flatten(items, tagged, &mut flat);
-        let ph = self.page_height;
+        let ph = self.size(page).1;
         let mut c = Content::new();
         let [dx, dy] = self.options.page_offsets[page % 2];
         if dx != 0.0 || dy != 0.0 {
@@ -1198,6 +1207,7 @@ impl<W: std::io::Write> PdfStream<W> {
                     self.pending_fields.push(Widget::of(info, ph, self.options.page_offsets[page % 2]));
                     continue;
                 }
+                Draw::Link(info) if crate::print::is_page_size(info) => continue,
                 Draw::Link(info) => {
                     let [ox, oy] = self.options.page_offsets[page % 2];
                     let top = ph - info.y - oy;
@@ -1558,6 +1568,9 @@ impl<W: std::io::Write> PdfStream<W> {
 
     /// Adds the next page.
     pub fn page(&mut self, items: &[PrintItem], fonts: &FontSet) -> Result<()> {
+        if let Some(size) = crate::print::page_size(items) {
+            self.sizes.insert(self.pages.len(), size);
+        }
         let (raw, nodes, numbered) = self.draw(items, fonts, self.pages.len())?;
         let id = self.content_stream(&raw)?;
         let number = self.pages.len();
@@ -1840,11 +1853,12 @@ impl<W: std::io::Write> PdfStream<W> {
                         a.pair(Name(b"Dest"), Str(name.as_bytes()));
                     }
                     LinkTarget::Page(p) => {
-                        let page = page_ids.get(*p as usize - 1).or(page_ids.last()).copied();
+                        let number = (*p as usize - 1).min(page_ids.len().saturating_sub(1));
+                        let page = page_ids.get(number).copied();
                         if let Some(page) = page {
                             a.insert(Name(b"Dest")).start::<pdf_writer::writers::Destination>().page(page).xyz(
                                 0.0,
-                                self.page_height,
+                                self.size(number).1,
                                 None,
                             );
                         }
@@ -2334,7 +2348,8 @@ impl<W: std::io::Write> PdfStream<W> {
             let page_id = page_ids[number];
             let mut chunk = Chunk::new();
             let mut p = chunk.page(page_id);
-            p.parent(tree_id).media_box(Rect::new(0.0, 0.0, self.page_width, self.page_height));
+            let (width, height) = self.size(number);
+            p.parent(tree_id).media_box(Rect::new(0.0, 0.0, width, height));
             if let Some((_, Some(_))) = tagged {
                 p.struct_parents(number as i32).tab_order(pdf_writer::types::TabOrder::StructureOrder);
             }

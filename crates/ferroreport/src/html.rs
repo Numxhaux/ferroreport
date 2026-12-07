@@ -179,6 +179,9 @@ impl Pages {
     /// An anchor where the element is, and a link over it.
     fn link(&mut self, link: &crate::print::LinkInfo) {
         use crate::print::LinkTarget;
+        if crate::print::is_page_size(link) {
+            return;
+        }
         let rect = format!("x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\"", n(link.x), n(link.y), n(link.w), n(link.h));
         if let Some(name) = &link.anchor {
             let _ = writeln!(self.links, "<rect id=\"{}\" {rect} fill=\"none\"/>", anchor_id(name));

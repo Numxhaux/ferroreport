@@ -133,7 +133,9 @@ pub(crate) fn excel_name(anchor: &str) -> String {
 pub(crate) fn links(items: &[PrintItem], out: &mut Vec<std::sync::Arc<crate::print::LinkInfo>>) {
     for item in items {
         match item {
-            PrintItem::Link(l) => out.push(l.clone()),
+            PrintItem::Link(l) if !crate::print::is_page_size(l) && (l.target.is_some() || l.anchor.is_some()) => {
+                out.push(l.clone())
+            }
             PrintItem::Group(inner) | PrintItem::Paragraphs(_, inner) => links(inner, out),
             _ => {}
         }

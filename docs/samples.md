@@ -5,12 +5,12 @@ the same rows and parameters and compared page by page. Made by `tools/samples.p
 
 | Result | Templates | Meaning |
 |---|---|---|
-| same | 43 | every page is the same picture |
-| differs | 40 | both engines render it, the pictures differ |
+| same | 45 | every page is the same picture |
+| differs | 38 | both engines render it, the pictures differ |
 | not rendered | 5 | ferroreport refuses the template or fails on it |
 | no reference | 52 | JasperReports cannot render it from rows alone (it needs the sample's Java classes, a database connection inside the report, or other files), so there is nothing to compare with |
 
-**43 of the 88 templates that can be compared come out the same.** JasperReports runs with the
+**45 of the 88 templates that can be compared come out the same.** JasperReports runs with the
 Java runtime's logical fonts (SansSerif, Serif, Monospaced) on DejaVu, as on a stock Linux server (`tools/oracle/fonts.conf`):
 text that names no font is laid out with them and written in PDF's built-in Helvetica, Times or Courier, by both engines.
 
@@ -31,7 +31,7 @@ write, which is what `fixtures/` holds (all pixel-identical). Use `ferroreport d
 | `batchexport/reports/Report1.jrxml` | same | 2/2 |  |
 | `batchexport/reports/Report2.jrxml` | same | 2/2 |  |
 | `batchexport/reports/Report3.jrxml` | same | 2/2 |  |
-| `book/reports/BookReport.jrxml` | differs | 1/1 | worst page differs in 99.3% of its ink |
+| `book/reports/BookReport.jrxml` | same | 1/1 |  |
 | `book/reports/OrdersReport.jrxml` | same | 1/1 |  |
 | `book/reports/PieChartReport.jrxml` | no reference |  | JasperReports draws nothing for it without the sample's own program; ferroreport renders it |
 | `book/reports/TOCPart.jrxml` | same | 1/1 |  |
@@ -142,7 +142,7 @@ write, which is what `fixtures/` holds (all pixel-identical). Use `ferroreport d
 | `subreport/reports/MasterReport.jrxml` | same | 1/1 |  |
 | `subreport/reports/ProductReport.jrxml` | same | 1/1 |  |
 | `table/reports/TableReport.jrxml` | same | 1/1 |  |
-| `tableofcontents/reports/TableOfContentsReport.jrxml` | differs | 1/2 | worst page differs in 100.0% of its ink: a different number of pages |
+| `tableofcontents/reports/TableOfContentsReport.jrxml` | same | 2/2 |  |
 | `tableofcontents/reports/TablePart.jrxml` | same | 27/27 |  |
 | `tableofcontents/reports/TocPart.jrxml` | same | 1/1 |  |
 | `tabular/reports/TabularReport.jrxml` | same | 2/2 |  |

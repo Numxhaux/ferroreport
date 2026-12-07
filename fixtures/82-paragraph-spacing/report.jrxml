@@ -1,0 +1,172 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<jasperReport xmlns="http://jasperreports.sourceforge.net/jasperreports" name="paragraph-spacing" pageWidth="595" pageHeight="842" columnWidth="555" leftMargin="20" rightMargin="20" topMargin="20" bottomMargin="20">
+	<!-- Paragraph spacing (<paragraph spacingBefore spacingAfter>). JasperReports 6.20.6 and 7.1.1
+	     add the space before once, above the first line of the text (not before each paragraph),
+	     and use the space after nowhere in the PDF: plain text top, middle and bottom aligned,
+	     left, centered, right and justified, stretching and cut, with line spacing, from a style
+	     and a style it inherits from, styled and HTML markup, tab stops and indents, rotated
+	     text, a conditional style that changes only the spacing, and the style properties
+	     net.sf.jasperreports.style.paragraph.spacingBefore and spacingAfter, fixed and from an
+	     expression. -->
+	<style name="Base" isDefault="true" fontName="DejaVu Sans" fontSize="9">
+		<box padding="3"><pen lineWidth="0.5" lineColor="#808080"/></box>
+	</style>
+	<style name="Spaced" style="Base">
+		<paragraph spacingBefore="10" spacingAfter="6"/>
+	</style>
+	<style name="MoreSpaced" style="Spaced">
+		<paragraph spacingBefore="20"/>
+	</style>
+	<style name="EvenRows" style="Base">
+		<conditionalStyle>
+			<conditionExpression><![CDATA[$V{REPORT_COUNT} % 2 == 0]]></conditionExpression>
+			<style>
+				<paragraph spacingBefore="12"/>
+			</style>
+		</conditionalStyle>
+	</style>
+	<field name="name" class="java.lang.String"/>
+	<field name="note" class="java.lang.String"/>
+	<title>
+		<band height="540">
+			<textField isStretchWithOverflow="true">
+				<reportElement x="0" y="0" width="175" height="40"/>
+				<textElement>
+					<paragraph spacingBefore="12" spacingAfter="8"/>
+				</textElement>
+				<textFieldExpression><![CDATA["Top and left, stretching: twelve points before the first line.\nA second paragraph.\nA third paragraph, long enough to wrap in the box."]]></textFieldExpression>
+			</textField>
+			<textField>
+				<reportElement x="190" y="0" width="175" height="110"/>
+				<textElement textAlignment="Center" verticalAlignment="Middle">
+					<paragraph spacingBefore="12" spacingAfter="8"/>
+				</textElement>
+				<textFieldExpression><![CDATA["Middle and centered.\nA second paragraph.\nA third paragraph, long enough to wrap in the box."]]></textFieldExpression>
+			</textField>
+			<textField>
+				<reportElement x="380" y="0" width="175" height="110"/>
+				<textElement textAlignment="Right" verticalAlignment="Bottom">
+					<paragraph spacingBefore="12" spacingAfter="8"/>
+				</textElement>
+				<textFieldExpression><![CDATA["Bottom and right.\nA second paragraph.\nA third paragraph, long enough to wrap in the box."]]></textFieldExpression>
+			</textField>
+			<textField isStretchWithOverflow="true">
+				<reportElement positionType="Float" x="0" y="120" width="175" height="30"/>
+				<textElement textAlignment="Justified">
+					<paragraph lineSpacing="1_1_2" spacingBefore="10" spacingAfter="10"/>
+				</textElement>
+				<textFieldExpression><![CDATA["Justified with one and a half spacing, the lines spread over the whole width of the box.\nA second paragraph, justified as well over its lines."]]></textFieldExpression>
+			</textField>
+			<textField>
+				<reportElement positionType="Float" x="190" y="120" width="175" height="90"/>
+				<textElement verticalAlignment="Middle">
+					<paragraph lineSpacing="Fixed" lineSpacingSize="14" spacingBefore="6"/>
+				</textElement>
+				<textFieldExpression><![CDATA["Fixed spacing of 14 points, middle aligned.\nSix points before.\nThird."]]></textFieldExpression>
+			</textField>
+			<textField isStretchWithOverflow="true">
+				<reportElement style="Spaced" positionType="Float" x="380" y="120" width="175" height="30"/>
+				<textElement>
+					<paragraph lineSpacing="Proportional" lineSpacingSize="1.3"/>
+				</textElement>
+				<textFieldExpression><![CDATA["From the style Spaced: ten before, six after, with proportional spacing.\nSecond paragraph."]]></textFieldExpression>
+			</textField>
+			<textField isStretchWithOverflow="true">
+				<reportElement style="MoreSpaced" positionType="Float" x="380" y="190" width="175" height="20"/>
+				<textElement/>
+				<textFieldExpression><![CDATA["MoreSpaced inherits from Spaced: twenty before."]]></textFieldExpression>
+			</textField>
+			<textField>
+				<reportElement positionType="Float" x="0" y="230" width="175" height="100"/>
+				<textElement verticalAlignment="Middle" markup="styled">
+					<paragraph spacingBefore="9"/>
+				</textElement>
+				<textFieldExpression><![CDATA["<style size=\"14\" isBold=\"true\">Styled</style> text in two sizes,\n<style size=\"7\">small</style> and <style size=\"12\">larger</style>, nine points before."]]></textFieldExpression>
+			</textField>
+			<textField>
+				<reportElement positionType="Float" x="190" y="230" width="175" height="100"/>
+				<textElement verticalAlignment="Bottom" markup="html">
+					<paragraph spacingBefore="7" spacingAfter="20"/>
+				</textElement>
+				<textFieldExpression><![CDATA["<p>HTML paragraphs, bottom aligned.</p><p>Seven points before the first, none before the others.</p>A line<br/>break."]]></textFieldExpression>
+			</textField>
+			<textField isStretchWithOverflow="true">
+				<reportElement positionType="Float" x="380" y="230" width="175" height="40"/>
+				<textElement>
+					<paragraph firstLineIndent="15" leftIndent="5" spacingBefore="11">
+						<tabStop position="90" alignment="Right"/>
+					</paragraph>
+				</textElement>
+				<textFieldExpression><![CDATA["Tab stops and indents, eleven before:\nPens\t12.50\nPaper\t4.75\nA paragraph long enough to wrap after its first line indent."]]></textFieldExpression>
+			</textField>
+			<textField>
+				<reportElement positionType="Float" x="0" y="350" width="60" height="150"/>
+				<textElement rotation="Left">
+					<paragraph spacingBefore="10"/>
+				</textElement>
+				<textFieldExpression><![CDATA["Rotated left, ten points before.\nSecond line."]]></textFieldExpression>
+			</textField>
+			<textField>
+				<reportElement positionType="Float" x="70" y="350" width="60" height="150"/>
+				<textElement textAlignment="Right" verticalAlignment="Middle" rotation="Right">
+					<paragraph spacingBefore="10"/>
+				</textElement>
+				<textFieldExpression><![CDATA["Rotated right and middle.\nSecond line."]]></textFieldExpression>
+			</textField>
+			<textField>
+				<reportElement positionType="Float" x="140" y="350" width="120" height="60"/>
+				<textElement rotation="UpsideDown">
+					<paragraph spacingBefore="10"/>
+				</textElement>
+				<textFieldExpression><![CDATA["Upside down, ten points before.\nSecond line."]]></textFieldExpression>
+			</textField>
+			<textField>
+				<reportElement positionType="Float" x="270" y="350" width="140" height="42"/>
+				<textElement>
+					<paragraph spacingBefore="14"/>
+				</textElement>
+				<textFieldExpression><![CDATA["Cut: with fourteen points before, only two of the three lines fit.\nThird line."]]></textFieldExpression>
+			</textField>
+			<textField>
+				<reportElement positionType="Float" x="420" y="350" width="135" height="60">
+					<property name="net.sf.jasperreports.style.paragraph.spacingBefore" value="16"/>
+					<property name="net.sf.jasperreports.style.paragraph.spacingAfter" value="30"/>
+				</reportElement>
+				<textElement/>
+				<textFieldExpression><![CDATA["A fixed style property: sixteen points before.\nSecond line."]]></textFieldExpression>
+			</textField>
+			<staticText>
+				<reportElement positionType="Float" x="270" y="420" width="285" height="50"/>
+				<textElement textAlignment="Center">
+					<paragraph spacingBefore="5"/>
+				</textElement>
+				<text><![CDATA[Static text, five points before:
+each line break starts a paragraph, but only the first gets the space.]]></text>
+			</staticText>
+		</band>
+	</title>
+	<detail>
+		<band height="40">
+			<textField isStretchWithOverflow="true">
+				<reportElement style="EvenRows" x="0" y="0" width="175" height="40"/>
+				<textElement verticalAlignment="Middle"/>
+				<textFieldExpression><![CDATA[$F{name} + ": a conditional style gives even rows twelve points before."]]></textFieldExpression>
+			</textField>
+			<textField isStretchWithOverflow="true">
+				<reportElement x="190" y="0" width="175" height="20">
+					<propertyExpression name="net.sf.jasperreports.style.paragraph.spacingBefore"><![CDATA[$V{REPORT_COUNT} == 3 ? null : String.valueOf($V{REPORT_COUNT} * 4)]]></propertyExpression>
+					<propertyExpression name="net.sf.jasperreports.style.paragraph.spacingAfter"><![CDATA[$V{REPORT_COUNT} == 3 ? null : "25"]]></propertyExpression>
+				</reportElement>
+				<textElement/>
+				<textFieldExpression><![CDATA[$F{note}]]></textFieldExpression>
+			</textField>
+			<textField isStretchWithOverflow="true">
+				<reportElement x="380" y="0" width="175" height="20"/>
+				<textElement>
+					<paragraph spacingBefore="8"/>
+				</textElement>
+				<textFieldExpression><![CDATA[$F{name} + ": " + $F{note}]]></textFieldExpression>
+			</textField>
+		</band>
+	</detail>
+</jasperReport>

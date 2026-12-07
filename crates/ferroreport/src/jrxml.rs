@@ -160,7 +160,7 @@ fn attr<'a>(node: &'a Node, names: &[&str]) -> Option<&'a str> {
     names.iter().find_map(|n| node.attr(n))
 }
 
-fn parse_color(v: &str) -> Option<Color> {
+pub(crate) fn parse_color(v: &str) -> Option<Color> {
     let v = v.trim();
     if let Some(hex) = v.strip_prefix('#') {
         // Only hexadecimal digits make a color (and anything else could not be sliced by bytes).
@@ -271,6 +271,8 @@ struct StyleProps {
     right_indent: Option<i32>,
     tab_stop_width: Option<i32>,
     tab_stops: Option<Vec<crate::paragraph::TabStop>>,
+    spacing_before: Option<i32>,
+    spacing_after: Option<i32>,
     pattern: Option<String>,
     blank_when_null: Option<bool>,
     radius: Option<f32>,
@@ -369,6 +371,8 @@ impl StyleProps {
             right_indent,
             tab_stop_width,
             tab_stops,
+            spacing_before,
+            spacing_after,
             pattern,
             blank_when_null,
             radius,
@@ -391,8 +395,7 @@ impl StyleProps {
     /// by their exact names, numbers as `Integer.valueOf` or `Float.valueOf` take them. A value
     /// JasperReports would not take changes nothing. `hAlign` and `vAlign`, which set both the
     /// text and the image alignment, are read in JRXML 6 (`v6`) only: 7 dropped them.
-    /// `fill`, `pdfEncoding`, `isPdfEmbedded`, `paragraph.spacingBefore` and
-    /// `paragraph.spacingAfter` change nothing in ferroreport's output.
+    /// `fill`, `pdfEncoding` and `isPdfEmbedded` change nothing in ferroreport's output.
     fn style_property(&mut self, name: &str, value: &str, v6: bool) {
         let halign = |v: &str| match v {
             "Left" => Some(HAlign::Left),
@@ -493,6 +496,8 @@ impl StyleProps {
             "paragraph.firstLineIndent" => set(&mut self.first_line_indent, property_int(value)),
             "paragraph.leftIndent" => set(&mut self.left_indent, property_int(value)),
             "paragraph.rightIndent" => set(&mut self.right_indent, property_int(value)),
+            "paragraph.spacingBefore" => set(&mut self.spacing_before, property_int(value)),
+            "paragraph.spacingAfter" => set(&mut self.spacing_after, property_int(value)),
             _ => {}
         }
     }
@@ -508,7 +513,10 @@ impl StyleProps {
             let Some(name) = name.strip_prefix(STYLE_PROPERTY_PREFIX) else { continue };
             match name {
                 "paragraph.tabStopWidth" => tab_stop_width = true,
-                "paragraph.spacingAfter" => spacing_after = Some(value),
+                "paragraph.spacingAfter" => {
+                    spacing_after = Some(value);
+                    out.style_property(name, value, v6);
+                }
                 _ => out.style_property(name, value, v6),
             }
         }
@@ -526,7 +534,8 @@ impl StyleProps {
     }
 
     /// The parts of the properties that style properties set over without replacing them all:
-    /// the box, the pen of a graphic element and the line spacing (as JSON).
+    /// the box, the pen of a graphic element, the line spacing and the paragraph settings (as
+    /// JSON).
     fn layered_json(&self) -> serde_json::Value {
         let pen = |p: &PenProps| {
             serde_json::json!([
@@ -535,13 +544,18 @@ impl StyleProps {
                 p.style.map(|s| format!("{s:?}"))
             ])
         };
-        serde_json::json!({
+        let mut out = serde_json::json!({
             "padding": self.padding,
             "pens": self.box_pens.iter().map(pen).collect::<Vec<_>>(),
             "pen": pen(&self.graphic_pen),
             "lineSpacing": self.line_spacing,
             "lineSpacingSize": self.line_spacing_size,
-        })
+        });
+        let paragraph = self.paragraph();
+        if !paragraph.is_default() {
+            out["paragraph"] = paragraph.to_json();
+        }
+        out
     }
 
     /// The properties [`Self::layered_json`] wrote.
@@ -559,6 +573,15 @@ impl StyleProps {
         out.graphic_pen = pen(&v["pen"]);
         out.line_spacing = v["lineSpacing"].as_str().map(str::to_string);
         out.line_spacing_size = v["lineSpacingSize"].as_f64().map(|s| s as f32);
+        if let Some(p) = v.get("paragraph").and_then(crate::paragraph::Paragraph::from_json) {
+            out.first_line_indent = Some(p.first_line_indent);
+            out.left_indent = Some(p.left_indent);
+            out.right_indent = Some(p.right_indent);
+            out.tab_stop_width = Some(p.tab_stop_width);
+            out.tab_stops = Some(p.tab_stops);
+            out.spacing_before = Some(p.spacing_before);
+            out.spacing_after = Some(p.spacing_after);
+        }
         out
     }
 
@@ -637,6 +660,8 @@ impl StyleProps {
         self.left_indent = int("leftIndent").or(self.left_indent);
         self.right_indent = int("rightIndent").or(self.right_indent);
         self.tab_stop_width = int("tabStopWidth").or(self.tab_stop_width);
+        self.spacing_before = int("spacingBefore").or(self.spacing_before);
+        self.spacing_after = int("spacingAfter").or(self.spacing_after);
         let stops: Vec<crate::paragraph::TabStop> = p
             .children_named("tabStop")
             .filter_map(|t| {
@@ -654,7 +679,7 @@ impl StyleProps {
         }
     }
 
-    /// The paragraph settings that change how a text is laid out across its width.
+    /// The paragraph settings ferroreport keeps outside the model (see [`crate::paragraph`]).
     fn paragraph(&self) -> crate::paragraph::Paragraph {
         let d = crate::paragraph::Paragraph::default();
         crate::paragraph::Paragraph {
@@ -663,6 +688,8 @@ impl StyleProps {
             right_indent: self.right_indent.unwrap_or(d.right_indent),
             tab_stop_width: self.tab_stop_width.filter(|w| *w > 0).unwrap_or(d.tab_stop_width),
             tab_stops: self.tab_stops.clone().unwrap_or_default(),
+            spacing_before: self.spacing_before.unwrap_or(d.spacing_before),
+            spacing_after: self.spacing_after.unwrap_or(d.spacing_after),
         }
     }
 
@@ -828,8 +855,6 @@ pub(crate) fn apply_style_properties(
     let pen = (p.forecolor.is_some() || p.graphic_pen.is_set()).then(|| merged.graphic_pen.resolve(1.0, forecolor));
     match &mut el.kind {
         ElementKind::Text(te) => {
-            let fingerprint = crate::paragraph::fingerprint(te);
-            let paragraph = fonts.paragraph(te);
             let font = &mut te.style.font;
             if let Some(v) = &p.font_name {
                 font.name = v.clone();
@@ -868,17 +893,13 @@ pub(crate) fn apply_style_properties(
                 te.boxed = b;
             }
             // The paragraph settings are found by the text element's fingerprint, which the
-            // changes above may have changed.
-            if p.first_line_indent.is_some() || p.left_indent.is_some() || p.right_indent.is_some() || p.tab_stop_width.is_some()
-            {
-                let mut par = paragraph.map(|a| (*a).clone()).unwrap_or_default();
-                par.first_line_indent = p.first_line_indent.unwrap_or(par.first_line_indent);
-                par.left_indent = p.left_indent.unwrap_or(par.left_indent);
-                par.right_indent = p.right_indent.unwrap_or(par.right_indent);
-                par.tab_stop_width = p.tab_stop_width.filter(|w| *w > 0).unwrap_or(par.tab_stop_width);
-                fonts.set_paragraph(te, std::sync::Arc::new(par));
-            } else if let Some(par) = paragraph.filter(|_| crate::paragraph::fingerprint(te) != fingerprint) {
-                fonts.set_paragraph(te, par);
+            // changes above may have changed. They are those of the variant as the template
+            // styles it (kept with what the properties set over) under the properties, set
+            // again each time: the element filled before with other values left its own under
+            // the same fingerprint.
+            let par = merged.paragraph();
+            if !par.is_default() || fonts.restyled_paragraph(te) {
+                fonts.restyle_paragraph(te, std::sync::Arc::new(par));
             }
         }
         ElementKind::Frame { boxed: b, .. } => {
@@ -946,9 +967,21 @@ struct Parser {
     /// How charts are drawn (`net.sf.jasperreports.chart.render.type`), from the report's
     /// properties or a `jasperreports.properties` among the resources.
     chart_render_type: Option<String>,
+    /// The chart theme of charts that name none (`net.sf.jasperreports.chart.theme`), from the
+    /// report's properties or a `jasperreports.properties` among the resources.
+    chart_theme: Option<String>,
+    /// The XML chart themes the resources' `jasperreports_extension.properties` register: name,
+    /// and the file's content (or why it could not be read).
+    xml_themes: Vec<(String, std::result::Result<Vec<u8>, String>)>,
+    /// Chart themes already looked up, by name (`None`: drawn without a theme).
+    themes: HashMap<String, Option<std::sync::Arc<crate::chart::theme::Theme>>>,
     /// Paragraph settings of the text elements that have any, by fingerprint (see
     /// [`crate::paragraph`]).
     paragraphs: Vec<(u64, crate::paragraph::Paragraph)>,
+    /// Paragraph settings of the conditional-style variants of text elements whose variants
+    /// differ in them, by fingerprint and variant: variants that differ in nothing else have
+    /// one fingerprint, so the filler takes the settings of the variant it picks from here.
+    variant_paragraphs: Vec<(u64, usize, crate::paragraph::Paragraph)>,
     /// The application's own classes that parameters, fields and variables are declared with
     /// (simple names): their static fields are taken as enum constants, see [`enum_constants`].
     own_classes: Vec<String>,
@@ -1000,6 +1033,52 @@ fn java_property(text: &str, key: &str) -> Option<String> {
         let at = l.find(['=', ':']).unwrap_or(l.len());
         (l[..at].trim() == key).then(|| l.get(at + 1..).unwrap_or("").trim().to_string())
     })
+}
+
+/// What a loader returns for [`EVERY_EXTENSION_PROPERTIES`]: every
+/// `jasperreports_extension.properties` among the resources (as a Java class path has one in
+/// each folder and jar), joined with [`EXTENSION_SEPARATOR`]. A loader that does not know the
+/// name returns `None`, and the one at the resources' root is read instead.
+pub(crate) const EVERY_EXTENSION_PROPERTIES: &str = "\0every jasperreports_extension.properties";
+pub(crate) const EXTENSION_SEPARATOR: &[u8] = b"\n\0\n";
+
+/// The XML chart themes the resources register (`net.sf.jasperreports.xml.chart.theme.<name>`
+/// in a `jasperreports_extension.properties`), each read from the location it is given; the
+/// first registration of a name wins, as JasperReports takes the first theme of that name.
+fn xml_chart_themes(load: Loader) -> Vec<(String, std::result::Result<Vec<u8>, String>)> {
+    let every = load(EVERY_EXTENSION_PROPERTIES).or_else(|| load(crate::fonts::EXTENSION_PROPERTIES)).unwrap_or_default();
+    let mut out: Vec<(String, std::result::Result<Vec<u8>, String>)> = Vec::new();
+    for chunk in split_bytes(&every, EXTENSION_SEPARATOR) {
+        if !chunk.windows(b".xml.chart.theme.".len()).any(|w| w == b".xml.chart.theme.") {
+            continue;
+        }
+        for (name, location) in crate::chart::theme::registered(chunk) {
+            if out.iter().any(|(n, _)| *n == name) {
+                continue;
+            }
+            let content = load(&location).ok_or_else(|| format!("`{location}` not found"));
+            out.push((name, content));
+        }
+    }
+    out
+}
+
+/// `bytes` cut at every `sep`.
+fn split_bytes<'a>(bytes: &'a [u8], sep: &[u8]) -> Vec<&'a [u8]> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+    while i + sep.len() <= bytes.len() {
+        if &bytes[i..i + sep.len()] == sep {
+            out.push(&bytes[start..i]);
+            i += sep.len();
+            start = i;
+        } else {
+            i += 1;
+        }
+    }
+    out.push(&bytes[start..]);
+    out
 }
 
 /// Most conditional styles one element may combine (variants are precomputed per subset).
@@ -1087,7 +1166,11 @@ impl Parser {
                 })
                 .collect(),
             chart_render_type: None,
+            chart_theme: None,
+            xml_themes: Vec::new(),
+            themes: HashMap::new(),
             paragraphs: Vec::new(),
+            variant_paragraphs: Vec::new(),
             own_classes: own_classes(root),
         };
         const RENDER_TYPE: &str = "net.sf.jasperreports.chart.render.type";
@@ -1095,6 +1178,14 @@ impl Parser {
             parser.report_properties.iter().find(|(k, _)| k == RENDER_TYPE).map(|(_, v)| v.clone()).or_else(|| {
                 load("jasperreports.properties").and_then(|b| java_property(&String::from_utf8_lossy(&b), RENDER_TYPE))
             });
+        const THEME: &str = "net.sf.jasperreports.chart.theme";
+        parser.chart_theme = parser
+            .report_properties
+            .iter()
+            .find(|(k, _)| k == THEME)
+            .map(|(_, v)| v.trim().to_string())
+            .or_else(|| load("jasperreports.properties").and_then(|b| java_property(&String::from_utf8_lossy(&b), THEME)));
+        parser.xml_themes = xml_chart_themes(load);
         for (name, cond, props) in raw_conditionals {
             if let Some(e) = parser.expr(&cond)? {
                 parser.conditionals.entry(name).or_default().push((e, props));
@@ -1278,10 +1369,28 @@ impl Parser {
         };
 
         let mut report = report;
+        // A part evaluated when a group ends must name one of the report's groups, as
+        // JasperReports checks when it compiles the report.
+        for band in report.groups.iter().flat_map(|g| g.header.iter().chain(&g.footer)).chain(&report.detail) {
+            for key in band.elements.iter().filter_map(|e| e.key.as_deref()?.strip_prefix(PART)) {
+                let settings: serde_json::Value = serde_json::from_str(key).unwrap_or_default();
+                if settings["time"] == "Group" {
+                    let group = settings["group"].as_str().unwrap_or_default();
+                    if !report.groups.iter().any(|g| g.name == group) {
+                        return Err(Error::template(format!(
+                            "a part evaluated at Group time names no group of the report (evaluationGroup=\"{group}\")"
+                        )));
+                    }
+                }
+            }
+        }
         // Paragraph settings have no place in the model in 1.x: they go in a hidden parameter.
-        if !self.paragraphs.is_empty() {
-            let table: serde_json::Map<String, serde_json::Value> =
+        if !self.paragraphs.is_empty() || !self.variant_paragraphs.is_empty() {
+            let mut table: serde_json::Map<String, serde_json::Value> =
                 self.paragraphs.iter().map(|(key, p)| (format!("{key:016x}"), p.to_json())).collect();
+            for (key, variant, p) in &self.variant_paragraphs {
+                table.insert(format!("{key:016x}/{variant}"), p.to_json());
+            }
             report.parameters.push(Parameter {
                 name: crate::text::PARAGRAPHS.to_string(),
                 class: JavaType::Object,
@@ -1968,6 +2077,9 @@ fn table_node(n: &Node) -> Option<&Node> {
 
 /// The component called `name` inside a component element (JRXML 6 `<jr:name>` or JRXML 7
 /// `<component kind="name">`).
+/// The parameters and return values of a subreport or a subreport part.
+type SubreportInputs = (Vec<(String, Expr)>, Vec<ReturnValue>);
+
 fn component_node<'a>(n: &'a Node, name: &str) -> Option<&'a Node> {
     n.children.iter().find(|c| c.name == name || (c.name == "component" && c.attr("kind") == Some(name)))
 }
@@ -2011,6 +2123,9 @@ impl Parser {
     /// section itself.
     fn section_bands(&mut self, section: Option<&Node>) -> Result<Vec<Band>> {
         let Some(section) = section else { return Ok(Vec::new()) };
+        if section.children.iter().any(|c| c.name == "part") {
+            return Ok(vec![self.parts(section)?]);
+        }
         let bands: Vec<&Node> = section.children_named("band").collect();
         if bands.is_empty() {
             if section.attr("height").is_some() {
@@ -2034,6 +2149,103 @@ impl Parser {
         })
     }
 
+    /// The parameters (JRXML 6: `<subreportParameter name><subreportParameterExpression>`;
+    /// JRXML 7: `<parameter name><expression>`) and return values of a subreport or of a
+    /// report book's subreport part.
+    fn subreport_inputs(&self, n: &Node) -> Result<SubreportInputs> {
+        let mut parameters = Vec::new();
+        for c in n.children.iter().filter(|c| c.name == "subreportParameter" || c.name == "parameter") {
+            let name = c.attr("name").unwrap_or_default().to_string();
+            if let Some(e) = self.child_expr(c, &["subreportParameterExpression", "expression"])? {
+                parameters.push((name, e));
+            }
+        }
+        let returns = n
+            .children
+            .iter()
+            .filter(|c| c.name == "returnValue")
+            .filter_map(|c| {
+                Some(ReturnValue {
+                    from: c.attr("subreportVariable").or(c.attr("fromVariable"))?.to_string(),
+                    to: c.attr("toVariable")?.to_string(),
+                    calculation: calculation(c.attr("calculation")),
+                })
+            })
+            .collect();
+        Ok((parameters, returns))
+    }
+
+    /// A section of a report book (`sectionType="Part"`): its `<part>`s, as [`PART`] reads them.
+    fn parts(&mut self, section: &Node) -> Result<Band> {
+        let mut elements = Vec::new();
+        for p in section.children_named("part") {
+            if let Some(e) = self.part(p)? {
+                elements.push(e);
+            }
+        }
+        Ok(Band { height: 0.0, split_type: SplitType::Stretch, print_when: None, elements })
+    }
+
+    fn part(&mut self, p: &Node) -> Result<Option<Element>> {
+        let Some(component) = component_node(p, "subreportPart") else {
+            let other = p
+                .children
+                .iter()
+                .find(|c| {
+                    !matches!(c.name.as_str(), "property" | "propertyExpression" | "printWhenExpression" | "partNameExpression")
+                })
+                .map(|c| c.attr("kind").unwrap_or(&c.name).to_string())
+                .unwrap_or_default();
+            self.warnings.push(format!("report part `{other}` is not supported (only subreport parts are): it is left out"));
+            return Ok(None);
+        };
+        let report_flag = |name: &str| self.report_properties.iter().any(|(k, v)| k == name && parse_bool(v));
+        let time = p.attr("evaluationTime").filter(|t| matches!(*t, "Report" | "Group")).unwrap_or("Now");
+        let bookmarks = p
+            .children_named("property")
+            .find(|c| c.attr("name") == Some("net.sf.jasperreports.bookmarks.data.source.parameter"))
+            .and_then(|c| c.attr("value"))
+            .map(str::trim)
+            .filter(|v| !v.is_empty());
+        let settings = serde_json::json!({
+            "time": time,
+            "group": p.attr("evaluationGroup"),
+            "bookmarks": bookmarks,
+            "collect": report_flag("net.sf.jasperreports.print.create.bookmarks"),
+            "collapse": report_flag("net.sf.jasperreports.print.collapse.missing.bookmark.levels"),
+        });
+        let (parameters, returns) = self.subreport_inputs(component)?;
+        Ok(Some(Element {
+            key: Some(format!("{PART}{settings}")),
+            x: 0.0,
+            y: 0.0,
+            width: 0.0,
+            height: 0.0,
+            position_type: PositionType::Fix,
+            stretch_type: StretchType::NoStretch,
+            mode: Mode::Transparent,
+            forecolor: Color::BLACK,
+            backcolor: Color::WHITE,
+            print_when: self.child_expr(p, &["printWhenExpression"])?,
+            remove_line_when_blank: false,
+            print_when_detail_overflows: false,
+            print_repeated_values: true,
+            print_in_first_whole_band: false,
+            print_when_group_changes: None,
+            conditional: None,
+            tag: None,
+            link: Some(Box::new(Hyperlink { anchor_name: self.child_expr(p, &["partNameExpression"])?, ..Hyperlink::default() })),
+            kind: ElementKind::Subreport(Box::new(SubreportElement {
+                expr: self.child_expr(component, &["subreportExpression", "expression"])?,
+                parameters,
+                parameters_map: self.child_expr(component, &["parametersMapExpression"])?,
+                data_source: None,
+                connection: false,
+                returns,
+            })),
+        }))
+    }
+
     fn chart(&mut self, n: &Node, tag: &str, font: FontSpec, boxed: BoxStyle) -> Result<crate::chart::ChartElement> {
         use crate::chart::*;
         let kind = ChartKind::from_tag(tag).expect("checked by the caller");
@@ -2055,6 +2267,16 @@ impl Parser {
         if chart.and_then(|c| c.attr("customizerClass")).is_some() {
             self.warnings.push("chart customizers (customizerClass) are ignored".into());
         }
+        // The chart's theme: its own, or the report's.
+        let theme_name = chart.and_then(|c| c.attr("theme")).map(str::to_string).or_else(|| self.chart_theme.clone());
+        let theme = theme_name.and_then(|name| self.chart_theme(&name));
+        // A font of the chart: the theme's settings (`pick`) over the chart's font, the
+        // template's own over those.
+        let themed_font =
+            |node: Option<&Node>, pick: fn(&crate::chart::theme::Theme) -> &crate::chart::theme::FontTheme| match &theme {
+                Some(t) => font_from(node, &t.font(pick(t), &font, &Default::default())),
+                None => font_from(node, &font),
+            };
 
         // Dataset.
         let ds_node = n.children.iter().find(|c| c.name.ends_with("Dataset"));
@@ -2199,6 +2421,21 @@ impl Parser {
             None => Ok(None),
         };
         self.chart_count += 1;
+        let edge = |v: Option<&str>| match v {
+            Some("Top") => Some(Edge::Top),
+            Some("Left") => Some(Edge::Left),
+            Some("Right") => Some(Edge::Right),
+            Some("Bottom") => Some(Edge::Bottom),
+            _ => None,
+        };
+        let title_position = match &theme {
+            Some(t) => edge(title.and_then(|t| t.attr("position"))).or(t.title.position).unwrap_or(Edge::Top),
+            None => Edge::Top,
+        };
+        let theme_paint_color = |p: Option<crate::chart::theme::Paint>| match p {
+            Some(crate::chart::theme::Paint::Color(c)) | Some(crate::chart::theme::Paint::Gradient(c, _)) => Some(c),
+            None => None,
+        };
         let settings = crate::chart::Settings {
             show_open_ticks: flag(plot_node, &["isShowOpenTicks", "showOpenTicks"], false),
             show_close_ticks: flag(plot_node, &["isShowCloseTicks", "showCloseTicks"], false),
@@ -2215,6 +2452,9 @@ impl Parser {
                 Some("circle") => crate::chart::MeterShape::Circle,
                 _ => crate::chart::MeterShape::Pie,
             },
+            theme_series: theme.as_ref().is_some_and(|t| !t.series_colors.is_empty()) && series_colors.is_empty(),
+            theme: theme.clone(),
+            title_position,
         };
         let element = ChartElement {
             dial,
@@ -2232,24 +2472,21 @@ impl Parser {
                 Some(t) => self.child_expr(t, &["titleExpression"])?,
                 None => None,
             },
-            title_font: font_from(title, &font),
-            title_color: color(title, "color").unwrap_or(Color::BLACK),
+            title_font: themed_font(title, |t| &t.title.font),
+            title_color: color(title, "color").or(theme.as_ref().and_then(|t| t.title.color)).unwrap_or(Color::BLACK),
             subtitle: match subtitle {
                 Some(t) => self.child_expr(t, &["subtitleExpression"])?,
                 None => None,
             },
-            subtitle_font: font_from(subtitle, &font),
-            subtitle_color: color(subtitle, "color").unwrap_or(Color::BLACK),
-            show_legend: flag(chart, &["isShowLegend", "showLegend"], true),
-            legend_font: font_from(legend, &font),
-            legend_color: color(legend, "textColor").unwrap_or(Color::BLACK),
-            legend_back: color(legend, "backgroundColor"),
-            legend_position: match legend.and_then(|l| l.attr("position")) {
-                Some("Top") => Edge::Top,
-                Some("Left") => Edge::Left,
-                Some("Right") => Edge::Right,
-                _ => Edge::Bottom,
-            },
+            subtitle_font: themed_font(subtitle, |t| &t.subtitle.font),
+            subtitle_color: color(subtitle, "color").or(theme.as_ref().and_then(|t| t.subtitle.color)).unwrap_or(Color::BLACK),
+            show_legend: flag(chart, &["isShowLegend", "showLegend"], theme.as_ref().and_then(|t| t.legend.show).unwrap_or(true)),
+            legend_font: themed_font(legend, |t| &t.legend.font),
+            legend_color: color(legend, "textColor").or(theme.as_ref().and_then(|t| t.legend.color)).unwrap_or(Color::BLACK),
+            legend_back: color(legend, "backgroundColor").or(theme_paint_color(theme.as_ref().and_then(|t| t.legend.background))),
+            legend_position: edge(legend.and_then(|l| l.attr("position")))
+                .or(theme.as_ref().and_then(|t| t.legend.position))
+                .unwrap_or(Edge::Bottom),
             font,
             evaluation_time,
             evaluation_group: chart.and_then(|c| c.attr("evaluationGroup")).map(str::to_string),
@@ -2272,7 +2509,13 @@ impl Parser {
             value_axis_label: label(self, &["valueAxisLabelExpression", "yAxisLabelExpression", "yaxisLabelExpression"])?,
             value_min: label(self, &["rangeAxisMinValueExpression"])?,
             value_max: label(self, &["rangeAxisMaxValueExpression"])?,
-            series_colors: series_colors.into_iter().map(|(_, c)| c).collect(),
+            // The theme's series colors, then JFreeChart's, when the template gives none.
+            series_colors: match &theme {
+                Some(t) if series_colors.is_empty() && !t.series_colors.is_empty() => {
+                    t.series_colors.iter().copied().chain(crate::chart::default_palette()).collect()
+                }
+                _ => series_colors.into_iter().map(|(_, c)| c).collect(),
+            },
             show_labels: flag(plot_node, &["isShowLabels", "showLabels"], true),
             show_lines: flag(plot_node, &["isShowLines", "showLines"], true),
             show_shapes: flag(plot_node, &["isShowShapes", "showShapes"], true),
@@ -2284,6 +2527,51 @@ impl Parser {
         };
         crate::chart::set_settings(&element, settings);
         Ok(element)
+    }
+
+    /// The chart theme `name` (a chart's `theme`, or the report's), `None` for the default one.
+    /// Says once per theme what is not drawn as JasperReports draws it.
+    fn chart_theme(&mut self, name: &str) -> Option<std::sync::Arc<crate::chart::theme::Theme>> {
+        use crate::chart::theme;
+        let name = name.trim();
+        if name.is_empty() || name == "default" {
+            return None;
+        }
+        if let Some(t) = self.themes.get(name) {
+            return t.clone();
+        }
+        let found = if let Some(t) = theme::built_in(name) {
+            if matches!(name, "eye.candy.sixties" | "aegean") {
+                self.warnings.push(format!(
+                    "chart theme `{name}`: meters and thermometers keep the default look (the theme's round dial meter is not drawn)"
+                ));
+            }
+            Some(std::sync::Arc::new(t))
+        } else if let Some((_, content)) = self.xml_themes.iter().find(|(n, _)| n == name) {
+            match content.as_ref().map_err(String::clone).and_then(|b| theme::parse_xml(name, &String::from_utf8_lossy(b))) {
+                Ok(t) => {
+                    let source = String::from_utf8_lossy(content.as_ref().map(Vec::as_slice).unwrap_or_default()).into_owned();
+                    let missing = theme::unsupported_xml(&source);
+                    if !missing.is_empty() {
+                        self.warnings.push(format!("chart theme `{name}`: its {} are not drawn", missing.join(", ")));
+                    }
+                    Some(std::sync::Arc::new(t))
+                }
+                Err(e) => {
+                    self.warnings
+                        .push(format!("chart theme `{name}` cannot be read ({e}): its charts are drawn with the default theme"));
+                    None
+                }
+            }
+        } else {
+            self.warnings.push(format!(
+                "chart theme `{name}` is not found (not one of {} nor an XML theme registered in a jasperreports_extension.properties): its charts are drawn with the default theme",
+                theme::BUILT_IN.join(", ")
+            ));
+            None
+        };
+        self.themes.insert(name.to_string(), found.clone());
+        found
     }
 
     /// The plot of a meter or thermometer (`<meterPlot>`, `<thermometerPlot>`).
@@ -2500,6 +2788,8 @@ impl Parser {
         let mut variants = Vec::new();
         // What the style property expressions set over, for each variant.
         let mut layered = Vec::new();
+        // The paragraph settings of each variant.
+        let mut paragraphs = Vec::new();
         if !conds.is_empty() {
             variants.reserve(1 << conds.len());
             for mask in 0..(1usize << conds.len()) {
@@ -2513,7 +2803,15 @@ impl Parser {
                 if !dynamic.is_empty() {
                     layered.push(props.layered_json());
                 }
+                paragraphs.push(props.paragraph());
                 variants.push(self.styled_parts(n, kind, &props)?);
+            }
+            if paragraphs.iter().any(|p| *p != paragraphs[0]) {
+                for (mask, (v, p)) in variants.iter().zip(paragraphs).enumerate() {
+                    if let ElementKind::Text(te) = &v.kind {
+                        self.variant_paragraphs.push((crate::paragraph::fingerprint(te), mask, p));
+                    }
+                }
             }
         } else if !dynamic.is_empty() {
             layered.push(own.over(&base).layered_json());
@@ -2641,7 +2939,11 @@ impl Parser {
             _ => LinkKind::None,
         };
         let anchor_name = self.child_expr(n, &["anchorNameExpression"])?;
-        if kind == LinkKind::None && anchor_name.is_none() {
+        let bookmark_level = attr(n, &["bookmarkLevel"]).and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+        let bookmark_level_expr = self.child_expr(n, &["bookmarkLevelExpression"])?;
+        // A bookmark without an anchor name is no PDF bookmark, but a report book's table of
+        // contents lists it, with its element's text.
+        if kind == LinkKind::None && anchor_name.is_none() && bookmark_level == 0 && bookmark_level_expr.is_none() {
             return Ok(None);
         }
         Ok(Some(Box::new(Hyperlink {
@@ -2650,8 +2952,8 @@ impl Parser {
             anchor: self.child_expr(n, &["hyperlinkAnchorExpression"])?,
             page: self.child_expr(n, &["hyperlinkPageExpression"])?,
             tooltip: self.child_expr(n, &["hyperlinkTooltipExpression"])?,
-            bookmark_level: attr(n, &["bookmarkLevel"]).and_then(|v| v.trim().parse().ok()).unwrap_or(0),
-            bookmark_level_expr: self.child_expr(n, &["bookmarkLevelExpression"])?,
+            bookmark_level,
+            bookmark_level_expr,
             anchor_name,
         })))
     }
@@ -2871,27 +3173,7 @@ impl Parser {
                 })
             }
             "subreport" => {
-                // JRXML 6: <subreportParameter name><subreportParameterExpression>;
-                // JRXML 7: <parameter name><expression>.
-                let mut parameters = Vec::new();
-                for c in n.children.iter().filter(|c| c.name == "subreportParameter" || c.name == "parameter") {
-                    let name = c.attr("name").unwrap_or_default().to_string();
-                    if let Some(e) = self.child_expr(c, &["subreportParameterExpression", "expression"])? {
-                        parameters.push((name, e));
-                    }
-                }
-                let returns = n
-                    .children
-                    .iter()
-                    .filter(|c| c.name == "returnValue")
-                    .filter_map(|c| {
-                        Some(ReturnValue {
-                            from: c.attr("subreportVariable").or(c.attr("fromVariable"))?.to_string(),
-                            to: c.attr("toVariable")?.to_string(),
-                            calculation: calculation(c.attr("calculation")),
-                        })
-                    })
-                    .collect();
+                let (parameters, returns) = self.subreport_inputs(n)?;
                 let connection = n.child("connectionExpression").is_some();
                 ElementKind::Subreport(Box::new(SubreportElement {
                     expr: self.child_expr(n, &["subreportExpression", "expression"])?,

@@ -6,6 +6,96 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 
 ## Unreleased
 
+- Text field patterns that name the locale's date and time styles, as JasperReports reads them,
+  print the date in those styles instead of `Date.toString()`: `medium,hide` is `Jul 4, 2016` in
+  en_US and `4 jul 2016` in es_DO, `short,short` is `7/4/16, 12:00 AM`, `hide,long` the time
+  alone. Each part is `short`, `medium`, `long`, `full`, `default` (medium) or `hide`, in any
+  case; one word is both the date's and the time's style. The patterns are Java 21's
+  (`DateFormat.getDateTimeInstance`, `getDateInstance`, `getTimeInstance`) for every locale
+  ferroreport has data for, checked against JasperReports 6.20.6 and 7.1.1 for all of them;
+  en_PK, en_BZ and en_MT take their own medium and long dates. JasperReports' LateOrdersReport
+  sample now comes out the same on its 17 pages (16 of them differed) (#224).
+- `zzzz` in a date pattern names the report's time zone, UTC, in the locale's language, as Java
+  does (`Koordinierte Weltzeit`, `temps universel coordonné`, `hora universal coordinada`...);
+  it was always in English. `z` stays `UTC`.
+- Report books (`sectionType="Part"`): the `<part>`s of a book (`<p:subreportPart>`, in JRXML 6
+  and 7) were ignored and the book came out as a blank page, while `doctor` said everything was
+  supported. Each part now fills its report on pages of its own, with its own page size,
+  orientation and page numbers, in the order JasperReports fills them: group headers before
+  their first row is added, the detail with each row, group footers with the group's last row,
+  and parts evaluated at `Report` or `Group` time when the report or group ends, in their place.
+  A part named by `net.sf.jasperreports.bookmarks.data.source.parameter` gets the bookmarks of
+  the parts after it as its rows (`level`, `label`, `pageIndex`), which is how a table of
+  contents at the front lists them; `MASTER_CURRENT_PAGE` and `MASTER_TOTAL_PAGES` count the
+  pages of the whole book. JasperReports' `book` and `tableofcontents` samples now render as
+  JasperReports 6.20.6 renders them (they differed on 99% and 96% of their first page), and so
+  does the new fixture 79-report-book (a cover, a table of contents, two chapters and a
+  landscape summary). PDF pages take the size of their part. `doctor` names the parts and says
+  what is still missing: XLSX and ODS put every part on one sheet, where JasperReports gives
+  each part a sheet of its own (#122).
+- An element with a `bookmarkLevel` but no anchor name is listed by a book's table of contents
+  with its text, as in JasperReports; it still makes no PDF bookmark (#122).
+- Paragraph spacing: `<paragraph spacingBefore="..." spacingAfter="..."/>` on a text element
+  or a style (inherited from parent styles, and set by conditional styles), the style
+  properties `net.sf.jasperreports.style.paragraph.spacingBefore` and `spacingAfter`, fixed and
+  from an expression, are read (they were ignored). As in JasperReports 6.20.6 and 7.1.1, the
+  space before is added once, above the first line of the text, not before each paragraph: in
+  plain, styled and HTML text, with tab stops and indents, rotated, and again above the rest of
+  a text continued on the next page. It counts in the height a stretching text takes, in how
+  many lines fit and in where middle and bottom aligned lines sit. The space after changes
+  nothing in the PDF, as in JasperReports, whose fill and PDF exporter do not use it; it is
+  kept, and `.ferro` templates and JRXML 7 keep both. A conditional style that changes only the
+  paragraph settings (spacing, indents, tab stops) of an element now applies to the rows where
+  its condition holds: before, the settings of one variant were used for every row. New
+  fixture `82-paragraph-spacing`, identical to JasperReports 6.20.6 and 7.1.1 (#221).
+- A frame whose own height does not fit the rest of the page moves whole to the next page, as
+  JasperReports 6.20.6 and 7.1.1 do (#166). Before, it was split there: a frame pushed down by a
+  text that stretched above it, or beside a text in a band with `splitType="Immediate"` that
+  starts at the page's bottom, printed its first lines at the bottom of the page (or, with
+  padding, an empty part of the frame) and the rest on the next page without its top border.
+  A frame that fits and whose contents then stretch past the page's end still splits, and so
+  does one taller than the page, on a page with nothing else on it; such a frame now ends there
+  once all its contents are printed (before, rendering never finished: the empty rest of the
+  frame went on to a new page again and again). JasperReports itself prints nothing of a frame that fits only by its top and
+  bottom padding and continues it on the next page without its top border and without the
+  contents that would have fitted; ferroreport moves that frame whole, with all its contents.
+  `61-summary-split` exports the same workbook as JasperReports now (a borderless frame no
+  longer leaves a 2-point row at the end of its first page); its PDF and every other fixture
+  and example render as before. New fixture `83-frame-move-next-page`, identical to 6.20.6 and
+  7.1.1.
+- Chart themes: a chart's `theme`, or `net.sf.jasperreports.chart.theme` in the report's properties
+  or a `jasperreports.properties` among the resources, now changes how the chart is drawn. The
+  themes of jasperreports-chart-themes (`eye.candy.sixties`, `aegean`, `generic`,
+  `default.spring`) are built in, and XML chart themes (`.jrctx`) are read from the resources,
+  where a `jasperreports_extension.properties` registers them
+  (`net.sf.jasperreports.xml.chart.theme.<name>=themes/mine.jrctx`). Drawn: chart backgrounds
+  (gradients too), borders and padding, series colors and bar gradients, the fonts, colors,
+  places and alignment of the title, subtitle and legend, legend frames, plot backgrounds and
+  outlines, grid lines, axis lines, tick marks, label fonts, label rotation and tick counts. What
+  the template sets on the chart still wins over the theme, as in JasperReports. Not drawn: the
+  round dial meters of `eye.candy.sixties` and `aegean` (meters keep the default look, without
+  the chart's background), and background images, title backgrounds and series strokes of XML
+  themes; `doctor` names what a template's theme uses of these, and a theme that is not found
+  (drawn with the default look). JasperReports' `chartthemes` sample (`AllChartsReport`, theme
+  `eye.candy.sixties`) now differs from JasperReports 6.20.6 in 0.4 to 10% of the ink of each
+  page with bar, pie, area, line and XY charts instead of 86 to 91% (the meter page stays at
+  94%); fixture `80-chart-themes`, the same bar and pie charts with `eye.candy.sixties`, `aegean`
+  and an XML theme, in 13.5% instead of 73% (#127).
+- Tables and subreports over several pages: their texts with `evaluationTime` Report, Page,
+  Column, Group or Auto show, on every page, the value of the moment they wait for, as
+  JasperReports 6.20.6 and 7.1.1 print them. In one whose page or column variables start again
+  at the page breaks (#195), they are evaluated when it ends, from the fill of it that makes all
+  its breaks: a page total printed with `evaluationTime="Report"` in a table over three pages
+  read 389, 263 and 87 and now reads 87 on all three; with `Page` or `Column` in its rows it
+  read, on the pages before the last, the total from that page to the end, and now that page's
+  own; with `Group`, it is now the value where the group ends. One without such variables but
+  with `Page` or `Column` texts outside its page footer is now filled the same way: a running
+  total printed with `evaluationTime="Page"` in its rows read the final 389 on all three pages,
+  and now 126, 302 and 389. When pages are written as they are filled, one that shows such a
+  text may wait in memory for the table or subreport to end. New fixture
+  81-deferred-split-content; every other fixture and example renders as before, byte for byte
+  (#214).
+
 - PDF forms: evaluate `pdf.field.*` property expressions when filling text elements, including
   deferred fields, so expression-derived values, types and options reach the form (#220).
   Deferred field and style properties also survive bands continuing on another page.
@@ -38,8 +128,8 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
   `leftIndent`, `rightIndent` and `tabStopWidth`. An expression is evaluated when the element is
   filled, with the value of a text field whose `evaluationTime` is not `Now` (background and
   borders included); a frame keeps the look it had the first time, as in JasperReports 6.20.6
-  and 7.1.1. Not applied: `fill`, `pdfEncoding`, `isPdfEmbedded`, `paragraph.spacingBefore` and
-  `spacingAfter`, which change nothing ferroreport draws. JasperReports' `crosstabs/OrdersReport`
+  and 7.1.1. Not applied: `fill`, `pdfEncoding` and `isPdfEmbedded`, which change nothing
+  ferroreport draws. JasperReports' `crosstabs/OrdersReport`
   sample, whose cells color themselves by their number of orders, now comes out the same as in
   JasperReports 6.20.6 (it differed in 19.2% of its page). Fixture 77 (#113).
 - Expressions: `new java.awt.Color(r, g, b)` (and with alpha, an RGB number or float
@@ -192,10 +282,8 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
   page total in a table over three pages read 126 / 302 / 389, the running total, and now reads
   126 / 176 / 87. Such a table or subreport is filled again where it is cut; the cuts after its
   second page are foreseen, so a long one is filled a few times in all, not once per page. A
-  list's variables run on over the breaks, as in JasperReports. Still to do: printed with
-  `evaluationTime="Report"`, such a variable shows on the first pages the value it would have
-  without the breaks after them. New fixture 73-page-reset-totals; every other fixture and
-  example renders as before (#195).
+  list's variables run on over the breaks, as in JasperReports. New fixture
+  73-page-reset-totals; every other fixture and example renders as before (#195).
 
 ## 1.5.0
 
