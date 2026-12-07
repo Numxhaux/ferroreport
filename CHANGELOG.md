@@ -6,6 +6,21 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 
 ## Unreleased
 
+- Tables and subreports over several pages: their texts with `evaluationTime` Report, Page,
+  Column, Group or Auto show, on every page, the value of the moment they wait for, as
+  JasperReports 6.20.6 and 7.1.1 print them. In one whose page or column variables start again
+  at the page breaks (#195), they are evaluated when it ends, from the fill of it that makes all
+  its breaks: a page total printed with `evaluationTime="Report"` in a table over three pages
+  read 389, 263 and 87 and now reads 87 on all three; with `Page` or `Column` in its rows it
+  read, on the pages before the last, the total from that page to the end, and now that page's
+  own; with `Group`, it is now the value where the group ends. One without such variables but
+  with `Page` or `Column` texts outside its page footer is now filled the same way: a running
+  total printed with `evaluationTime="Page"` in its rows read the final 389 on all three pages,
+  and now 126, 302 and 389. When pages are written as they are filled, one that shows such a
+  text may wait in memory for the table or subreport to end. New fixture
+  81-deferred-split-content; every other fixture and example renders as before, byte for byte
+  (#214).
+
 - PDF forms: evaluate `pdf.field.*` property expressions when filling text elements, including
   deferred fields, so expression-derived values, types and options reach the form (#220).
   Deferred field and style properties also survive bands continuing on another page.
@@ -192,10 +207,8 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
   page total in a table over three pages read 126 / 302 / 389, the running total, and now reads
   126 / 176 / 87. Such a table or subreport is filled again where it is cut; the cuts after its
   second page are foreseen, so a long one is filled a few times in all, not once per page. A
-  list's variables run on over the breaks, as in JasperReports. Still to do: printed with
-  `evaluationTime="Report"`, such a variable shows on the first pages the value it would have
-  without the breaks after them. New fixture 73-page-reset-totals; every other fixture and
-  example renders as before (#195).
+  list's variables run on over the breaks, as in JasperReports. New fixture
+  73-page-reset-totals; every other fixture and example renders as before (#195).
 
 ## 1.5.0
 
