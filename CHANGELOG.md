@@ -4,7 +4,19 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 [semantic versioning](https://semver.org); what that covers is in the README under
 [Stability](README.md#stability).
 
-## Unreleased
+## 1.6.0
+
+Report books (`sectionType="Part"`) with a table of contents; chart themes, built in and XML
+(`.jrctx`); style properties and colors from expressions (`net.sf.jasperreports.style.*`,
+`java.awt.Color`); crosstabs that read the report's variables and honour
+`incrementWhenExpression`; the locale's date and time styles in patterns (`medium,hide`),
+localized era names, scientific notation, Java's data for every English region, Japanese and
+German in Italy; page and column variables of tables and subreports that restart at the page
+breaks, with their Report-time totals right on every page; page and column footers that keep
+their height, frames that move whole to the next page, `spacingBefore`; TIFF fax, old-style JPEG
+and LZW tiles that 1.5.0 refused; long tables and subreports split in linear time (20,000 rows:
+0.6 to 3.8 s instead of 17 to 84 s). Every fixture and example of 1.5.0 renders as before, except
+fixture 61's XLSX, which now matches JasperReports' workbook.
 
 - Images inherit alignment and scaling from their styles, including parent and conditional
   styles, while keeping their own attributes and style property overrides (#222).

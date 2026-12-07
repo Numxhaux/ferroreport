@@ -641,7 +641,7 @@ dependencies = [
 
 [[package]]
 name = "ferroreport"
-version = "1.5.0"
+version = "1.6.0"
 dependencies = [
  "aes",
  "base64 0.22.1",
@@ -675,7 +675,7 @@ dependencies = [
 
 [[package]]
 name = "ferroreport-cli"
-version = "1.5.0"
+version = "1.6.0"
 dependencies = [
  "aes",
  "base64 0.22.1",
@@ -710,7 +710,7 @@ dependencies = [
 
 [[package]]
 name = "ferroreport-python"
-version = "1.5.0"
+version = "1.6.0"
 dependencies = [
  "chrono",
  "ferroreport",
@@ -720,7 +720,7 @@ dependencies = [
 
 [[package]]
 name = "ferroreport-wasm"
-version = "1.5.0"
+version = "1.6.0"
 dependencies = [
  "ferroreport",
  "js-sys",
