@@ -218,6 +218,10 @@ reports.template(Path.of("reports/sales.jrxml"))
           is given (above), and from Java with <code>Ferroreport.server(...).named("sales")</code> on a server started with
           <code>--templates</code> and <code>--db</code>: your rows feed the report, and its subreports and subdatasets query the server's
           database</td></tr>
+        <tr><td>Report books (<code>sectionType="Part"</code>, <code>&lt;p:subreportPart&gt;</code>)</td><td>Filled as JasperReports fills
+          them: each part on pages of its own, parts evaluated at Report or Group time in their place, a table of contents from the
+          bookmarks of the parts after it, <code>MASTER_CURRENT_PAGE</code> and <code>MASTER_TOTAL_PAGES</code> over the whole book. XLSX and
+          ODS put every part on one sheet</td></tr>
         <tr><td><code>JRBeanCollectionDataSource</code>, <code>JRMapCollectionDataSource</code></td><td>A list of Maps in Java (your objects'
           data as <code>Map.of("sku", line.sku, "qty", line.qty)</code>); any iterable of dicts in Python; an array of objects in
           JavaScript and JSON</td></tr>

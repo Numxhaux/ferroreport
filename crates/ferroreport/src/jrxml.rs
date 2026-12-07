@@ -1278,6 +1278,21 @@ impl Parser {
         };
 
         let mut report = report;
+        // A part evaluated when a group ends must name one of the report's groups, as
+        // JasperReports checks when it compiles the report.
+        for band in report.groups.iter().flat_map(|g| g.header.iter().chain(&g.footer)).chain(&report.detail) {
+            for key in band.elements.iter().filter_map(|e| e.key.as_deref()?.strip_prefix(PART)) {
+                let settings: serde_json::Value = serde_json::from_str(key).unwrap_or_default();
+                if settings["time"] == "Group" {
+                    let group = settings["group"].as_str().unwrap_or_default();
+                    if !report.groups.iter().any(|g| g.name == group) {
+                        return Err(Error::template(format!(
+                            "a part evaluated at Group time names no group of the report (evaluationGroup=\"{group}\")"
+                        )));
+                    }
+                }
+            }
+        }
         // Paragraph settings have no place in the model in 1.x: they go in a hidden parameter.
         if !self.paragraphs.is_empty() {
             let table: serde_json::Map<String, serde_json::Value> =
@@ -1968,6 +1983,9 @@ fn table_node(n: &Node) -> Option<&Node> {
 
 /// The component called `name` inside a component element (JRXML 6 `<jr:name>` or JRXML 7
 /// `<component kind="name">`).
+/// The parameters and return values of a subreport or a subreport part.
+type SubreportInputs = (Vec<(String, Expr)>, Vec<ReturnValue>);
+
 fn component_node<'a>(n: &'a Node, name: &str) -> Option<&'a Node> {
     n.children.iter().find(|c| c.name == name || (c.name == "component" && c.attr("kind") == Some(name)))
 }
@@ -2011,6 +2029,9 @@ impl Parser {
     /// section itself.
     fn section_bands(&mut self, section: Option<&Node>) -> Result<Vec<Band>> {
         let Some(section) = section else { return Ok(Vec::new()) };
+        if section.children.iter().any(|c| c.name == "part") {
+            return Ok(vec![self.parts(section)?]);
+        }
         let bands: Vec<&Node> = section.children_named("band").collect();
         if bands.is_empty() {
             if section.attr("height").is_some() {
@@ -2032,6 +2053,103 @@ impl Parser {
             print_when: self.child_expr(b, &["printWhenExpression"])?,
             elements: self.elements(b)?,
         })
+    }
+
+    /// The parameters (JRXML 6: `<subreportParameter name><subreportParameterExpression>`;
+    /// JRXML 7: `<parameter name><expression>`) and return values of a subreport or of a
+    /// report book's subreport part.
+    fn subreport_inputs(&self, n: &Node) -> Result<SubreportInputs> {
+        let mut parameters = Vec::new();
+        for c in n.children.iter().filter(|c| c.name == "subreportParameter" || c.name == "parameter") {
+            let name = c.attr("name").unwrap_or_default().to_string();
+            if let Some(e) = self.child_expr(c, &["subreportParameterExpression", "expression"])? {
+                parameters.push((name, e));
+            }
+        }
+        let returns = n
+            .children
+            .iter()
+            .filter(|c| c.name == "returnValue")
+            .filter_map(|c| {
+                Some(ReturnValue {
+                    from: c.attr("subreportVariable").or(c.attr("fromVariable"))?.to_string(),
+                    to: c.attr("toVariable")?.to_string(),
+                    calculation: calculation(c.attr("calculation")),
+                })
+            })
+            .collect();
+        Ok((parameters, returns))
+    }
+
+    /// A section of a report book (`sectionType="Part"`): its `<part>`s, as [`PART`] reads them.
+    fn parts(&mut self, section: &Node) -> Result<Band> {
+        let mut elements = Vec::new();
+        for p in section.children_named("part") {
+            if let Some(e) = self.part(p)? {
+                elements.push(e);
+            }
+        }
+        Ok(Band { height: 0.0, split_type: SplitType::Stretch, print_when: None, elements })
+    }
+
+    fn part(&mut self, p: &Node) -> Result<Option<Element>> {
+        let Some(component) = component_node(p, "subreportPart") else {
+            let other = p
+                .children
+                .iter()
+                .find(|c| {
+                    !matches!(c.name.as_str(), "property" | "propertyExpression" | "printWhenExpression" | "partNameExpression")
+                })
+                .map(|c| c.attr("kind").unwrap_or(&c.name).to_string())
+                .unwrap_or_default();
+            self.warnings.push(format!("report part `{other}` is not supported (only subreport parts are): it is left out"));
+            return Ok(None);
+        };
+        let report_flag = |name: &str| self.report_properties.iter().any(|(k, v)| k == name && parse_bool(v));
+        let time = p.attr("evaluationTime").filter(|t| matches!(*t, "Report" | "Group")).unwrap_or("Now");
+        let bookmarks = p
+            .children_named("property")
+            .find(|c| c.attr("name") == Some("net.sf.jasperreports.bookmarks.data.source.parameter"))
+            .and_then(|c| c.attr("value"))
+            .map(str::trim)
+            .filter(|v| !v.is_empty());
+        let settings = serde_json::json!({
+            "time": time,
+            "group": p.attr("evaluationGroup"),
+            "bookmarks": bookmarks,
+            "collect": report_flag("net.sf.jasperreports.print.create.bookmarks"),
+            "collapse": report_flag("net.sf.jasperreports.print.collapse.missing.bookmark.levels"),
+        });
+        let (parameters, returns) = self.subreport_inputs(component)?;
+        Ok(Some(Element {
+            key: Some(format!("{PART}{settings}")),
+            x: 0.0,
+            y: 0.0,
+            width: 0.0,
+            height: 0.0,
+            position_type: PositionType::Fix,
+            stretch_type: StretchType::NoStretch,
+            mode: Mode::Transparent,
+            forecolor: Color::BLACK,
+            backcolor: Color::WHITE,
+            print_when: self.child_expr(p, &["printWhenExpression"])?,
+            remove_line_when_blank: false,
+            print_when_detail_overflows: false,
+            print_repeated_values: true,
+            print_in_first_whole_band: false,
+            print_when_group_changes: None,
+            conditional: None,
+            tag: None,
+            link: Some(Box::new(Hyperlink { anchor_name: self.child_expr(p, &["partNameExpression"])?, ..Hyperlink::default() })),
+            kind: ElementKind::Subreport(Box::new(SubreportElement {
+                expr: self.child_expr(component, &["subreportExpression", "expression"])?,
+                parameters,
+                parameters_map: self.child_expr(component, &["parametersMapExpression"])?,
+                data_source: None,
+                connection: false,
+                returns,
+            })),
+        }))
     }
 
     fn chart(&mut self, n: &Node, tag: &str, font: FontSpec, boxed: BoxStyle) -> Result<crate::chart::ChartElement> {
@@ -2641,7 +2759,11 @@ impl Parser {
             _ => LinkKind::None,
         };
         let anchor_name = self.child_expr(n, &["anchorNameExpression"])?;
-        if kind == LinkKind::None && anchor_name.is_none() {
+        let bookmark_level = attr(n, &["bookmarkLevel"]).and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+        let bookmark_level_expr = self.child_expr(n, &["bookmarkLevelExpression"])?;
+        // A bookmark without an anchor name is no PDF bookmark, but a report book's table of
+        // contents lists it, with its element's text.
+        if kind == LinkKind::None && anchor_name.is_none() && bookmark_level == 0 && bookmark_level_expr.is_none() {
             return Ok(None);
         }
         Ok(Some(Box::new(Hyperlink {
@@ -2650,8 +2772,8 @@ impl Parser {
             anchor: self.child_expr(n, &["hyperlinkAnchorExpression"])?,
             page: self.child_expr(n, &["hyperlinkPageExpression"])?,
             tooltip: self.child_expr(n, &["hyperlinkTooltipExpression"])?,
-            bookmark_level: attr(n, &["bookmarkLevel"]).and_then(|v| v.trim().parse().ok()).unwrap_or(0),
-            bookmark_level_expr: self.child_expr(n, &["bookmarkLevelExpression"])?,
+            bookmark_level,
+            bookmark_level_expr,
             anchor_name,
         })))
     }
@@ -2871,27 +2993,7 @@ impl Parser {
                 })
             }
             "subreport" => {
-                // JRXML 6: <subreportParameter name><subreportParameterExpression>;
-                // JRXML 7: <parameter name><expression>.
-                let mut parameters = Vec::new();
-                for c in n.children.iter().filter(|c| c.name == "subreportParameter" || c.name == "parameter") {
-                    let name = c.attr("name").unwrap_or_default().to_string();
-                    if let Some(e) = self.child_expr(c, &["subreportParameterExpression", "expression"])? {
-                        parameters.push((name, e));
-                    }
-                }
-                let returns = n
-                    .children
-                    .iter()
-                    .filter(|c| c.name == "returnValue")
-                    .filter_map(|c| {
-                        Some(ReturnValue {
-                            from: c.attr("subreportVariable").or(c.attr("fromVariable"))?.to_string(),
-                            to: c.attr("toVariable")?.to_string(),
-                            calculation: calculation(c.attr("calculation")),
-                        })
-                    })
-                    .collect();
+                let (parameters, returns) = self.subreport_inputs(n)?;
                 let connection = n.child("connectionExpression").is_some();
                 ElementKind::Subreport(Box::new(SubreportElement {
                     expr: self.child_expr(n, &["subreportExpression", "expression"])?,

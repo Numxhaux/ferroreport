@@ -20,6 +20,9 @@ use crate::value::{JavaType, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+#[path = "book.rs"]
+mod book;
+
 // ---------------------------------------------------------------------------------------------
 // Variables
 
@@ -1524,7 +1527,9 @@ fn link_info(le: &mut LayoutEnv, link: &crate::model::Hyperlink, x: f32, y: f32,
         },
         None => link.bookmark_level,
     };
-    if target.is_none() && anchor_name.is_none() {
+    // A bookmark without an anchor name is kept too: a report book's table of contents lists
+    // it with its element's text (`BookmarkStack.addBookmarks`).
+    if target.is_none() && anchor_name.is_none() && bookmark == 0 {
         return Ok(None);
     }
     Ok(Some(LinkInfo { x, y, w, h, target, tooltip, anchor: anchor_name, bookmark }))
@@ -5644,8 +5649,10 @@ impl<'a> Filler<'a> {
                 page_number: self.page_number,
                 column_number: self.column as i32 + 1,
                 // A subreport's pages are not the master's: its master values stay null.
-                master: (p.text.group.as_deref() == Some(MASTER_EVALUATION) && self.flow.is_none())
-                    .then(|| (p.page as i32 + 1, total_pages)),
+                master: (p.text.group.as_deref() == Some(MASTER_EVALUATION) && self.flow.is_none()).then(|| {
+                    book::master_pages(&self.params)
+                        .map_or((p.page as i32 + 1, total_pages), |(first, total)| (first + p.page as i32 + 1, total))
+                }),
             };
             let d = &p.text;
             let item = match &d.what {
@@ -6093,6 +6100,9 @@ pub fn fill(
     fonts.clear_paragraphs();
     images.skip_cells = false;
     images.deadline = None;
+    if book::is_book(report) {
+        return book::fill(report, records, params, fonts, images, env, Limits::default());
+    }
     let mut filler = new_filler(report, Rows::from_slice(records, report), params, fonts, images, env)?;
     filler.run()?;
     Ok(filler.document())
@@ -6113,6 +6123,9 @@ pub fn fill_slice(
     fonts.clear_paragraphs();
     images.skip_cells = false;
     images.deadline = limits.deadline();
+    if book::is_book(report) {
+        return book::fill(report, records, params, fonts, images, env, limits);
+    }
     let mut filler = new_filler(report, Rows::from_slice(records, report), params, fonts, images, env)?;
     filler.limits = limits;
     filler.run()?;
@@ -6134,6 +6147,10 @@ pub fn fill_rows(
     fonts.clear_paragraphs();
     images.skip_cells = false;
     images.deadline = limits.deadline();
+    if book::is_book(report) {
+        let records = rows.collect::<Result<Vec<_>>>()?;
+        return book::fill(report, &records, params, fonts, images, env, limits);
+    }
     let mut filler = new_filler(report, Rows::new(rows, report), params, fonts, images, env)?;
     filler.limits = limits;
     filler.run()?;
@@ -6158,6 +6175,17 @@ pub fn fill_to(
     fonts.clear_paragraphs();
     images.skip_cells = !sink.wants_cells();
     images.deadline = limits.deadline();
+    if book::is_book(report) {
+        // A book's parts come in the order they are filled, not where they go: its pages
+        // are only all known at its end.
+        let records = rows.collect::<Result<Vec<_>>>()?;
+        let doc = book::fill(report, &records, params, fonts, images, env, limits)?;
+        let pages = doc.pages.len();
+        for page in doc.pages {
+            sink.page(page, fonts)?;
+        }
+        return Ok(FillStats { pages, rows: records.len() });
+    }
     let mut filler = new_filler(report, Rows::new(rows, report), params, fonts, images, env)?;
     filler.limits = limits;
     filler.sink = Some(sink);

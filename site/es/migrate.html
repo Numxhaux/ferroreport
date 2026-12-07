@@ -227,6 +227,10 @@ reports.template(Path.of("reportes/ventas.jrxml"))
           en la misma base: la de los subreportes y la de los subdatasets de tablas, listas, crosstabs y gráficos. Funciona donde se da una base
           (arriba), y desde Java con <code>Ferroreport.server(...).named("ventas")</code> en un servidor iniciado con <code>--templates</code> y
           <code>--db</code>: tus filas llenan el reporte, y sus subreportes y subdatasets consultan la base del servidor</td></tr>
+        <tr><td>Libros de reportes (<code>sectionType="Part"</code>, <code>&lt;p:subreportPart&gt;</code>)</td><td>Se llenan como los llena
+          JasperReports: cada parte en páginas propias, las partes evaluadas en Report o Group en su lugar, una tabla de contenido con los
+          marcadores de las partes que la siguen, <code>MASTER_CURRENT_PAGE</code> y <code>MASTER_TOTAL_PAGES</code> sobre todo el libro.
+          XLSX y ODS ponen todas las partes en una hoja</td></tr>
         <tr><td><code>JRBeanCollectionDataSource</code>, <code>JRMapCollectionDataSource</code></td><td>Una lista de Maps en Java (los datos de
           tus objetos como <code>Map.of("sku", linea.sku, "qty", linea.qty)</code>); cualquier iterable de dicts en Python; un arreglo de objetos
           en JavaScript y JSON</td></tr>

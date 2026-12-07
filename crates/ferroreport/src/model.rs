@@ -309,6 +309,26 @@ pub(crate) fn with_element_group(key: Option<&str>, path: &str, bottom: bool) ->
 /// by the parser.
 pub const STYLE_PROPERTIES: &str = "\u{0}StyleProperties";
 
+/// How the `<part>`s of a report book (`sectionType="Part"`) are read, since [`Report`] and
+/// [`ElementKind`] have no place for them in 1.x: each section of the book (a group header or
+/// footer, the detail) is one [`Band`] of height 0 whose elements are its parts, in order. A
+/// part is an [`ElementKind::Subreport`] (its `<p:subreportPart>`: the report, its parameters,
+/// its parameters map and its return values) whose `print_when` is the part's
+/// `printWhenExpression`, whose `link` holds the `partNameExpression` as its `anchor_name`, and
+/// whose `key` is this marker followed by the part's settings as JSON: `time` (`Now`, `Report`
+/// or `Group`), `group` (the `evaluationGroup`), `bookmarks` (the parameter that
+/// `net.sf.jasperreports.bookmarks.data.source.parameter` names, which gets the bookmarks of the
+/// parts filled so far), and the book's `net.sf.jasperreports.print.create.bookmarks` and
+/// `net.sf.jasperreports.print.collapse.missing.bookmark.levels` (`collect`, `collapse`).
+///
+/// The filler fills a book as JasperReports does (`PartReportFiller`): it reads its rows and
+/// calculates its variables and groups, and each part, when its section is reached, fills its
+/// report on pages of its own (its own page size and page numbers), appended to the document;
+/// a part evaluated at `Report` or `Group` time keeps its place and is filled when the report
+/// or the group ends. `MASTER_CURRENT_PAGE` and `MASTER_TOTAL_PAGES` count the pages of the
+/// whole book.
+pub const PART: &str = "\u{0}Part";
+
 /// The conditions of conditional styles, and the expression that holds the element's style
 /// property expressions ([`STYLE_PROPERTIES`]), if it has any.
 pub(crate) fn style_properties(c: &ConditionalStyles) -> (&[Expr], Option<&Expr>) {

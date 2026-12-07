@@ -18,6 +18,23 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 - `zzzz` in a date pattern names the report's time zone, UTC, in the locale's language, as Java
   does (`Koordinierte Weltzeit`, `temps universel coordonné`, `hora universal coordinada`...);
   it was always in English. `z` stays `UTC`.
+- Report books (`sectionType="Part"`): the `<part>`s of a book (`<p:subreportPart>`, in JRXML 6
+  and 7) were ignored and the book came out as a blank page, while `doctor` said everything was
+  supported. Each part now fills its report on pages of its own, with its own page size,
+  orientation and page numbers, in the order JasperReports fills them: group headers before
+  their first row is added, the detail with each row, group footers with the group's last row,
+  and parts evaluated at `Report` or `Group` time when the report or group ends, in their place.
+  A part named by `net.sf.jasperreports.bookmarks.data.source.parameter` gets the bookmarks of
+  the parts after it as its rows (`level`, `label`, `pageIndex`), which is how a table of
+  contents at the front lists them; `MASTER_CURRENT_PAGE` and `MASTER_TOTAL_PAGES` count the
+  pages of the whole book. JasperReports' `book` and `tableofcontents` samples now render as
+  JasperReports 6.20.6 renders them (they differed on 99% and 96% of their first page), and so
+  does the new fixture 79-report-book (a cover, a table of contents, two chapters and a
+  landscape summary). PDF pages take the size of their part. `doctor` names the parts and says
+  what is still missing: XLSX and ODS put every part on one sheet, where JasperReports gives
+  each part a sheet of its own (#122).
+- An element with a `bookmarkLevel` but no anchor name is listed by a book's table of contents
+  with its text, as in JasperReports; it still makes no PDF bookmark (#122).
 
 - PDF forms: evaluate `pdf.field.*` property expressions when filling text elements, including
   deferred fields, so expression-derived values, types and options reach the form (#220).

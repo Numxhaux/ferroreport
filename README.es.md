@@ -335,6 +335,12 @@ lista), así que el JRXML convertido funciona también en JasperReports:
   Codabar, POSTNET, Royal Mail y USPS Intelligent Mail. Cada barra se verifica contra barcode4j.
   Y todos los del componente Barbecue menos PostNet (USPS, SCC-14, GTIN, UCC-128, PDF417,
   Bookland y los demás), también rotados, verificados barra por barra contra Barbecue.
+- Libros de reportes (`sectionType="Part"`): cada parte (`<p:subreportPart>`) llena su reporte
+  en páginas propias (con su tamaño y orientación, y su propia numeración), una tras otra; las
+  partes evaluadas en `Report` o `Group` se llenan al terminar el reporte o el grupo, en su
+  lugar, y así una tabla de contenido al inicio lista los marcadores de las partes que la
+  siguen. `MASTER_CURRENT_PAGE` y `MASTER_TOTAL_PAGES` cuentan las páginas del libro. En XLSX y
+  ODS todas las partes van en una hoja (JasperReports da una hoja a cada parte).
 - Imágenes con `scaleImage` RealHeight y RealSize: el elemento toma el tamaño de la imagen, como
   en JasperReports.
 - Campos de formulario PDF (`net.sf.jasperreports.export.pdf.field.*`): texto, listas
