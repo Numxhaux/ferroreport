@@ -6,6 +6,9 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 
 ## Unreleased
 
+- Images inherit alignment and scaling from their styles, including parent and conditional
+  styles, while keeping their own attributes and style property overrides (#222).
+
 - Text field patterns that name the locale's date and time styles, as JasperReports reads them,
   print the date in those styles instead of `Date.toString()`: `medium,hide` is `Jul 4, 2016` in
   en_US and `4 jul 2016` in es_DO, `short,short` is `7/4/16, 12:00 AM`, `hide,long` the time
