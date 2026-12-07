@@ -12,7 +12,7 @@ pub(crate) struct Styles {
     pub glue: [&'static str; 4],
 }
 
-/// de, de_AT, de_CH, de_DE.
+/// de, de_AT, de_CH, de_DE, de_IT.
 const DE: Styles = Styles {
     date: ["EEEE, d. MMMM y", "d. MMMM y", "dd.MM.y", "dd.MM.yy"],
     time: ["HH:mm:ss zzzz", "HH:mm:ss z", "HH:mm:ss", "HH:mm"],
@@ -311,7 +311,7 @@ const PT_PT: Styles = Styles {
 /// en_US's for a tag without data.
 pub(crate) fn styles(tag: &str) -> &'static Styles {
     match tag {
-        "de" | "de_AT" | "de_CH" | "de_DE" => &DE,
+        "de" | "de_AT" | "de_CH" | "de_DE" | "de_IT" => &DE,
         "en_001" | "en_AE" | "en_AG" | "en_SD" => &EN_001,
         "en_AU" | "en_SG" => &EN_AU,
         "en_BE" => &EN_BE,
