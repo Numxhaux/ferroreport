@@ -298,6 +298,52 @@ fn a_padded_frame_keeps_its_padding_on_every_page_it_is_split_over() {
 }
 
 #[test]
+fn a_frame_that_does_not_fit_the_rest_of_the_page_moves_whole_to_the_next() {
+    // fixtures/83-frame-move-next-page: frames pushed past the page's end by a text above them
+    // (in the band, and in a frame that splits), and one beside a text in a band with
+    // splitType="Immediate", start on the next page with all their lines, as in JasperReports
+    // 6.20.6 and 7.1.1; the text that pushed them, or stood beside them, is printed before.
+    let all = fixture_lines("83-frame-move-next-page");
+    assert_placed(
+        &all,
+        &[
+            ("F3 ", 1, 20.0, 180.0),
+            ("frame of F3", 2, 24.0, 24.0),
+            ("N1 ", 2, 23.0, 163.0),
+            ("inner of N1", 3, 35.0, 25.0),
+            ("innermost", 3, 37.0, 45.0),
+            ("B3 ", 4, 20.0, 260.0),
+            ("beside B3", 5, 184.0, 34.0),
+            ("P2 ", 6, 20.0, 20.0),
+            ("kept with P2", 6, 24.0, 72.0),
+            ("G2", 6, 30.0, 188.0),
+            ("G3", 7, 30.0, 78.0),
+        ],
+    );
+    // Nothing of a frame that moved is printed on the page before.
+    assert!(!all.iter().any(|l| l.0 == 1 && l.3 == "frame of F3"), "{all:?}");
+    assert!(!all.iter().any(|l| l.0 == 4 && l.3 == "beside B3"), "{all:?}");
+}
+
+#[test]
+fn a_frame_taller_than_the_page_still_splits() {
+    // JasperReports refuses such a band; ferroreport prints what fits of the frame on a page
+    // with nothing else on it rather than move it from page to page.
+    let template = r#"<jasperReport name="tall" pageWidth="300" pageHeight="200" columnWidth="260" leftMargin="20" rightMargin="20" topMargin="20" bottomMargin="20">
+        <field name="n" class="java.lang.Integer"/>
+        <detail><band height="300">
+            <element kind="frame" x="0" y="0" width="260" height="300">
+                <element kind="textField" x="0" y="0" width="200" height="14" fontName="DejaVu Sans" fontSize="9.0"><expression><![CDATA["Top " + $F{n}]]></expression></element>
+                <element kind="textField" x="0" y="250" width="200" height="14" fontName="DejaVu Sans" fontSize="9.0"><expression><![CDATA["Bottom " + $F{n}]]></expression></element>
+            </element>
+        </band></detail>
+    </jasperReport>"#;
+    let all = lines(template, 1);
+    let page = |text: &str| all.iter().find(|l| l.2 == text).map(|l| l.0);
+    assert_eq!((page("Top 1"), page("Bottom 1")), (Some(1), Some(2)), "{all:?}");
+}
+
+#[test]
 fn texts_are_aligned_in_the_height_measured_when_filling() {
     // fixtures/78-fill-measured-valign: middle and bottom aligned texts whose fill-time lines
     // (Java's line breaking, AWT widths) are more than the lines printed. JasperReports centres

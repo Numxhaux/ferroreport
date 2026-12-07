@@ -2381,6 +2381,15 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                         }
                         h = a - y;
                     }
+                    // A frame whose designed height does not fit above the cut moves whole to
+                    // the next page, as JasperReports does (JRFillFrame.prepare leaves it out of
+                    // the page, and JRFillElementContainer.fillElements whatever is lower than
+                    // the page's end); only one that fits and then stretches past the cut
+                    // splits. On a page with nothing else on it, it splits all the same.
+                    ElementKind::Frame { .. } if !le.split_tall && y + el.height > a + 1e-3 => {
+                        rest.push(frozen(le.fonts, el, None));
+                        continue;
+                    }
                     ElementKind::Frame { children, boxed } => {
                         // The room for the children leaves out the frame's top and bottom
                         // padding, on every page the frame is printed on.
@@ -2388,7 +2397,12 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                         let design = (el.height - top - bottom).max(0.0);
                         let inner = layout_elements(le, children, design, Some(a - y - top - bottom))?;
                         h = a - y;
-                        if let Some(mut pending) = inner.rest.clone() {
+                        // A frame split on a page with nothing else on it (one taller than the
+                        // page) ends there once its children are all printed: the empty rest of
+                        // its declared height would not fit the next page either.
+                        let pending = inner.rest.clone().filter(|p| !(le.split_tall && p.is_empty()));
+                        let ends = pending.is_none() && inner.rest.is_some();
+                        if let Some(mut pending) = pending {
                             // The continuation has no top border, the printed part no bottom one.
                             // Jasper moves the pending children to the top and keeps the
                             // frame's declared height.
@@ -2401,7 +2415,9 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                             rest.push(cont);
                         }
                         let mut part_box = *boxed;
-                        part_box.bottom.width = 0.0;
+                        if !ends {
+                            part_box.bottom.width = 0.0;
+                        }
                         frame_split = Some((inner, part_box));
                     }
                     ElementKind::Crosstab(_) | ElementKind::CrosstabRest(_) => {
