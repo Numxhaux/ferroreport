@@ -48,6 +48,21 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
   paragraph settings (spacing, indents, tab stops) of an element now applies to the rows where
   its condition holds: before, the settings of one variant were used for every row. New
   fixture `82-paragraph-spacing`, identical to JasperReports 6.20.6 and 7.1.1 (#221).
+- A frame whose own height does not fit the rest of the page moves whole to the next page, as
+  JasperReports 6.20.6 and 7.1.1 do (#166). Before, it was split there: a frame pushed down by a
+  text that stretched above it, or beside a text in a band with `splitType="Immediate"` that
+  starts at the page's bottom, printed its first lines at the bottom of the page (or, with
+  padding, an empty part of the frame) and the rest on the next page without its top border.
+  A frame that fits and whose contents then stretch past the page's end still splits, and so
+  does one taller than the page, on a page with nothing else on it; such a frame now ends there
+  once all its contents are printed (before, rendering never finished: the empty rest of the
+  frame went on to a new page again and again). JasperReports itself prints nothing of a frame that fits only by its top and
+  bottom padding and continues it on the next page without its top border and without the
+  contents that would have fitted; ferroreport moves that frame whole, with all its contents.
+  `61-summary-split` exports the same workbook as JasperReports now (a borderless frame no
+  longer leaves a 2-point row at the end of its first page); its PDF and every other fixture
+  and example render as before. New fixture `83-frame-move-next-page`, identical to 6.20.6 and
+  7.1.1.
 
 - PDF forms: evaluate `pdf.field.*` property expressions when filling text elements, including
   deferred fields, so expression-derived values, types and options reach the form (#220).
