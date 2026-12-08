@@ -464,6 +464,16 @@ impl Locale {
         }
     }
 
+    /// The ISO 4217 code of this locale's currency, which a doubled currency sign
+    /// (`¤¤`) in a number pattern stands for: Java's
+    /// `DecimalFormatSymbols.getInternationalCurrencySymbol`.
+    pub(crate) fn currency_code(&self) -> &'static str {
+        match split_tag(self.tag) {
+            Some((_, country)) => super::currency::code(&country),
+            None => "\u{A4}\u{A4}",
+        }
+    }
+
     /// The grouping separator of a pattern with a currency sign (`¤`), Java's
     /// `DecimalFormatSymbols.getMonetaryGroupingSeparator`: a point in Austria, where other
     /// numbers group with a no-break space, the grouping separator everywhere else.
