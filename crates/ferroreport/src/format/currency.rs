@@ -27,9 +27,11 @@ pub(crate) fn symbol(language: &str, country: &str) -> &'static str {
 
 /// What a doubled currency sign (`¤¤`) is written as for a region: the ISO 4217 code of
 /// its currency, as `java.util.Currency.getInstance` gives it. A region without a
-/// currency takes the doubled sign itself, the way [`symbol`] falls back to `¤`.
+/// currency, and no region at all, take `XXX`, the code Java's
+/// `DecimalFormatSymbols.getInternationalCurrencySymbol` gives a locale whose currency
+/// is none.
 pub(crate) fn code(country: &str) -> &'static str {
-    find(CURRENCIES, country).unwrap_or("\u{A4}\u{A4}")
+    find(CURRENCIES, country).unwrap_or("XXX")
 }
 
 /// The value of `key` in a table sorted by key.
