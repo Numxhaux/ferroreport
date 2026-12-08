@@ -344,6 +344,28 @@ fn a_frame_taller_than_the_page_still_splits() {
 }
 
 #[test]
+fn a_band_taller_than_the_page_leaves_no_empty_page_after_its_split_frame() {
+    // The band above is 300 tall on a 200 page: once the frame has ended on the second
+    // page, what is left of the band is only its design height, and printing that leftover
+    // on a page of its own added a third, empty page.
+    let template = r#"<jasperReport name="tall" pageWidth="300" pageHeight="200" columnWidth="260" leftMargin="20" rightMargin="20" topMargin="20" bottomMargin="20">
+        <field name="n" class="java.lang.Integer"/>
+        <detail><band height="300">
+            <element kind="frame" x="0" y="0" width="260" height="300">
+                <element kind="textField" x="0" y="0" width="200" height="14" fontName="DejaVu Sans" fontSize="9.0"><expression><![CDATA["Top " + $F{n}]]></expression></element>
+                <element kind="textField" x="0" y="250" width="200" height="14" fontName="DejaVu Sans" fontSize="9.0"><expression><![CDATA["Bottom " + $F{n}]]></expression></element>
+            </element>
+        </band></detail>
+    </jasperReport>"#;
+    let report = ferroreport::parse(template).unwrap();
+    let data = serde_json::Value::Array(vec![serde_json::json!({ "n": 1 })]);
+    let records = ferroreport::data::records_from_json(&report, &data).unwrap();
+    let doc = Renderer::new().fill(&report, &records, Default::default()).unwrap();
+    assert_eq!(doc.pages.len(), 2, "{:?}", doc.pages.iter().map(|p| p.items.len()).collect::<Vec<_>>());
+    assert!(doc.pages.iter().all(|p| !p.items.is_empty()));
+}
+
+#[test]
 fn texts_are_aligned_in_the_height_measured_when_filling() {
     // fixtures/78-fill-measured-valign: middle and bottom aligned texts whose fill-time lines
     // (Java's line breaking, AWT widths) are more than the lines printed. JasperReports centres
