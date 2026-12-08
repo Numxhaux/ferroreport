@@ -5873,10 +5873,18 @@ impl<'a> Filler<'a> {
                 self.page_has_content = true;
                 return Ok(());
             }
+            let breaks = part.has_break || part.has_column_break;
             let y = self.offset_y;
             self.emit(part, y);
             self.offset_y = self.body_limit();
             self.page_has_content = true;
+            if rest.is_empty() && !breaks {
+                // The band is finished: what was left of it was only design height (a band
+                // taller than the page whose last element is a split frame), and breaking
+                // here would leave an empty page behind. The page ends when what follows
+                // needs a new one, or at the end of the report.
+                return Ok(());
+            }
             self.in_column = false;
             // Part of the band is on this page: its record counts in this page's footers,
             // and not again in the next page's or column's.
