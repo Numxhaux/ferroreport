@@ -2431,9 +2431,10 @@ impl Parser {
             Some("Bottom") => Some(Edge::Bottom),
             _ => None,
         };
+        let template_position = edge(title.and_then(|t| t.attr("position")));
         let title_position = match &theme {
-            Some(t) => edge(title.and_then(|t| t.attr("position"))).or(t.title.position).unwrap_or(Edge::Top),
-            None => Edge::Top,
+            Some(t) => template_position.or(t.title.position).unwrap_or(Edge::Top),
+            None => template_position.unwrap_or(Edge::Top),
         };
         let theme_paint_color = |p: Option<crate::chart::theme::Paint>| match p {
             Some(crate::chart::theme::Paint::Color(c)) | Some(crate::chart::theme::Paint::Gradient(c, _)) => Some(c),
