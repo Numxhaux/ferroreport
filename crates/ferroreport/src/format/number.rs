@@ -71,7 +71,13 @@ fn parse_affix(s: &str, locale: &Locale) -> Affix {
             }
             '\u{00A4}' => {
                 out.currency = true;
-                out.text.push_str(locale.currency_symbol);
+                if chars.peek() == Some(&'\u{00A4}') {
+                    // A doubled sign stands for the ISO 4217 code, not the symbol twice.
+                    chars.next();
+                    out.text.push_str(locale.currency_code());
+                } else {
+                    out.text.push_str(locale.currency_symbol);
+                }
             }
             _ => out.text.push(c),
         }
@@ -454,7 +460,7 @@ fn round_half_even(int: &str, frac: &str, max_frac: usize) -> (String, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::format::locale::{EN_US, ES_ES};
+    use crate::format::locale::{DE_DE, EN_US, ES_ES};
 
     fn fmt(p: &str, v: Value) -> String {
         NumberPattern::parse(p, &EN_US).format(&v, &EN_US).unwrap()
@@ -483,6 +489,20 @@ mod tests {
         assert_eq!(fmt("0.00", Value::Double(1.005)), "1.00");
         // 999.995 is 999.99500000000000454... in binary, so it rounds up (verified against Java 21).
         assert_eq!(fmt("#,##0.00", Value::Double(999.995)), "1,000.00");
+    }
+
+    #[test]
+    fn doubled_currency_sign_prints_the_iso_code() {
+        // Java: a single ¤ is the locale's symbol, ¤¤ its ISO 4217 code, in the
+        // positive and the negative subpattern alike.
+        let p = NumberPattern::parse("\u{A4}\u{A4} #,##0.00", &EN_US);
+        assert_eq!(p.format(&Value::Double(1234.5), &EN_US).unwrap(), "USD 1,234.50");
+        let p = NumberPattern::parse("\u{A4}\u{A4} #,##0.00", &DE_DE);
+        assert_eq!(p.format(&Value::Double(1234.5), &DE_DE).unwrap(), "EUR 1.234,50");
+        let p = NumberPattern::parse("\u{A4}\u{A4} #,##0.00;-\u{A4}\u{A4} #,##0.00", &EN_US);
+        assert_eq!(p.format(&Value::Double(-1234.5), &EN_US).unwrap(), "-USD 1,234.50");
+        let p = NumberPattern::parse("\u{A4} #,##0.00", &DE_DE);
+        assert_eq!(p.format(&Value::Double(1234.5), &DE_DE).unwrap(), "€ 1.234,50");
     }
 
     #[test]
