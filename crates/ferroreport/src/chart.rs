@@ -392,7 +392,7 @@ pub(crate) struct Settings {
     /// The chart theme it is drawn with (`theme`, `net.sf.jasperreports.chart.theme`), when
     /// not the default one.
     pub theme: Option<Arc<theme::Theme>>,
-    /// Charts with a theme: where the title goes (the template's `position`, or the theme's).
+    /// Where the title goes: the template's `position`, or the theme's when it sets one.
     pub title_position: Edge,
     /// The series take the theme's colors (the template gives them none).
     pub theme_series: bool,
@@ -1220,14 +1220,17 @@ fn titles_and_legend(
         Edge::Bottom => jfree::Side::Bottom,
     };
     let Some(theme) = st.theme.as_deref() else {
+        // No theme: the title (and the subtitle with it) goes where the template's
+        // `position` puts it, as the legend already does.
+        let side = side_of(st.title_position);
         if let Some(t) = texts.title.as_deref() {
-            jfree::text_title(cv, area, t, &ch.title_font, ch.title_color, jfree::Side::Top);
+            jfree::text_title(cv, area, t, &ch.title_font, ch.title_color, side);
         }
         if ch.show_legend {
             jfree::legend(cv, area, &items, &ch.legend_font, ch.legend_color, ch.legend_back, side_of(ch.legend_position));
         }
         if let Some(t) = texts.subtitle.as_deref() {
-            jfree::text_title(cv, area, t, &ch.subtitle_font, ch.subtitle_color, jfree::Side::Top);
+            jfree::text_title(cv, area, t, &ch.subtitle_font, ch.subtitle_color, side);
         }
         return;
     };
@@ -2459,6 +2462,102 @@ mod tests {
         let en = crate::format::locale::EN_US.clone();
         assert_eq!(tick_label(5.0, 2.5, None, &en), "5.0");
         assert_eq!(tick_label(30_000.0, 5_000.0, None, &en), "30,000");
+    }
+
+    const TITLE_POSITION_TEMPLATE: &str = r##"<?xml version="1.0" encoding="UTF-8"?>
+<jasperReport xmlns="http://jasperreports.sourceforge.net/jasperreports" name="t" pageWidth="595" pageHeight="842" columnWidth="535" leftMargin="30" rightMargin="30" topMargin="30" bottomMargin="30">
+  <style name="B" isDefault="true" fontName="DejaVu Sans" fontSize="9"/>
+  <field name="region" class="java.lang.String"/>
+  <field name="quarter" class="java.lang.String"/>
+  <field name="sales" class="java.lang.Double"/>
+  <title><band height="220">
+    <barChart>
+      <chart evaluationTime="Report" isShowLegend="false">
+        <reportElement x="0" y="0" width="260" height="220"/>
+        <chartTitle position="Bottom"><titleExpression><![CDATA["Sales by quarter"]]></titleExpression></chartTitle>
+      </chart>
+      <categoryDataset>
+        <categorySeries>
+          <seriesExpression><![CDATA[$F{region}]]></seriesExpression>
+          <categoryExpression><![CDATA[$F{quarter}]]></categoryExpression>
+          <valueExpression><![CDATA[$F{sales}]]></valueExpression>
+        </categorySeries>
+      </categoryDataset>
+      <barPlot><plot/></barPlot>
+    </barChart>
+  </band></title>
+</jasperReport>"##;
+
+    #[test]
+    fn a_title_position_without_a_theme_is_honored() {
+        // Chart text is drawn as glyph outlines, one path per line. A text line is a
+        // short, wide path; collect the vertical centers of those. With no legend, the
+        // title is the highest line of a top-titled chart and the lowest line of a
+        // bottom-titled one (the tick and category labels sit next to the plot).
+        fn line_centers(items: &[PrintItem], out: &mut Vec<f64>) {
+            for item in items {
+                match item {
+                    PrintItem::Path { ops, .. } => {
+                        let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+                        for op in ops.iter() {
+                            let pts: &[(f64, f64)] = match op {
+                                PathOp::Move(x, y) | PathOp::Line(x, y) => &[(*x, *y)],
+                                PathOp::Cubic(a, b, c, d, x, y) => &[(*a, *b), (*c, *d), (*x, *y)],
+                                _ => &[],
+                            };
+                            for &(px, py) in pts {
+                                x0 = x0.min(px);
+                                y0 = y0.min(py);
+                                x1 = x1.max(px);
+                                y1 = y1.max(py);
+                            }
+                        }
+                        if x1 - x0 > 60.0 && (3.0..25.0).contains(&(y1 - y0)) {
+                            out.push((y0 + y1) / 2.0);
+                        }
+                    }
+                    PrintItem::Transform(_, inner) | PrintItem::Group(inner) | PrintItem::Paragraphs(_, inner) => {
+                        line_centers(inner, out)
+                    }
+                    PrintItem::Cell(_, inner) => line_centers(std::slice::from_ref(&**inner), out),
+                    _ => {}
+                }
+            }
+        }
+        let render_title = |template: &str| {
+            let report = crate::parse(template).unwrap();
+            let ch = report
+                .title
+                .as_ref()
+                .unwrap()
+                .elements
+                .iter()
+                .find_map(|e| match &e.kind {
+                    crate::model::ElementKind::Chart(c) => Some(c.as_ref().clone()),
+                    _ => None,
+                })
+                .expect("a chart");
+            let mut data = DataState::default();
+            data.add_category("North".into(), "Q1".into(), 10.0);
+            data.add_category("North".into(), "Q2".into(), 14.0);
+            let all = HashMap::from([(ch.id, data)]);
+            let texts = ChartTexts { title: Some("Sales by quarter".into()), ..Default::default() };
+            let locale = crate::format::locale::EN_US.clone();
+            let mut fonts = crate::fonts::FontSet::new();
+            let items = render(&ch, &all, &texts, &mut fonts, &locale, 0.0, 0.0, 260.0, 220.0);
+            let mut centers = Vec::new();
+            line_centers(&items, &mut centers);
+            (settings(&ch).title_position, centers)
+        };
+        let (position, bottom) = render_title(TITLE_POSITION_TEMPLATE);
+        assert_eq!(position, Edge::Bottom);
+        assert_eq!(bottom.len(), 1, "only the title is a wide text line: {bottom:?}");
+        let (position, top) = render_title(&TITLE_POSITION_TEMPLATE.replace(" position=\"Bottom\"", ""));
+        assert_eq!(position, Edge::Top);
+        assert_eq!(top.len(), 1, "only the title is a wide text line: {top:?}");
+        // The chart is 220 high: the top title sits in its first lines, the bottom one
+        // below everything else.
+        assert!(top[0] < 30.0 && bottom[0] > 190.0, "top {}, bottom {}", top[0], bottom[0]);
     }
 
     #[test]
