@@ -506,6 +506,30 @@ mod tests {
     }
 
     #[test]
+    fn doubled_currency_sign_uses_the_requested_country() {
+        // Java: the code is the requested tag's country's, even when the tag is written
+        // with another locale's data, and a tag with no currency prints XXX.
+        let cases = [
+            ("en_NG", "NGN 1,234.50"),      // written with en_GB's data, Nigeria's currency
+            ("en_PH", "PHP 1,234.50"),      // written with en_US's data, the Philippines'
+            ("en_NZ", "NZD 1,234.50"),      // `$` as en_AU, but not AUD
+            ("pt_AO", "AOA 1\u{A0}234,50"), // written with pt_PT's data, Angola's currency
+            ("de_XX", "XXX 1.234,50"),      // an unknown region has no currency
+            ("en_AQ", "XXX 1,234.50"),
+            ("en", "XXX 1,234.50"), // no country at all
+            ("de", "XXX 1.234,50"),
+            ("es_IC", "XXX 1.234,50"), // a region Java has no currency for
+            ("es_EA", "XXX 1.234,50"),
+            ("es_419", "XXX 1,234.50"),
+        ];
+        for (tag, want) in cases {
+            let locale = Locale::from_tag(tag);
+            let p = NumberPattern::parse("\u{A4}\u{A4} #,##0.00", locale);
+            assert_eq!(p.format(&Value::Double(1234.5), locale).unwrap(), want, "{tag}");
+        }
+    }
+
+    #[test]
     fn locale_symbols() {
         let p = NumberPattern::parse("#,##0.00", &ES_ES);
         assert_eq!(p.format(&Value::Double(1234.5), &ES_ES).unwrap(), "1.234,50");
