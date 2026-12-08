@@ -468,9 +468,14 @@ impl Locale {
     /// (`¤¤`) in a number pattern stands for: Java's
     /// `DecimalFormatSymbols.getInternationalCurrencySymbol`.
     pub(crate) fn currency_code(&self) -> &'static str {
+        // A copy made for another tag keeps the code of the country that was asked for,
+        // which is not always the country of the data it was made from.
+        if let Some(code) = made_currency_code(self) {
+            return code;
+        }
         match split_tag(self.tag) {
             Some((_, country)) => super::currency::code(&country),
-            None => "\u{A4}\u{A4}",
+            None => "XXX",
         }
     }
 
@@ -516,11 +521,14 @@ impl Locale {
     pub fn from_tag(tag: &str) -> &'static Locale {
         let Some((language, country)) = split_tag(tag) else { return &EN_US };
         let symbol = super::currency::symbol(&language, &country);
+        // The code is the requested country's, not the data locale's: en_NG is written
+        // with en_GB's data but its currency is the naira, not the pound.
+        let code = super::currency::code(&country);
         let data = Self::data_for(&language, &country);
-        if data.currency_symbol == symbol {
+        if data.currency_symbol == symbol && data.currency_code() == code {
             data
         } else {
-            with_currency_symbol(data, symbol)
+            with_currency_symbol(data, symbol, code)
         }
     }
 
@@ -624,17 +632,34 @@ impl Locale {
     }
 }
 
-/// `data` with another currency sign. Each one is made once and kept: there are as many as
-/// locales times the symbols of the currency table, at most.
-fn with_currency_symbol(data: &'static Locale, symbol: &'static str) -> &'static Locale {
+/// `data` with another currency sign and code. Each one is made once and kept: there are
+/// as many as locales times the symbols of the currency table, at most. A copy is keyed
+/// by (data tag, symbol, code), as one data locale serves tags whose currencies differ
+/// (en_GB's data serves en_NG, whose currency is the naira, not the pound), and each
+/// copy's code is recorded in `MADE_CODES`, keyed by the copy itself, for
+/// [`Locale::currency_code`] to look up.
+fn with_currency_symbol(data: &'static Locale, symbol: &'static str, code: &'static str) -> &'static Locale {
     static MADE: std::sync::Mutex<Vec<&'static Locale>> = std::sync::Mutex::new(Vec::new());
     let mut made = MADE.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(locale) = made.iter().find(|l| l.tag == data.tag && l.currency_symbol == symbol) {
+    if let Some(locale) =
+        made.iter().find(|l| l.tag == data.tag && l.currency_symbol == symbol && made_currency_code(l) == Some(code))
+    {
         return locale;
     }
     let locale: &'static Locale = Box::leak(Box::new(Locale { currency_symbol: symbol, ..data.clone() }));
     made.push(locale);
+    MADE_CODES.lock().unwrap_or_else(|e| e.into_inner()).push((locale as *const Locale as usize, code));
     locale
+}
+
+/// The currency codes of the copies [`with_currency_symbol`] made, by the copy's address.
+static MADE_CODES: std::sync::Mutex<Vec<(usize, &'static str)>> = std::sync::Mutex::new(Vec::new());
+
+/// The currency code a copy made by [`with_currency_symbol`] was made with, if `locale`
+/// is one of those copies.
+fn made_currency_code(locale: &Locale) -> Option<&'static str> {
+    let codes = MADE_CODES.lock().unwrap_or_else(|e| e.into_inner());
+    codes.iter().find(|(at, _)| *at == locale as *const Locale as usize).map(|(_, code)| *code)
 }
 
 /// The language and country of a Java locale tag (`es_DO`, `es-DO`, `en`, `es_419`), or None
