@@ -180,6 +180,8 @@ pub(crate) struct Theme {
     /// An XML theme: a tick count gives a number axis the axis' length divided by the count,
     /// without rounding.
     pub xml: bool,
+    /// An XML theme's source, which the charts drawn with it keep (see `super::Settings`).
+    pub source: Option<std::sync::Arc<str>>,
     /// Meters are drawn on a transparent chart without a border (the theme's own round dial
     /// is not drawn: the default meter is).
     pub bare_meters: bool,
@@ -414,7 +416,7 @@ pub(crate) fn parse_xml(name: &str, source: &str) -> Result<Theme, String> {
     if root.name != "chart-theme" {
         return Err(format!("`<{}>` is not a chart theme", root.name));
     }
-    let mut t = Theme { name: name.to_string(), xml: true, ..Default::default() };
+    let mut t = Theme { name: name.to_string(), xml: true, source: Some(source.into()), ..Default::default() };
     if let Some(c) = root.child("chart-settings") {
         t.background = paint(c.child("background-paint")).flatten();
         t.border = match flag(c, "border-visible") {

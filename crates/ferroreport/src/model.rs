@@ -309,6 +309,15 @@ pub(crate) fn with_element_group(key: Option<&str>, path: &str, bottom: bool) ->
 /// by the parser.
 pub const STYLE_PROPERTIES: &str = "\u{0}StyleProperties";
 
+/// How a chart's settings that [`ChartElement`](crate::chart::ChartElement) has no field for in
+/// 1.x are read (its render type, plot `foregroundAlpha`, a meter's `shape`, a high-low chart's
+/// open and close ticks, its chart theme, where its title goes): when any of them is not the
+/// default, the chart's `dataset.increment_when` is an [`Expr::Method`] with this name, whose
+/// target is an [`Expr::Lit`] with the settings as JSON and whose one argument, if it has one,
+/// is the template's `incrementWhenExpression`. The settings travel with the chart (a copy of
+/// it has them too), so charts of different reports never share them.
+pub const CHART_SETTINGS: &str = "\u{0}ChartSettings";
+
 /// How the `<part>`s of a report book (`sectionType="Part"`) are read, since [`Report`] and
 /// [`ElementKind`] have no place for them in 1.x: each section of the book (a group header or
 /// footer, the detail) is one [`Band`] of height 0 whose elements are its parts, in order. A

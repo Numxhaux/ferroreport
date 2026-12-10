@@ -13,6 +13,12 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
   (#244, #255 by @stan270).
 - A band taller than the page whose last element is a split frame no longer leaves an empty
   page after it (#242, #256 by @stan270).
+- Chart settings that `ChartElement` has no field for (the chart theme, the title's position,
+  `foregroundAlpha`, `renderType`, a meter's `shape`, a high-low chart's open and close ticks)
+  now travel with the parsed chart instead of a table shared by the whole process, so two
+  reports parsed in one process (`ferroreport serve`, say) with otherwise identical charts no
+  longer draw with each other's settings. A chart with any of them keeps them in
+  `dataset.increment_when`, as `model::CHART_SETTINGS` describes (#246).
 
 ## 1.6.0
 

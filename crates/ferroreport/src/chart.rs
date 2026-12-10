@@ -370,9 +370,9 @@ pub struct ChartElement {
 }
 
 /// Settings of a chart that its public struct has no field for (adding one would break code
-/// that builds a `ChartElement` with a struct literal): the parser records them here, keyed by
-/// what the chart is, and drawing looks them up. A copy of a chart has the same key; a chart
-/// changed after parsing gets its settings with [`copy_settings`].
+/// that builds a `ChartElement` with a struct literal): the parser gives them to the chart with
+/// [`set_settings`], which keeps them in the chart itself ([`crate::model::CHART_SETTINGS`]), and
+/// drawing reads them with [`settings`]. A copy of a chart has them too.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Settings {
     /// Drawn as SVG (`net.sf.jasperreports.chart.render.type=svg`) rather than straight on the
@@ -426,41 +426,118 @@ pub(crate) enum MeterShape {
     Circle,
 }
 
-/// Charts with other settings than the defaults, by [`settings_key`].
-fn settings_table() -> &'static std::sync::Mutex<HashMap<u64, Settings>> {
-    static TABLE: std::sync::OnceLock<std::sync::Mutex<HashMap<u64, Settings>>> = std::sync::OnceLock::new();
-    TABLE.get_or_init(Default::default)
-}
-
-/// What identifies a chart: a hash of everything in it. Two charts alike in every public field
-/// share their settings (the last one parsed gives them).
-fn settings_key(ch: &ChartElement) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    format!("{ch:?}").hash(&mut h);
-    h.finish()
-}
-
-/// Records `s` as the settings of `ch`.
-pub(crate) fn set_settings(ch: &ChartElement, s: Settings) {
-    let key = settings_key(ch);
-    let mut table = settings_table().lock().unwrap_or_else(|e| e.into_inner());
-    if s == Settings::default() {
-        table.remove(&key);
-    } else {
-        table.insert(key, s);
+/// The settings marker of a chart's dataset ([`crate::model::CHART_SETTINGS`]), when it has one:
+/// the settings as JSON and the template's `incrementWhenExpression`.
+fn settings_marker(ds: &DatasetDef) -> Option<(&Arc<serde_json::Value>, Option<&Expr>)> {
+    match &ds.increment_when {
+        Some(Expr::Method { target, name, args, .. }) if &**name == crate::model::CHART_SETTINGS => match &**target {
+            Expr::Lit(Value::Json(json)) => Some((json, args.first())),
+            _ => None,
+        },
+        _ => None,
     }
+}
+
+/// The chart's `incrementWhenExpression`.
+pub(crate) fn increment_when(ds: &DatasetDef) -> Option<&Expr> {
+    match settings_marker(ds) {
+        Some((_, when)) => when,
+        None => ds.increment_when.as_ref(),
+    }
+}
+
+/// Gives `ch` the settings `s`, in place of those it had.
+pub(crate) fn set_settings(ch: &mut ChartElement, s: Settings) {
+    let when = increment_when(&ch.dataset).cloned();
+    ch.dataset.increment_when = if s == Settings::default() {
+        when
+    } else {
+        Some(Expr::Method {
+            target: Box::new(Expr::Lit(Value::Json(Arc::new(s.to_json())))),
+            name: crate::model::CHART_SETTINGS.into(),
+            args: when.into_iter().collect(),
+            safe: false,
+            property: false,
+        })
+    };
 }
 
 /// The settings of `ch` (the defaults for a chart the parser did not make).
 pub(crate) fn settings(ch: &ChartElement) -> Settings {
-    let key = settings_key(ch);
-    settings_table().lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned().unwrap_or_default()
+    let Some((json, _)) = settings_marker(&ch.dataset) else {
+        return Settings::default();
+    };
+    // Drawing a chart asks for its settings several times: the last few read are kept, with
+    // their JSON, so a pointer names the same settings as long as it is kept.
+    thread_local!(static RECENT: std::cell::RefCell<Vec<(Arc<serde_json::Value>, Settings)>> = const { std::cell::RefCell::new(Vec::new()) });
+    RECENT.with(|recent| {
+        let mut recent = recent.borrow_mut();
+        if let Some((_, s)) = recent.iter().find(|(j, _)| Arc::ptr_eq(j, json)) {
+            return s.clone();
+        }
+        let s = Settings::from_json(json);
+        if recent.len() >= 8 {
+            recent.remove(0);
+        }
+        recent.push((json.clone(), s.clone()));
+        s
+    })
 }
 
-/// Gives `to`, a changed copy of `from`, the settings of `from`.
-pub(crate) fn copy_settings(from: &ChartElement, to: &ChartElement) {
-    set_settings(to, settings(from));
+impl Settings {
+    fn to_json(&self) -> serde_json::Value {
+        use serde_json::json;
+        let edge = |e: Edge| match e {
+            Edge::Top => "Top",
+            Edge::Bottom => "Bottom",
+            Edge::Left => "Left",
+            Edge::Right => "Right",
+        };
+        json!({
+            "svg": self.svg,
+            "foregroundAlpha": self.foreground_alpha,
+            "meterShape": match self.meter_shape {
+                MeterShape::Pie => "pie",
+                MeterShape::Chord => "chord",
+                MeterShape::Circle => "circle",
+            },
+            "showOpenTicks": self.show_open_ticks,
+            "showCloseTicks": self.show_close_ticks,
+            "mercuryByRange": self.mercury_by_range,
+            "theme": self.theme.as_ref().map(|t| json!({ "name": t.name, "xml": t.source.as_deref() })),
+            "titlePosition": edge(self.title_position),
+            "themeSeries": self.theme_series,
+        })
+    }
+
+    fn from_json(j: &serde_json::Value) -> Settings {
+        let d = Settings::default();
+        let flag = |name: &str, default: bool| j[name].as_bool().unwrap_or(default);
+        let theme = j["theme"]["name"].as_str().and_then(|name| match j["theme"]["xml"].as_str() {
+            Some(source) => theme::parse_xml(name, source).ok(),
+            None => theme::built_in(name),
+        });
+        Settings {
+            svg: flag("svg", d.svg),
+            foreground_alpha: j["foregroundAlpha"].as_f64().map_or(d.foreground_alpha, |a| a as f32),
+            meter_shape: match j["meterShape"].as_str() {
+                Some("chord") => MeterShape::Chord,
+                Some("circle") => MeterShape::Circle,
+                _ => MeterShape::Pie,
+            },
+            show_open_ticks: flag("showOpenTicks", d.show_open_ticks),
+            show_close_ticks: flag("showCloseTicks", d.show_close_ticks),
+            mercury_by_range: flag("mercuryByRange", d.mercury_by_range),
+            theme: theme.map(Arc::new),
+            title_position: match j["titlePosition"].as_str() {
+                Some("Bottom") => Edge::Bottom,
+                Some("Left") => Edge::Left,
+                Some("Right") => Edge::Right,
+                _ => Edge::Top,
+            },
+            theme_series: flag("themeSeries", d.theme_series),
+        }
+    }
 }
 
 /// Values collected for one chart.
@@ -2439,6 +2516,56 @@ fn multi_axis(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_travel_with_the_chart() {
+        let report = crate::parse(TITLE_POSITION_TEMPLATE).unwrap();
+        let mut ch = report
+            .title
+            .as_ref()
+            .unwrap()
+            .elements
+            .iter()
+            .find_map(|e| match &e.kind {
+                crate::model::ElementKind::Chart(c) => Some(c.as_ref().clone()),
+                _ => None,
+            })
+            .expect("a chart");
+        assert_eq!(settings(&ch).title_position, Edge::Bottom);
+        let when = Expr::Lit(Value::Bool(true));
+        let xml = r##"<chart-theme><plot-settings><series-color-sequence type="color" color="#1F4E79"/></plot-settings></chart-theme>"##;
+        let themes = theme::BUILT_IN
+            .iter()
+            .map(|name| theme::built_in(name).unwrap())
+            .chain([theme::parse_xml("blue", xml).unwrap()])
+            .map(|t| Some(Arc::new(t)))
+            .chain([None]);
+        for (i, theme) in themes.enumerate() {
+            for increment in [None, Some(when.clone())] {
+                ch.dataset.increment_when = increment.clone();
+                let s = Settings {
+                    svg: i % 2 == 0,
+                    foreground_alpha: 0.25 * i as f32,
+                    meter_shape: [MeterShape::Pie, MeterShape::Chord, MeterShape::Circle][i % 3],
+                    show_open_ticks: i % 2 == 1,
+                    show_close_ticks: i % 3 == 1,
+                    mercury_by_range: i % 3 == 2,
+                    theme_series: theme.is_some(),
+                    theme: theme.clone(),
+                    title_position: [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right][i % 4],
+                };
+                set_settings(&mut ch, s.clone());
+                assert_eq!(settings(&ch), s);
+                // A copy has them, and the increment condition stays what it was.
+                assert_eq!(settings(&ch.clone()), s);
+                assert_eq!(format!("{:?}", increment_when(&ch.dataset)), format!("{:?}", increment.as_ref()));
+                // The defaults leave nothing behind.
+                set_settings(&mut ch, Settings::default());
+                assert_eq!(format!("{:?}", ch.dataset.increment_when), format!("{increment:?}"));
+                assert_eq!(settings(&ch), Settings::default());
+            }
+        }
+    }
 
     #[test]
     fn time_periods_and_date_ticks() {

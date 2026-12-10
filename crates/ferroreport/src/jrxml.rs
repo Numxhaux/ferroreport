@@ -2460,7 +2460,7 @@ impl Parser {
             theme: theme.clone(),
             title_position,
         };
-        let element = ChartElement {
+        let mut element = ChartElement {
             dial,
             axes,
             axis_color,
@@ -2529,7 +2529,7 @@ impl Parser {
             value_format,
             boxed,
         };
-        crate::chart::set_settings(&element, settings);
+        crate::chart::set_settings(&mut element, settings);
         Ok(element)
     }
 
