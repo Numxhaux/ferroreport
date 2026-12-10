@@ -19,6 +19,12 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
   reports parsed in one process (`ferroreport serve`, say) with otherwise identical charts no
   longer draw with each other's settings. A chart with any of them keeps them in
   `dataset.increment_when`, as `model::CHART_SETTINGS` describes (#246).
+- Subreports that go on over several pages print their column footer on every page, right
+  under the last row that fits and above the subreport's page footer, with the values of that
+  page (running totals so far, the page's and the column's totals), as JasperReports does; room
+  is kept for it, so each page holds the rows JasperReports puts there and the summary lands
+  on the same page. Floating column footers (`isFloatColumnFooter`) print the same way. Before,
+  the column footer printed only at the very end of the subreport (#198).
 
 ## 1.6.0
 
