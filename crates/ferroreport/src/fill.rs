@@ -807,7 +807,6 @@ fn chart_over_run(
     inner.dataset.run = None;
     inner.evaluation_time = EvaluationTime::Now;
     inner.evaluation_group = None;
-    crate::chart::copy_settings(ch, &inner);
     let report = crate::table::chart_report(inner, run, w, h);
     let (params, records) = run_inputs(run, &report, scope, env, "chart", images)?;
     if images.depth >= MAX_SUBREPORT_DEPTH {
@@ -4881,7 +4880,7 @@ impl<'a> Filler<'a> {
             if !pred(&ds.increment) || ds.run.is_some() {
                 continue;
             }
-            if let Some(w) = &ds.increment_when {
+            if let Some(w) = crate::chart::increment_when(ds) {
                 if !condition(&eval(w, &ctx, env)?, env)? {
                     continue;
                 }

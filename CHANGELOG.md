@@ -4,6 +4,15 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 [semantic versioning](https://semver.org); what that covers is in the README under
 [Stability](README.md#stability).
 
+## Unreleased
+
+- Chart settings that `ChartElement` has no field for (the chart theme, the title's position,
+  `foregroundAlpha`, `renderType`, a meter's `shape`, a high-low chart's open and close ticks)
+  now travel with the parsed chart instead of a table shared by the whole process, so two
+  reports parsed in one process (`ferroreport serve`, say) with otherwise identical charts no
+  longer draw with each other's settings. A chart with any of them keeps them in
+  `dataset.increment_when`, as `model::CHART_SETTINGS` describes (#246).
+
 ## 1.6.0
 
 Report books (`sectionType="Part"`) with a table of contents; chart themes, built in and XML
