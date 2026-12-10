@@ -4,6 +4,15 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 [semantic versioning](https://semver.org); what that covers is in the README under
 [Stability](README.md#stability).
 
+## Unreleased
+
+- Text elements that differ only in their paragraph settings (indents, tab stops,
+  `spacingBefore`) each keep their own: two `$F{note}` fields of the same font, size, alignment
+  and line spacing, one with a left indent and tab stops, were both printed with the settings of
+  the one parsed last (#240). The settings now go with each element, through conditional
+  styles, style properties, fields evaluated later and texts that continue on the next page.
+  Fixture 85.
+
 ## 1.6.0
 
 Report books (`sectionType="Part"`) with a table of contents; chart themes, built in and XML

@@ -295,6 +295,37 @@ pub(crate) fn with_element_group(key: Option<&str>, path: &str, bottom: bool) ->
     Some(format!("{ELEMENT_GROUP}{path}{flag}\u{0}{}", own.unwrap_or("")))
 }
 
+/// How a text element's own paragraph settings (indents, tab stops, spacing) are found, since
+/// [`TextStyle`] has no place for them in 1.x: the parser keeps the settings in a hidden report
+/// parameter ([`crate::text::PARAGRAPHS`]) and starts the element's own key (after its
+/// [`ELEMENT_GROUP`] part, if any) with this marker, then the handle of its settings (16 hex
+/// digits, empty for none), then, when its conditional-style variants differ in them, a `;` and
+/// the handles of each variant's separated by commas, then a NUL and the element's own key. The
+/// filler lays out each element's text with the settings its key names.
+pub const PARAGRAPH: &str = "\u{0}Paragraph";
+
+/// The paragraph handles in `key` ([`PARAGRAPH`]), if it has any.
+pub(crate) fn paragraph_handles(key: Option<&str>) -> Option<&str> {
+    let own = element_group(key).2?;
+    let rest = own.strip_prefix(PARAGRAPH)?;
+    Some(rest.split_once('\u{0}').map_or(rest, |(handles, _)| handles))
+}
+
+/// `key` with the paragraph handles `handles` (none: without any), as [`PARAGRAPH`] encodes
+/// them, its element group and own key kept.
+pub(crate) fn with_paragraph_handles(key: Option<&str>, handles: Option<&str>) -> Option<String> {
+    let (path, bottom, own) = element_group(key);
+    let own = match own.map(|o| o.strip_prefix(PARAGRAPH).map_or(o, |r| r.split_once('\u{0}').map_or("", |(_, k)| k))) {
+        Some("") => None,
+        own => own,
+    };
+    let own = match handles {
+        Some(h) => Some(format!("{PARAGRAPH}{h}\u{0}{}", own.unwrap_or(""))),
+        None => own.map(str::to_string),
+    };
+    with_element_group(own.as_deref(), path, bottom)
+}
+
 /// How an element's style and PDF field `<propertyExpression>`s are read, since
 /// [`Element`] has no place for them in 1.x: the element gets [`ConditionalStyles`] (with the
 /// one variant it has without conditions, when its style has no conditional styles), whose
@@ -973,4 +1004,31 @@ pub struct TableColumn {
 pub struct TableCell {
     pub height: f32,
     pub element: Element,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paragraph_handles_keep_the_element_group_and_own_key() {
+        let h = "00000000000000ab";
+        for (key, own) in [(None, None), (Some("total"), Some("total"))] {
+            let with = with_paragraph_handles(key, Some(h));
+            assert_eq!(paragraph_handles(with.as_deref()), Some(h));
+            // In an element group, after it.
+            let grouped = with_element_group(with.as_deref(), "/1", true);
+            assert_eq!(element_group(grouped.as_deref()).0, "/1");
+            assert!(element_group(grouped.as_deref()).1);
+            assert_eq!(paragraph_handles(grouped.as_deref()), Some(h));
+            let picked = with_paragraph_handles(grouped.as_deref(), Some(";1,2"));
+            assert_eq!(paragraph_handles(picked.as_deref()), Some(";1,2"));
+            assert_eq!(element_group(picked.as_deref()).0, "/1");
+            // Without them, the key as it was.
+            assert_eq!(with_paragraph_handles(with.as_deref(), None).as_deref(), own);
+            let ungrouped = with_paragraph_handles(grouped.as_deref(), None);
+            assert_eq!(element_group(ungrouped.as_deref()), ("/1", true, own));
+        }
+        assert_eq!(paragraph_handles(Some("total")), None);
+    }
 }
