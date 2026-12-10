@@ -7,9 +7,10 @@
 
 use super::locale::Locale;
 use super::zone_names as names;
-use chrono::{Duration, LocalResult, NaiveDateTime, Offset, TimeZone as _};
-use chrono_tz::{OffsetComponents, Tz};
+use chrono::{Datelike, Duration, NaiveDateTime, Timelike};
+use jiff::tz::AmbiguousOffset;
 use std::cell::Cell;
+use std::sync::Mutex;
 
 /// A time zone as `java.util.TimeZone.getTimeZone` reads an ID.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,10 +22,60 @@ enum Kind {
     Utc,
     /// A zone of the tz database (`America/Santo_Domingo`), with the index of the ID Java names
     /// it by in its table of names.
-    Named { rules: Tz, names: Option<u16> },
+    Named { rules: Rules, names: Option<u16> },
     /// A fixed offset in seconds: Java's custom IDs (`GMT-04:00`) and `EST`, `MST`, `HST`. `names`
     /// as in `Named`; a custom ID has none.
     Fixed { seconds: i32, names: Option<u16> },
+}
+
+/// The rules of a tz database zone, from the database built into ferroreport (jiff's copy), so
+/// that every machine and wasm write the same. Each zone is loaded once and kept.
+#[derive(Clone, Copy)]
+struct Rules(&'static jiff::tz::TimeZone);
+
+impl Rules {
+    /// The zone named exactly `id` (Java's IDs are case-sensitive).
+    fn get(id: &str) -> Option<Rules> {
+        static LOADED: Mutex<Vec<&'static jiff::tz::TimeZone>> = Mutex::new(Vec::new());
+        let mut loaded = LOADED.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(zone) = loaded.iter().find(|zone| zone.iana_name() == Some(id)) {
+            return Some(Rules(zone));
+        }
+        let zone = jiff::tz::db().get(id).ok().filter(|zone| zone.iana_name() == Some(id))?;
+        let zone: &'static jiff::tz::TimeZone = Box::leak(Box::new(zone));
+        loaded.push(zone);
+        Some(Rules(zone))
+    }
+
+    fn name(self) -> &'static str {
+        self.0.iana_name().unwrap_or("")
+    }
+
+    /// The offset in seconds at the instant `utc`, and whether the database calls it daylight
+    /// saving time.
+    fn at(self, utc: NaiveDateTime) -> (i32, bool) {
+        match jiff::Timestamp::from_second(utc.and_utc().timestamp()) {
+            Ok(ts) => {
+                let info = self.0.to_offset_info(ts);
+                (info.offset().seconds(), info.dst().is_dst())
+            }
+            Err(_) => (0, false),
+        }
+    }
+}
+
+impl PartialEq for Rules {
+    fn eq(&self, other: &Rules) -> bool {
+        std::ptr::eq(self.0, other.0)
+    }
+}
+
+impl Eq for Rules {}
+
+impl std::fmt::Debug for Rules {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.name())
+    }
 }
 
 thread_local! {
@@ -67,11 +118,11 @@ impl TimeZone {
             // `EST`, `MST` and `HST` are fixed offsets (`-05:00`), the others zones.
             Some((_, rules)) => match custom_offset(rules) {
                 Some(seconds) => return Some(TimeZone(Kind::Fixed { seconds, names: index })),
-                None => return rules.parse::<Tz>().ok().map(|tz| TimeZone(Kind::Named { rules: tz, names: index })),
+                None => return Rules::get(rules).map(|rules| TimeZone(Kind::Named { rules, names: index })),
             },
             None => {
-                if let Ok(tz) = id.parse::<Tz>() {
-                    return Some(TimeZone(Kind::Named { rules: tz, names: index }));
+                if let Some(rules) = Rules::get(id) {
+                    return Some(TimeZone(Kind::Named { rules, names: index }));
                 }
             }
         }
@@ -94,7 +145,7 @@ impl TimeZone {
     pub fn local(self, utc: NaiveDateTime) -> NaiveDateTime {
         match self.0 {
             Kind::Utc => utc,
-            Kind::Named { rules, .. } => rules.from_utc_datetime(&utc).naive_local(),
+            Kind::Named { rules, .. } => utc + Duration::seconds(rules.at(utc).0 as i64),
             Kind::Fixed { seconds, .. } => utc + Duration::seconds(seconds as i64),
         }
     }
@@ -106,16 +157,26 @@ impl TimeZone {
     pub fn utc(self, local: NaiveDateTime) -> NaiveDateTime {
         match self.0 {
             Kind::Utc => local,
-            Kind::Named { rules, .. } => match rules.from_local_datetime(&local) {
-                LocalResult::Single(dt) => dt.naive_utc(),
-                LocalResult::Ambiguous(a, b) => a.naive_utc().max(b.naive_utc()),
-                LocalResult::None => {
-                    // The offset of the clock before it moved, a few hours earlier.
-                    let before = rules.offset_from_local_datetime(&(local - Duration::hours(6))).earliest();
-                    let seconds = before.map(|o| o.fix().local_minus_utc()).unwrap_or(0);
-                    local - Duration::seconds(seconds as i64)
-                }
-            },
+            Kind::Named { rules, .. } => {
+                let civil = jiff::civil::DateTime::new(
+                    local.year().try_into().unwrap_or(i16::MAX),
+                    local.month() as i8,
+                    local.day() as i8,
+                    local.hour() as i8,
+                    local.minute() as i8,
+                    local.second() as i8,
+                    0,
+                );
+                let seconds = match civil.map(|civil| rules.0.to_ambiguous_timestamp(civil).offset()) {
+                    Ok(AmbiguousOffset::Unambiguous { offset }) => offset.seconds(),
+                    // The clock skips it: read with the offset from before it moved.
+                    Ok(AmbiguousOffset::Gap { before, .. }) => before.seconds(),
+                    // The clock repeats it: the later instant, the smaller offset.
+                    Ok(AmbiguousOffset::Fold { before, after }) => before.seconds().min(after.seconds()),
+                    Err(_) => 0,
+                };
+                local - Duration::seconds(seconds as i64)
+            }
             Kind::Fixed { seconds, .. } => local - Duration::seconds(seconds as i64),
         }
     }
@@ -136,19 +197,18 @@ impl TimeZone {
             Kind::Utc => (0, false),
             Kind::Named { rules, .. } => {
                 let utc = self.utc(local);
-                let offset = rules.offset_from_utc_datetime(&utc);
-                let dst = offset.dst_offset();
-                // A zone whose standard time is its summer time, winter being "daylight" time
-                // an hour back (Europe/Dublin in the tz database), is told as Java's data tells
-                // it: summer is daylight time.
-                let daylight = if dst.is_zero() {
-                    (1..12).any(|month| {
-                        rules.offset_from_utc_datetime(&(utc + Duration::days(30 * month))).dst_offset() < Duration::zero()
-                    })
+                let (offset, dst) = rules.at(utc);
+                // Daylight time is the one ahead of the zone's other time of the year. A zone
+                // whose standard time is its summer time, winter being "daylight" time an hour
+                // back (Europe/Dublin in the tz database), is told as Java's data tells it:
+                // summer is daylight time.
+                let others = (1..12).map(|month| rules.at(utc + Duration::days(30 * month)));
+                let daylight = if dst {
+                    others.filter(|&(_, dst)| !dst).all(|(other, _)| offset > other)
                 } else {
-                    dst > Duration::zero()
+                    others.filter(|&(_, dst)| dst).any(|(other, _)| other < offset)
                 };
-                (offset.fix().local_minus_utc(), daylight)
+                (offset, daylight)
             }
             Kind::Fixed { seconds, .. } => (seconds, false),
         }
@@ -225,7 +285,7 @@ mod tests {
     fn reads_ids_as_java_does() {
         assert_eq!(TimeZone::parse("UTC"), Some(TimeZone::UTC));
         assert!(matches!(kind("America/Santo_Domingo"), Some(Kind::Named { names: Some(_), .. })));
-        assert!(matches!(kind("PST"), Some(Kind::Named { rules: Tz::America__Los_Angeles, .. })));
+        assert!(matches!(kind("PST"), Some(Kind::Named { rules, .. }) if rules.name() == "America/Los_Angeles"));
         assert!(matches!(kind("EST"), Some(Kind::Fixed { seconds: -18000, names: Some(_) })));
         assert_eq!(kind("GMT-04:00"), Some(Kind::Fixed { seconds: -14400, names: None }));
         assert_eq!(kind("GMT+5:30"), Some(Kind::Fixed { seconds: 19800, names: None }));
