@@ -78,6 +78,11 @@ public class MigrateCheck {
                     for (JRParameter p : report.getParameters()) ptypes.put(p.getName(), p.getValueClass());
                     mapper.readTree(new File(job[3])).fields().forEachRemaining(e -> params.put(e.getKey(), convert(e.getValue(), ptypes.get(e.getKey()))));
                 }
+                // A REPORT_TIME_ZONE in the parameters is the machine's zone too, as ferroreport
+                // reads the dates of the rows: on the report's clock.
+                Object given = params.get(JRParameter.REPORT_TIME_ZONE);
+                zone = given instanceof TimeZone ? (TimeZone) given : TimeZone.getTimeZone("UTC");
+                TimeZone.setDefault(zone);
                 JRDataSource ds;
                 if (job[2].equals("-")) {
                     ds = new JREmptyDataSource(0);
@@ -107,6 +112,9 @@ public class MigrateCheck {
             }
         }
     }
+
+    /** The time zone of the job at hand: UTC, or its parameters' REPORT_TIME_ZONE. */
+    static TimeZone zone = TimeZone.getTimeZone("UTC");
 
     static Object convert(JsonNode v, Class<?> type) {
         if (v == null || v.isNull()) return null;
@@ -141,10 +149,12 @@ public class MigrateCheck {
             if (type == Float.class) return (float) v.asDouble();
             if (type == BigDecimal.class) return new BigDecimal(v.asText());
             if (type == Boolean.class) return v.asBoolean();
+            if (type == TimeZone.class) return TimeZone.getTimeZone(v.asText());
             if (Date.class.isAssignableFrom(type)) {
+                if (v.isIntegralNumber()) return new Date(v.asLong());
                 String s = v.asText();
                 SimpleDateFormat f = new SimpleDateFormat(s.length() > 10 ? "yyyy-MM-dd'T'HH:mm:ss" : "yyyy-MM-dd");
-                f.setTimeZone(TimeZone.getTimeZone("UTC"));
+                f.setTimeZone(zone);
                 Date d = f.parse(s);
                 if (type == java.sql.Timestamp.class) return new java.sql.Timestamp(d.getTime());
                 if (type == java.sql.Date.class) return new java.sql.Date(d.getTime());

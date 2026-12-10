@@ -6,6 +6,7 @@
 use super::parser::{BinOp, Expr, UnOp};
 use crate::error::{Error, Result};
 use crate::format::date::format_date;
+use crate::format::zone;
 use crate::format::{Locale, NumberPattern};
 use crate::value::{JavaType, Value};
 use chrono::NaiveDateTime;
@@ -466,7 +467,7 @@ fn method(recv: Value, name: &str, args: Vec<Value>, env: &EvalEnv) -> Result<Va
         Value::Json(j) => json_method(j, name, &args),
         Value::Bool(b) if name == "booleanValue" => Ok(Value::Bool(*b)),
         Value::Date(d) => match name {
-            "getTime" => Ok(Value::Long(d.and_utc().timestamp_millis())),
+            "getTime" => Ok(Value::Long(zone::current().utc(*d).and_utc().timestamp_millis())),
             // The getters of java.util.Date, with its conventions: years from 1900, months from 0.
             "getYear" => Ok(Value::Int(chrono::Datelike::year(d) - 1900)),
             "getMonth" => Ok(Value::Int(chrono::Datelike::month0(d) as i32)),
@@ -847,10 +848,12 @@ fn color_text(v: &Value, what: &str) -> Result<String> {
 fn construct(class: &str, args: Vec<Value>, env: &EvalEnv) -> Result<Value> {
     let what = format!("new {class}");
     Ok(match class {
-        "Date" | "Timestamp" if args.is_empty() => Value::Date(env.now),
+        // `now` is an instant in UTC; a date is on the report's clock.
+        "Date" | "Timestamp" if args.is_empty() => Value::Date(zone::current().local(env.now)),
         "Date" | "Timestamp" => {
             let ms = int_arg(&args, 0, &what)?;
-            Value::Date(chrono::DateTime::from_timestamp_millis(ms).ok_or_else(|| Error::eval("bad timestamp"))?.naive_utc())
+            let utc = chrono::DateTime::from_timestamp_millis(ms).ok_or_else(|| Error::eval("bad timestamp"))?.naive_utc();
+            Value::Date(zone::current().local(utc))
         }
         "String" => Value::str(args.first().map(|v| v.to_java_string()).unwrap_or_default()),
         // java.awt.Color, as its `#RRGGBB` text: what a style property such as

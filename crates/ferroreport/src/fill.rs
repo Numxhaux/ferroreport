@@ -3288,6 +3288,7 @@ fn run_subreport(le: &mut LayoutEnv, sr: &SubreportElement) -> Result<(Arc<Vec<S
         params.insert(name.clone(), eval(e, le.scope, le.env)?);
     }
     params.entry("REPORT_LOCALE".into()).or_insert_with(|| le.scope.param("REPORT_LOCALE").unwrap_or_default());
+    params.entry("REPORT_TIME_ZONE".into()).or_insert_with(|| le.scope.param("REPORT_TIME_ZONE").unwrap_or_default());
     inherit_hyphenation(&mut params, &report, le.scope);
 
     let connection = le.images.connection.clone();
@@ -4580,6 +4581,7 @@ fn run_inputs(
         params.insert(name.clone(), eval(e, scope, env)?);
     }
     params.entry("REPORT_LOCALE".into()).or_insert_with(|| scope.param("REPORT_LOCALE").unwrap_or_default());
+    params.entry("REPORT_TIME_ZONE".into()).or_insert_with(|| scope.param("REPORT_TIME_ZONE").unwrap_or_default());
     inherit_hyphenation(&mut params, report, scope);
     if let Ok(bundle) = scope.param(crate::expr::eval::RESOURCE_BUNDLE) {
         params.entry(crate::expr::eval::RESOURCE_BUNDLE.into()).or_insert(bundle);
@@ -4598,6 +4600,16 @@ fn run_inputs(
     };
     let records = crate::data::records_from_json(report, &rows)?;
     Ok((params, records))
+}
+
+/// The time zone `REPORT_TIME_ZONE` names: an ID such as `America/Santo_Domingo` (UTC when
+/// null, as when it is not given).
+fn time_zone(params: &HashMap<String, Value>) -> Result<crate::format::zone::TimeZone> {
+    match params.get("REPORT_TIME_ZONE") {
+        Some(Value::Str(id)) => crate::format::zone::TimeZone::from_param(id),
+        None | Some(Value::Null) => Ok(crate::format::zone::TimeZone::UTC),
+        Some(other) => Err(Error::Data(format!("REPORT_TIME_ZONE is a {}, expected a time zone ID", other.type_name()))),
+    }
 }
 
 /// A subreport, table or list without a hyphenation setting of its own hyphenates as the
@@ -4692,6 +4704,8 @@ struct Pending {
 }
 
 struct Filler<'a> {
+    /// The report's time zone, while it is filled.
+    _zone: crate::format::zone::ZoneGuard,
     report: &'a Report,
     /// See [`LayoutEnv::frame_styles`].
     frame_styles: HashMap<String, StyledParts>,
@@ -6759,6 +6773,8 @@ fn new_filler<'a>(
         params.insert(crate::expr::eval::RESOURCE_BUNDLE.into(), Value::Json(Arc::new(serde_json::Value::Object(texts))));
     }
     params.entry("REPORT_TIME_ZONE".into()).or_insert_with(|| Value::str("UTC"));
+    // Dates are written on the report's clock from here on, its parameters' defaults too.
+    let zone = crate::format::zone::enter(time_zone(&params)?);
     params.entry("IS_IGNORE_PAGINATION".into()).or_insert(Value::Bool(false));
     for p in &report.parameters {
         if params.contains_key(&p.name) {
@@ -6790,6 +6806,7 @@ fn new_filler<'a>(
 
     let committed = vec![VarState::default(); defs.len()];
     Ok(Filler {
+        _zone: zone,
         report,
         frame_styles: HashMap::new(),
         rows,

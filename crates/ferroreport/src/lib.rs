@@ -152,6 +152,8 @@ pub struct Renderer {
     /// The tag the locale was set with (`fr_MC`), which `locale` may only borrow its data for
     /// (`fr_FR`): `REPORT_LOCALE`, the resource bundles and the PDF's language go by it.
     locale_tag: String,
+    /// The `REPORT_TIME_ZONE` reports fill with when their parameters give none.
+    time_zone: Option<String>,
     now: Option<NaiveDateTime>,
     limits: Limits,
     xlsx: xlsx::XlsxOptions,
@@ -177,6 +179,7 @@ impl Renderer {
             images: image::ImageStore::new(),
             locale: &format::locale::EN_US,
             locale_tag: format::locale::EN_US.tag.to_string(),
+            time_zone: None,
             now: None,
             limits: Limits::default(),
             xlsx: Default::default(),
@@ -201,13 +204,29 @@ impl Renderer {
         self
     }
 
-    /// `params` with the renderer's locale as `REPORT_LOCALE`, unless they give one.
+    /// Sets the time zone dates are written in (`America/Santo_Domingo`, `Europe/Madrid`,
+    /// `GMT-04:00`...), as the `REPORT_TIME_ZONE` parameter does, which wins when given: `z`,
+    /// `zzzz`, `Z` and `X` write that zone's name and offset, daylight saving time included,
+    /// and `new Date()` and milliseconds since 1970 are on its clock. The dates in the rows are
+    /// taken as dates and times on that clock, as written. UTC by default. A zone ferroreport
+    /// does not know stops the render with [`Error::Data`].
+    pub fn time_zone(mut self, id: &str) -> Renderer {
+        self.time_zone = Some(id.to_string());
+        self
+    }
+
+    /// `params` with the renderer's locale as `REPORT_LOCALE` and its time zone as
+    /// `REPORT_TIME_ZONE`, unless they give them.
     fn with_locale(&self, mut params: HashMap<String, Value>) -> HashMap<String, Value> {
         params.entry("REPORT_LOCALE".into()).or_insert_with(|| Value::str(self.locale_tag.as_str()));
+        if let Some(zone) = &self.time_zone {
+            params.entry("REPORT_TIME_ZONE".into()).or_insert_with(|| Value::str(zone.as_str()));
+        }
         params
     }
 
-    /// Fixes the value of `new java.util.Date()` (useful for reproducible output).
+    /// Fixes the value of `new java.util.Date()` (useful for reproducible output): the instant,
+    /// in UTC, which a report in another time zone writes on its own clock.
     pub fn now(mut self, now: NaiveDateTime) -> Renderer {
         self.now = Some(now);
         self
@@ -694,8 +713,16 @@ impl Renderer {
         params: &serde_json::Value,
         format: Format,
     ) -> Result<Vec<u8>> {
-        let records = data::records_from_json(report, rows)?;
-        let params = params_from_json(report, params)?;
+        let params = self.with_locale(params_from_json(report, params)?);
+        // Milliseconds since 1970 in the rows are read on the report's clock.
+        let zone = match params.get("REPORT_TIME_ZONE") {
+            Some(Value::Str(id)) => format::zone::TimeZone::from_param(id)?,
+            _ => format::zone::TimeZone::UTC,
+        };
+        let records = {
+            let _zone = format::zone::enter(zone);
+            data::records_from_json(report, rows)?
+        };
         let mut out = Vec::new();
         if matches!(format, Format::Xlsx | Format::Ods | Format::Odt) {
             // A workbook or an OpenDocument file may read the rows more than once.

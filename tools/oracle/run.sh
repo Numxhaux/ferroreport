@@ -16,7 +16,8 @@ if [ ! -f "$OUT/Oracle.class" ] || [ "$DIR/Oracle.java" -nt "$OUT/Oracle.class" 
 fi
 # The Java runtime's logical fonts (SansSerif...) as on a stock Linux server: DejaVu. The time
 # zone is UTC and the locale en_US, as tools/samples.py and `ferroreport migrate --jasper` run it:
-# Oracle.java reads dates and sets REPORT_TIME_ZONE in UTC and REPORT_LOCALE to en_US, and
+# Oracle.java reads dates and sets REPORT_TIME_ZONE in UTC (or in the REPORT_TIME_ZONE of the
+# parameters, which then is the runtime's zone too) and REPORT_LOCALE to en_US, and
 # expressions such as new SimpleDateFormat("MMMM").format($F{date}) or String.format("%.2f", ...)
 # use the runtime's own zone and locale, whatever the machine's are.
 export FONTCONFIG_FILE="$DIR/fonts.conf"

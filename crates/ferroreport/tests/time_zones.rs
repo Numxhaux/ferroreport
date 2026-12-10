@@ -1,0 +1,115 @@
+//! `REPORT_TIME_ZONE`: dates written in the report's time zone, its names in the report's
+//! locale, as Java 21 writes them (tests/data/time_zones.tsv, made by tools/zones/ZoneCases.java).
+
+use ferroreport::{Format, Renderer};
+use serde_json::json;
+
+const DATA: &str = include_str!("data/time_zones.tsv");
+
+/// The patterns of ZoneCases.PATTERNS, one text field each.
+const PATTERNS: [&str; 9] = ["yyyy-MM-dd HH:mm:ss z", "zzzz", "Z", "X", "XX", "XXX", "full", "long", "hide,long"];
+
+fn template(patterns: &[&str], expression: &str) -> String {
+    let fields: String = patterns
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            format!(
+                r#"<textField pattern="{p}"><reportElement x="0" y="{}" width="555" height="20"/><textFieldExpression><![CDATA[{expression}]]></textFieldExpression></textField>"#,
+                i * 20
+            )
+        })
+        .collect();
+    format!(
+        r#"<jasperReport name="zones" pageWidth="595" pageHeight="842" columnWidth="555" leftMargin="20" rightMargin="20" topMargin="20" bottomMargin="20">
+  <field name="when" class="java.util.Date"/>
+  <detail><band height="{}">{fields}</band></detail>
+</jasperReport>"#,
+        patterns.len() * 20
+    )
+}
+
+fn render(template: &str, tag: &str, rows: serde_json::Value, params: serde_json::Value) -> Vec<String> {
+    let csv = Renderer::new().locale(tag).render_json_as(template, &rows, &params, Format::Csv).unwrap();
+    String::from_utf8(csv).unwrap().lines().map(|l| l.trim_matches('"').to_string()).collect()
+}
+
+/// Instants (milliseconds since 1970 in the rows) written in each zone and locale.
+#[test]
+fn instants_are_written_in_the_report_time_zone() {
+    let template = template(&PATTERNS, "$F{when}");
+    let mut cases = std::collections::BTreeMap::<(&str, &str), Vec<Vec<&str>>>::new();
+    for line in DATA.lines().filter(|l| l.starts_with("I\t")) {
+        let cols: Vec<&str> = line.split('\t').collect();
+        cases.entry((cols[1], cols[2])).or_default().push(cols[3..].to_vec());
+    }
+    assert!(cases.len() > 300);
+    for ((zone, tag), rows) in cases {
+        let data: Vec<_> = rows.iter().map(|r| json!({ "when": r[0].parse::<i64>().unwrap() })).collect();
+        let got = render(&template, tag, json!(data), json!({ "REPORT_TIME_ZONE": zone }));
+        let want: Vec<&str> = rows.iter().flat_map(|r| r[2..].iter().copied()).collect();
+        assert_eq!(got, want, "{zone} {tag}");
+    }
+}
+
+/// Dates in the rows are times on the report's clock, as written; a time the clock skips is
+/// written as Java writes it, a time it repeats is standard time.
+#[test]
+fn dates_in_the_rows_are_on_the_report_clock() {
+    let template = template(&["yyyy-MM-dd HH:mm:ss z Z"], "$F{when}");
+    let mut cases = std::collections::BTreeMap::<&str, Vec<(&str, &str)>>::new();
+    for line in DATA.lines().filter(|l| l.starts_with("L\t")) {
+        let cols: Vec<&str> = line.split('\t').collect();
+        cases.entry(cols[1]).or_default().push((cols[2], cols[3]));
+    }
+    for (zone, rows) in cases {
+        let data: Vec<_> = rows.iter().map(|(when, _)| json!({ "when": when })).collect();
+        let got = render(&template, "en_US", json!(data), json!({ "REPORT_TIME_ZONE": zone }));
+        let want: Vec<&str> = rows.iter().map(|(_, text)| *text).collect();
+        assert_eq!(got, want, "{zone}");
+    }
+}
+
+/// `new Date()`, `new Date(long)`, `getTime()` and `Date.toString()` in a time zone, and the
+/// zone handed to subreports' parameters. Java 21: `TimeZone.setDefault` and REPORT_TIME_ZONE
+/// America/Santo_Domingo, `new Date(1772719629000L)` (2026-03-05T14:07:09Z).
+#[test]
+fn instants_in_expressions() {
+    let template = r#"<jasperReport name="t" pageWidth="595" pageHeight="842" columnWidth="555" leftMargin="20" rightMargin="20" topMargin="20" bottomMargin="20" whenNoDataType="AllSectionsNoDetail">
+  <title><band height="100">
+    <textField pattern="yyyy-MM-dd HH:mm z"><reportElement x="0" y="0" width="555" height="20"/><textFieldExpression><![CDATA[new java.util.Date(1772719629000L)]]></textFieldExpression></textField>
+    <textField><reportElement x="0" y="20" width="555" height="20"/><textFieldExpression><![CDATA[new java.util.Date(1772719629000L).getTime()]]></textFieldExpression></textField>
+    <textField><reportElement x="0" y="40" width="555" height="20"/><textFieldExpression><![CDATA[new java.util.Date(1772719629000L).toString()]]></textFieldExpression></textField>
+    <textField pattern="HH:mm"><reportElement x="0" y="60" width="555" height="20"/><textFieldExpression><![CDATA[new java.util.Date()]]></textFieldExpression></textField>
+    <textField><reportElement x="0" y="80" width="555" height="20"/><textFieldExpression><![CDATA[$P{REPORT_TIME_ZONE}]]></textFieldExpression></textField>
+  </band></title>
+</jasperReport>"#;
+    let now = chrono::NaiveDate::from_ymd_opt(2026, 7, 1).unwrap().and_hms_opt(12, 0, 0).unwrap();
+    let csv = |r: Renderer, params| {
+        let out = r.now(now).render_json_as(template, &json!([]), &params, Format::Csv).unwrap();
+        String::from_utf8(out).unwrap().lines().map(str::to_string).collect::<Vec<_>>()
+    };
+    let santo_domingo =
+        ["2026-03-05 10:07 AST", "1772719629000", "Thu Mar 05 10:07:09 AST 2026", "08:00", "America/Santo_Domingo"];
+    assert_eq!(csv(Renderer::new(), json!({ "REPORT_TIME_ZONE": "America/Santo_Domingo" })), santo_domingo);
+    assert_eq!(csv(Renderer::new().time_zone("America/Santo_Domingo"), json!({})), santo_domingo);
+    // The parameter wins over the renderer's zone.
+    assert_eq!(
+        csv(Renderer::new().time_zone("Asia/Tokyo"), json!({ "REPORT_TIME_ZONE": "America/Santo_Domingo" })),
+        santo_domingo
+    );
+    // UTC, the default, as before.
+    assert_eq!(
+        csv(Renderer::new(), json!({})),
+        ["2026-03-05 14:07 UTC", "1772719629000", "Thu Mar 05 14:07:09 UTC 2026", "12:00", "UTC"]
+    );
+}
+
+#[test]
+fn an_unknown_zone_is_an_error() {
+    let template = template(&["z"], "$F{when}");
+    let err = Renderer::new()
+        .render_json_as(&template, &json!([]), &json!({ "REPORT_TIME_ZONE": "Mars/Olympus" }), Format::Csv)
+        .unwrap_err();
+    assert!(err.to_string().contains("unknown time zone `Mars/Olympus`"), "{err}");
+}
