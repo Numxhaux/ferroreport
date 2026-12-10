@@ -4,6 +4,22 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 [semantic versioning](https://semver.org); what that covers is in the README under
 [Stability](README.md#stability).
 
+## Unreleased
+
+- Dates are written in the report's time zone, `REPORT_TIME_ZONE`, instead of always in UTC
+  (#236). Give it as a parameter (`{"REPORT_TIME_ZONE": "America/Santo_Domingo"}`, also in the
+  HTTP API's `params`), with `--time-zone` or with `Renderer::time_zone`: a tz database name, one
+  of Java's three-letter IDs (`PST`, `EST`) or an offset (`GMT-04:00`); an ID ferroreport does
+  not know stops the render. `z`, `zzzz`, `Z` and `X`, and the `long` and `full` time styles,
+  write the zone's name in the report's locale and its offset, daylight saving time included, as
+  Java 21 does: `12:30:45 PM AST`, `hora estándar del Atlántico`, `-0400`, `+05:30`. The names
+  are Java's for every zone and every supported locale. `new Date()`, `new Date(millis)` and
+  milliseconds since 1970 in the rows are written on the zone's clock; dates in the rows are taken
+  as written on that clock, as JasperReports reads them on a machine set to that zone. Subreports,
+  tables and lists inherit the zone. Checked against JasperReports 6.20.6 and 7.1.1 on Java 21
+  for 21 zones (half-hour and 45-minute offsets, southern-hemisphere and 30-minute daylight
+  saving, Europe/Dublin) in 16 locales. UTC stays the default: nothing changes without a zone.
+
 ## 1.6.0
 
 Report books (`sectionType="Part"`) with a table of contents; chart themes, built in and XML

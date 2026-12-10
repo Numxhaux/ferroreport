@@ -7,6 +7,7 @@ use super::eval::{EvalEnv, Scope};
 use crate::error::{Error, Result};
 use crate::format::date::format_date;
 use crate::format::locale::Locale;
+use crate::format::zone;
 use crate::value::{java_double_to_string, java_float_to_string, DateRange, Value};
 use chrono::{Datelike, Duration, Months, NaiveDate, NaiveDateTime, NaiveTime, Timelike, Weekday};
 use rust_decimal::{Decimal, RoundingStrategy};
@@ -419,7 +420,7 @@ pub(crate) fn call_with_scope(name: &str, args: Vec<Value>, env: &EvalEnv, scope
         // Dates.
         "NOW" | "TODAY" => {
             count(0, 0)?;
-            Ok(Value::Date(env.now))
+            Ok(Value::Date(zone::current().local(env.now)))
         }
         "DATE" => {
             count(3, 3)?;
@@ -451,7 +452,7 @@ pub(crate) fn call_with_scope(name: &str, args: Vec<Value>, env: &EvalEnv, scope
         }
         "DATEVALUE" => {
             count(1, 1)?;
-            Ok(date(&a(0)).map(|d| Value::Long(d.and_utc().timestamp_millis())).unwrap_or(Value::Null))
+            Ok(date(&a(0)).map(|d| Value::Long(zone::current().utc(d).and_utc().timestamp_millis())).unwrap_or(Value::Null))
         }
         "YEAR" | "MONTH" | "DAY" | "HOUR" | "MINUTE" | "SECOND" | "DAYSINMONTH" | "DAYSINYEAR" | "WEEKNUM" | "WEEKSINYEAR" => {
             count(1, 1)?;
@@ -569,7 +570,7 @@ pub(crate) fn call_with_scope(name: &str, args: Vec<Value>, env: &EvalEnv, scope
                         Value::Str(tag) => crate::format::locale::java_tag(&tag),
                         _ => None,
                     });
-                    date_range(&s, env.now, tag.as_deref().unwrap_or(env.locale.tag))
+                    date_range(&s, zone::current().local(env.now), tag.as_deref().unwrap_or(env.locale.tag))
                 }
                 other => Err(fail(name, format!("cannot make a date range from {}", other.type_name()))),
             }
@@ -747,7 +748,7 @@ fn date_format(name: &str, d: &NaiveDateTime, pattern: &str, locale: &Locale) ->
 fn date(v: &Value) -> Option<NaiveDateTime> {
     match v {
         Value::Date(d) => Some(*d),
-        Value::Long(ms) => chrono::DateTime::from_timestamp_millis(*ms).map(|d| d.naive_utc()),
+        Value::Long(ms) => chrono::DateTime::from_timestamp_millis(*ms).map(|d| zone::current().local(d.naive_utc())),
         _ => None,
     }
 }

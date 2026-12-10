@@ -376,6 +376,7 @@ ferroreport serve [options]</pre>
         <tr><td><code>--db &lt;url&gt;</code></td><td>Fills the report from its own SQL query, and its subreports from theirs (<code>FERROREPORT_DB</code>; password in <code>FERROREPORT_DB_PASSWORD</code>). See <a href="#database">Rows from a database</a></td></tr>
         <tr><td><code>--timeout &lt;seconds&gt;</code></td><td>Stops if the render takes longer than this</td></tr>
         <tr><td><code>-l, --locale &lt;tag&gt;</code></td><td>Number and date formatting: <code>en_US</code> (default), <code>en_GB</code>, <code>en_DE</code>, <code>en_AU</code> (and the other English regions), <code>es_DO</code>, <code>es_MX</code>, <code>es_ES</code>, <code>es_AR</code>, <code>es_CO</code>, <code>es_CL</code>, <code>es_PE</code> (and the other Spanish-speaking countries), <code>fr</code>, <code>fr_FR</code>, <code>fr_BE</code>, <code>fr_CA</code>, <code>fr_CH</code>, <code>fr_LU</code>, <code>fr_MA</code>, <code>fr_SN</code> (and the other French regions), <code>pt</code>, <code>pt_BR</code>, <code>pt_PT</code>, <code>pt_MO</code>, <code>it</code>, <code>it_IT</code>, <code>it_CH</code>, <code>de</code>, <code>de_DE</code>, <code>de_AT</code>, <code>de_CH</code>, <code>ja</code>, <code>ja_JP</code></td></tr>
+        <tr><td><code>--time-zone &lt;id&gt;</code></td><td>The time zone dates are written in, as <code>REPORT_TIME_ZONE</code>: <code>America/Santo_Domingo</code>, <code>Europe/Madrid</code>, <code>GMT-04:00</code>... (default: UTC)</td></tr>
         <tr><td><code>--font Family=file.ttf[:bold][:italic]</code></td><td>Registers an extra font. Repeat it for each style</td></tr>
         <tr><td><code>--font-set "Name=Family,Family"</code></td><td>Defines a font set, as a JasperReports font extension does. See <a href="#fonts">Fonts</a></td></tr>
         <tr><td><code>--font-fallback</code></td><td>Draws characters a text's font lacks in another font that has them. See <a href="#fonts">Fonts</a></td></tr>
@@ -489,7 +490,7 @@ compared with JasperReports: 46 the same pages and text, 0 differ, 2 JasperRepor
         <tr><td><code>data</code></td><td>Array of rows. For more rows than you want in memory, send them <a href="#http-large">one per line</a> instead</td></tr>
         <tr><td><code>params</code></td><td>Object of parameter values</td></tr>
         <tr><td><code>locale</code></td><td><code>en_US</code> (default), <code>en_GB</code>, <code>en_DE</code>, <code>en_AU</code> (and the other English regions), <code>es_DO</code>, <code>es_MX</code>, <code>es_ES</code>, <code>es_AR</code>, <code>es_CO</code>, <code>es_CL</code>, <code>es_PE</code> (and the other Spanish-speaking countries), <code>fr</code>, <code>fr_FR</code>, <code>fr_BE</code>, <code>fr_CA</code>, <code>fr_CH</code>, <code>fr_LU</code>, <code>fr_MA</code>, <code>fr_SN</code> (and the other French regions), <code>pt</code>, <code>pt_BR</code>, <code>pt_PT</code>, <code>pt_MO</code>, <code>it</code>, <code>it_IT</code>, <code>it_CH</code>, <code>de</code>, <code>de_DE</code>, <code>de_AT</code>, <code>de_CH</code>, <code>ja</code>, <code>ja_JP</code></td></tr>
-        <tr><td><code>now</code></td><td>Fixed value of <code>new Date()</code>, ISO-8601</td></tr>
+        <tr><td><code>now</code></td><td>Fixed value of <code>new Date()</code>, ISO-8601, in UTC. The time zone is a parameter, <code>REPORT_TIME_ZONE</code> in <code>params</code> (see <a href="#locale">Locale and dates</a>)</td></tr>
         <tr><td><code>format</code></td><td><code>html</code> returns a <a href="#html">web preview</a>; <code>pdf</code> (default), <code>xlsx</code> (returns <code>application/vnd.openxmlformats-officedocument.spreadsheetml.sheet</code>), <code>docx</code>, <code>pptx</code> (<code>application/vnd.openxmlformats-officedocument.presentationml.presentation</code>), <code>ods</code> (<code>application/vnd.oasis.opendocument.spreadsheet</code>), <code>odt</code> (<code>application/vnd.oasis.opendocument.text</code>) or <code>csv</code> (<code>text/csv</code>). Also accepted in the URL: <code>/render/invoice?format=xlsx</code></td></tr>
         <tr><td><code>tagged</code></td><td><code>true</code> for a tagged PDF. See <a href="#tagged">Accessible PDFs</a></td></tr>
         <tr><td><code>pdfa</code></td><td><code>"2b"</code>, <code>"2u"</code>, <code>"2a"</code>, <code>"3b"</code>, <code>"3u"</code> or <code>"3a"</code> for PDF/A. See <a href="#pdf">PDF/A, attachments, encryption</a></td></tr>
@@ -1148,8 +1149,20 @@ ferroreport.render_to_file("sales.jrxml", "sales.pdf", rows)</pre>
         <code>¤</code> is the one Java gives the tag itself: <code>Kz</code> for <code>pt_AO</code>, <code>￥</code> for
         <code>ja_JP</code>, <code>£</code> for <code>en_GB</code>, and <code>¤</code> itself for a tag without a country or with one
         that has no currency (<code>es</code>, <code>en</code>, <code>es_419</code>).</p>
-      <p>Dates are kept as written, without time zone conversion. <code>new Date()</code> in an expression is the current time, unless you
-        fix it with <code>now</code>, which makes the output byte-for-byte reproducible.</p>
+      <p>Dates are written in the report's time zone, <code>REPORT_TIME_ZONE</code>: UTC unless you give another, as a parameter
+        (<code>{"REPORT_TIME_ZONE": "America/Santo_Domingo"}</code> in the parameters, a <code>params</code> key of the HTTP API) or with
+        <code>--time-zone</code> (<code>Renderer::time_zone</code> in Rust). The ID is a tz database name (<code>Europe/Madrid</code>,
+        <code>Asia/Kolkata</code>), one of Java's three-letter IDs (<code>PST</code>, <code>EST</code>) or an offset
+        (<code>GMT-04:00</code>); one ferroreport does not know stops the render. <code>z</code>, <code>zzzz</code>, <code>Z</code> and
+        <code>X</code>, and the <code>long</code> and <code>full</code> time styles, write the zone's name in the locale's language and its
+        offset, daylight saving time included, as Java 21 writes them (<code>AST</code>, <code>hora estándar del Atlántico</code>,
+        <code>-0400</code>). Subreports, tables and lists write in their report's zone.</p>
+      <p>The dates of the rows are dates and times on the report's clock, kept as written, as JasperReports reads them on a machine set
+        to that zone: <code>2026-03-05T14:00:00</code> prints <code>14:00</code> whatever the zone. Instants are written on that clock:
+        <code>new Date()</code>, which is the current time unless you fix it with <code>now</code> (in UTC; it makes the output
+        byte-for-byte reproducible), <code>new Date(millis)</code> and numbers of milliseconds since 1970 in the rows; and
+        <code>getTime()</code> reads a date back as one. A time the clock skips when it goes forward is written as Java writes it, later
+        by the length of the skip, and a time it repeats is standard time.</p>
 
       <h2 id="expressions">Expressions</h2>
       <p>Expressions are written in Java (<code>language="java"</code>, the default) or Groovy (<code>language="groovy"</code>), as in

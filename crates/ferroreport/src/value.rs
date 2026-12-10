@@ -250,7 +250,13 @@ impl Value {
             Value::Double(f) => java_double_to_string(*f),
             Value::Decimal(d) => d.to_string(),
             Value::Str(s) => s.to_string(),
-            Value::Date(d) => d.format("%a %b %d %H:%M:%S UTC %Y").to_string(),
+            // As Date.toString writes it, with the report's time zone for the machine's.
+            Value::Date(d) => {
+                let zone = crate::format::zone::current();
+                let d = zone.normalize(*d);
+                let name = zone.name(d, false, &crate::format::locale::EN_US);
+                format!("{} {name} {}", d.format("%a %b %d %H:%M:%S"), d.format("%Y"))
+            }
             Value::Bytes(b) => format!("[B@{:x}", b.len()),
             Value::Json(j) => j.to_string(),
             // As Groovy prints a list.
