@@ -866,6 +866,16 @@ fn text_value_full(content: &TextContent, scope: &dyn Scope, env: &EvalEnv) -> R
     }
 }
 
+/// Whether a text has no characters to lay out once its markup is read: the empty text (and
+/// null with `isBlankWhenNull`), styled markup such as `<style isBold="true"></style>`, HTML
+/// such as `<b></b>` or a lone `<br/>`. JasperReports measures nothing for such a text
+/// (`JRFillTextElement.chopTextElement` returns when the text ends where it starts), so a
+/// stretching one keeps its designed height instead of growing to one line's.
+fn no_characters(te: &TextElement, color: Color, text: &str) -> bool {
+    text.is_empty()
+        || (te.markup != crate::rich::Markup::None && crate::rich::parse(text, &run_style(te, color), te.markup).text.is_empty())
+}
+
 /// A text item with what it is in a tagged PDF (a heading), when its element says so.
 fn tagged(mut item: PrintItem, tag: Option<Tag>) -> PrintItem {
     if let (Some(_), PrintItem::Cell(info, _)) = (tag, &mut item) {
@@ -1995,13 +2005,17 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                         m.number = tv.number;
                         m.pattern = tv.pattern;
                         let text = tv.text;
-                        if te.stretch {
+                        if te.stretch && !no_characters(te, el.forecolor, &text) {
+                            // A text that is one line break is one empty line in JasperReports'
+                            // TextMeasurer (its first and last paragraph are the same), not two.
+                            let lone_break = te.markup == crate::rich::Markup::None && text.replace("\r\n", "\n") == "\n";
+                            let measured = if lone_break { "" } else { text.as_str() };
                             let (_, mut needed) =
-                                text_item(le.fonts, te, el.forecolor, 0.0, 0.0, el.width, el.height, &text, false);
+                                text_item(le.fonts, te, el.forecolor, 0.0, 0.0, el.width, el.height, measured, false);
                             // In a band that does not grow, only the lines that fit above its
                             // bottom (JRFillTextField.canOverflow).
                             if let Some(a) = avail.filter(|a| le.fixed && el.y + needed > a + 1e-3) {
-                                needed = fitted_height(le.fonts, te, el.forecolor, el.width, &text, a - el.y);
+                                needed = fitted_height(le.fonts, te, el.forecolor, el.width, measured, a - el.y);
                             }
                             // JasperReports 6 keeps element geometry in whole points.
                             m.new_h = el.height.max((needed - 1e-3).ceil());

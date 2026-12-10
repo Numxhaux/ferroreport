@@ -53,6 +53,14 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
   tables and lists inherit the zone. Checked against JasperReports 6.20.6 and 7.1.1 on Java 21
   for 21 zones (half-hour and 45-minute offsets, southern-hemisphere and 30-minute daylight
   saving, Europe/Dublin) in 16 locales. UTC stays the default: nothing changes without a zone.
+- A stretching text field (`textAdjust="StretchHeight"`, `isStretchWithOverflow="true"`) with
+  no text to print keeps its designed height, as in JasperReports 6.20.6 and 7.1.1: an empty
+  value, null with `isBlankWhenNull`, and styled or HTML markup with no text in it, such as
+  `<style isBold="true"></style>`, `<b></b>`, `<b> </b>` or a lone `<br/>`. It grew to the
+  height of one line (a 9-point field in 8-point DejaVu Sans became 10 points), pushing the
+  elements floating under it and its band down. A text that is a single line break (`\n` or
+  `\r\n`) now stretches to one line, as in JasperReports, instead of two. Spaces, a tab and null
+  printed as `null` still take a line (#227).
 
 ## 1.6.0
 

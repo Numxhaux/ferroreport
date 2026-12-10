@@ -843,3 +843,31 @@ fn table_rows_grow_with_their_own_cells() {
         ],
     );
 }
+
+#[test]
+fn a_stretching_text_with_nothing_to_print_keeps_its_height() {
+    // 9 points high, less than a line of 8-point DejaVu Sans: a text that is measured grows to
+    // 10 and the band with it. JasperReports 6.20.6 and 7.1.1 measure nothing for the empty
+    // text, null with isBlankWhenNull, and HTML whose text is empty; a space takes a line, and
+    // so does a lone line break (one, not two).
+    let field = |markup: &str, value: &str| {
+        format!(
+            r#"<element kind="textField" x="0" y="0" width="100" height="9" fontName="DejaVu Sans" fontSize="8.0" textAdjust="StretchHeight" blankWhenNull="true" markup="{markup}"><expression><![CDATA[{value}]]></expression></element>"#
+        )
+    };
+    let template = format!(
+        r#"<jasperReport name="empty" pageWidth="300" pageHeight="400" columnWidth="260" leftMargin="20" rightMargin="20" topMargin="20" bottomMargin="20">
+        <field name="n" class="java.lang.Integer"/>
+        <detail><band height="19">{}{}
+            <element kind="textField" positionType="Float" x="0" y="9" width="100" height="10" fontName="DejaVu Sans" fontSize="8.0"><expression><![CDATA["Row " + $F{{n}}]]></expression></element>
+        </band></detail>
+    </jasperReport>"#,
+        field("none", r#"$F{n} == 3 ? null : $F{n} == 4 ? " " : $F{n} == 5 ? "\n" : """#),
+        field("html", r#"$F{n} == 2 ? "<b></b>" : """#),
+    );
+    let rows = first_lines(&lines(&template, 6), "Row ");
+    let gaps: Vec<f32> = rows.windows(2).map(|w| w[1].1 - w[0].1).collect();
+    // The texts of rows 4 and 5 float a point lower, under their grown fields, and their bands
+    // are a point taller.
+    assert_eq!(gaps, [19.0, 19.0, 20.0, 20.0, 19.0], "{rows:?}");
+}
