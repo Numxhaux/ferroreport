@@ -4,6 +4,18 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 [semantic versioning](https://semver.org); what that covers is in the README under
 [Stability](README.md#stability).
 
+## Unreleased
+
+- The sides of a box (`topPen`, `leftPen`, `bottomPen`, `rightPen`) take each of their attributes
+  (width, style and color) in JasperReports' order: the element's side pen, the element's box
+  pen (`<pen>`), then its style's side pen, its style's box pen, and the same in the style's
+  parents. An element with only a box pen now draws it on every side even when its style sets
+  a side pen (before, the style's side pen won); a style's box pen comes before its parent's
+  side pen. A conditional style that applies still merges the style and its parents pen by pen
+  first, and style properties (`net.sf.jasperreports.style.box.*`) go into the element's own
+  pens, as in JasperReports. A side without a color is drawn in the style's forecolor (the
+  parent's first) before the element's own, as JasperReports draws it (#223).
+
 ## 1.6.0
 
 Report books (`sectionType="Part"`) with a table of contents; chart themes, built in and XML
