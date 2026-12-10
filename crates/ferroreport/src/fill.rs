@@ -5324,19 +5324,18 @@ impl<'a> Filler<'a> {
         }
     }
 
-    /// In subreport mode, before a band that goes on the flow: the page footer JasperReports
-    /// prints when the page ends right before that band (`fillPageBreak`), with the values of
-    /// that moment, the running totals so far rather than the final ones. The page the content
-    /// is cut on takes the one for where it is cut (`Segment::footer`). Its
-    /// `evaluationTime="Page"` values are those of that moment too; the others are filled in
-    /// when their time comes, as everywhere else.
+    /// In subreport mode, before a band that goes on the flow: the column and page footers
+    /// JasperReports prints when the page ends right before that band (`fillPageBreak`), with
+    /// the values of that moment, the running totals so far rather than the final ones. The
+    /// page the content is cut on takes the ones for where it is cut (`Segment::footer`). Their
+    /// `evaluationTime="Page"` and `"Column"` values are those of that moment too; the others
+    /// are filled in when their time comes, as everywhere else.
     fn flow_footer(&mut self, mode: Values) -> Result<()> {
         if !self.flow_footers || !self.flow_started {
             return Ok(());
         }
-        let Some(pf) = self.report.page_footer.as_ref() else { return Ok(()) };
         let mode = self.page_end_values(mode);
-        let (height, laid) = self.layout_footer(pf, mode)?.map_or((0.0, Vec::new()), |l| (l.height, l.items));
+        let (height, laid) = self.page_end_footers(mode)?.unwrap_or_default();
         self.paging.footer = height;
         let local = self.pages.len() - 1;
         let page = self.page_base + local;
@@ -5368,6 +5367,30 @@ impl<'a> Filler<'a> {
         let mut waiting = std::mem::replace(&mut self.pending, others);
         self.pending.append(&mut waiting);
         resolved
+    }
+
+    /// In subreport mode, what JasperReports prints where a page ends (`fillPageBreak`): the
+    /// column footer right after the content (`fillColumnFooter` takes the current position as
+    /// the column footer's in a subreport, floating or not), then the page footer right below
+    /// it, both in their designed height. Their height together and their items, the page
+    /// footer's moved below the column footer; `None` when neither prints.
+    fn page_end_footers(&mut self, mode: Values) -> Result<Option<(f32, Vec<Laid>)>> {
+        let r = self.report;
+        let mut laid_out = None;
+        for band in [r.column_footer.as_ref(), r.page_footer.as_ref()].into_iter().flatten() {
+            if let Some(l) = self.layout_footer(band, mode)? {
+                let (height, items) = laid_out.get_or_insert((0.0, Vec::new()));
+                for mut laid in l.items {
+                    translate(&mut laid.item, 0.0, *height);
+                    if let Some(d) = &mut laid.deferred {
+                        d.y += *height;
+                    }
+                    items.push(laid);
+                }
+                *height += l.height;
+            }
+        }
+        Ok(laid_out)
     }
 
     /// In subreport mode, before a band `height` points tall that goes on the flow (after
@@ -6571,13 +6594,15 @@ fn fill_flow_inner(
     }
     let mut filler = new_filler(report, Rows::from_slice(records, report), params, fonts, images, env)?;
     filler.flow = Some(Vec::new());
-    filler.flow_footers = !report.horizontal && report.page_footer.as_ref().is_some_and(|b| !fixed_band(b));
+    // The column footer prints with it where a page ends (see `Filler::page_end_footers`).
+    filler.flow_footers =
+        !report.horizontal && [&report.column_footer, &report.page_footer].into_iter().flatten().any(|b| !fixed_band(b));
     filler.row_heights = row_heights;
     // The content starts with its top margin, when it has one, as a segment of its own.
     let top = usize::from(report.margins.top > 0.0);
     filler.paging.at = breaks.at.iter().filter_map(|b| b.checked_sub(top)).collect();
     filler.paging.room = breaks.room;
-    filler.paging.footer = report.page_footer.as_ref().map_or(0.0, |b| b.height);
+    filler.paging.footer = [&report.column_footer, &report.page_footer].into_iter().flatten().map(|b| b.height).sum();
     filler.run()?;
     let foreseen = filler.paging.foreseen.iter().map(|b| b + top).collect();
     let vars = filler.var_index.iter().map(|(name, &i)| (name.clone(), filler.committed[i].value.clone())).collect();
@@ -6620,15 +6645,14 @@ fn fill_flow_inner(
     if !marks.is_empty() && report.margins.bottom > 0.0 {
         segments.push(Segment { height: report.margins.bottom, items: Vec::new(), header: false, footer: false });
     }
-    // The page footer for a page that ends after the last band, which the pages this content
-    // continues past also take when the footer is the same whatever the values (see
+    // The column and page footers for a page that ends after the last band, which the pages
+    // this content continues past also take when they are the same whatever the values (see
     // `Segment::footer` and `Filler::flow_footer`). A report that printed nothing (no rows and
     // `whenNoDataType="NoPages"`) has no pages to continue past: it stays empty, so a
     // subreport of it is blank (isRemoveLineWhenBlank).
-    if let Some(pf) = report.page_footer.as_ref().filter(|_| !marks.is_empty()) {
-        if let Some(l) = filler.layout_footer(pf, Values::Committed)? {
-            let items = l
-                .items
+    if !marks.is_empty() {
+        if let Some((height, laid)) = filler.page_end_footers(Values::Committed)? {
+            let items = laid
                 .into_iter()
                 .map(|laid| {
                     let mut item = laid.item;
@@ -6636,7 +6660,7 @@ fn fill_flow_inner(
                     item
                 })
                 .collect();
-            segments.push(Segment { height: l.height, items, header: false, footer: true });
+            segments.push(Segment { height, items, header: false, footer: true });
         }
     }
     if !delayed.items.is_empty() {
