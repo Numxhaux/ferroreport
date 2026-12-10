@@ -25,6 +25,12 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
   is kept for it, so each page holds the rows JasperReports puts there and the summary lands
   on the same page. Floating column footers (`isFloatColumnFooter`) print the same way. Before,
   the column footer printed only at the very end of the subreport (#198).
+- Text elements that differ only in their paragraph settings (indents, tab stops,
+  `spacingBefore`) each keep their own: two `$F{note}` fields of the same font, size, alignment
+  and line spacing, one with a left indent and tab stops, were both printed with the settings of
+  the one parsed last (#240). The settings now go with each element, through conditional
+  styles, style properties, fields evaluated later and texts that continue on the next page.
+  Fixture 85.
 
 ## 1.6.0
 

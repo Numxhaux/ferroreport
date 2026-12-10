@@ -355,13 +355,11 @@ pub struct FontSet {
     /// embeds for both).
     simulated_from: HashMap<FaceId, FaceId>,
     /// Paragraph settings (indents, tab stops, spacing) of the text elements of the reports
-    /// being filled that have any, by [`crate::paragraph::fingerprint`].
+    /// being filled that have any, by [`crate::paragraph::handle`].
     paragraphs: HashMap<u64, Arc<crate::paragraph::Paragraph>>,
-    /// Paragraph settings of conditional-style variants that differ in them, by fingerprint and
-    /// variant (see [`FontSet::pick_paragraph`]).
-    variant_paragraphs: HashMap<(u64, usize), Arc<crate::paragraph::Paragraph>>,
-    /// The fingerprints whose paragraph settings style properties have set while filling.
-    restyled: std::collections::HashSet<u64>,
+    /// The paragraph settings of the text element being laid out, with the
+    /// [`crate::paragraph::fingerprint`] of its text (see [`FontSet::enter_paragraph`]).
+    current_paragraph: Option<(u64, Arc<crate::paragraph::Paragraph>)>,
     /// Whether every font falls back to the other fonts for characters it lacks.
     fallback: bool,
     /// The language of the render's locale (`en`), for texts hyphenated in it.
@@ -573,8 +571,7 @@ impl FontSet {
     /// Forgets the paragraph settings of the reports filled before (a new render starts).
     pub(crate) fn clear_paragraphs(&mut self) {
         self.paragraphs.clear();
-        self.variant_paragraphs.clear();
-        self.restyled.clear();
+        self.current_paragraph = None;
     }
 
     /// Takes the paragraph settings a report keeps in its hidden parameter
@@ -583,49 +580,54 @@ impl FontSet {
         let Some(crate::value::Value::Json(table)) = value else { return };
         let Some(table) = table.as_object() else { return };
         for (key, spec) in table {
-            let Some(p) = crate::paragraph::Paragraph::from_json(spec) else { continue };
-            match key.split_once('/') {
-                None => {
-                    if let Ok(key) = u64::from_str_radix(key, 16) {
-                        self.paragraphs.insert(key, Arc::new(p));
-                    }
-                }
-                Some((key, variant)) => {
-                    if let (Ok(key), Ok(variant)) = (u64::from_str_radix(key, 16), variant.parse::<usize>()) {
-                        self.variant_paragraphs.insert((key, variant), Arc::new(p));
-                    }
-                }
+            if let (Ok(key), Some(p)) = (u64::from_str_radix(key, 16), crate::paragraph::Paragraph::from_json(spec)) {
+                self.paragraphs.insert(key, Arc::new(p));
             }
         }
     }
 
-    /// `te`, the conditional-style variant `variant` of a text element, picked while filling,
+    /// The text of `el` is laid out next (and that of the copies made of it while laying it
+    /// out, which have the same [`crate::paragraph::fingerprint`]): with the paragraph settings
+    /// its key names ([`crate::model::PARAGRAPH`]), or none.
+    pub(crate) fn enter_paragraph(&mut self, el: &crate::model::Element) {
+        let crate::model::ElementKind::Text(te) = &el.kind else { return };
+        self.enter_text_paragraph(te, self.paragraph_of(el));
+    }
+
+    /// The text of `te` is laid out next, with the paragraph settings `p`.
+    pub(crate) fn enter_text_paragraph(&mut self, te: &crate::model::TextElement, p: Option<Arc<crate::paragraph::Paragraph>>) {
+        self.current_paragraph = p.map(|p| (crate::paragraph::fingerprint(te), p));
+    }
+
+    /// The paragraph settings the key of `el` names, when it names any (one of a variant's
+    /// list: the element's own, before a variant is picked).
+    pub(crate) fn paragraph_of(&self, el: &crate::model::Element) -> Option<Arc<crate::paragraph::Paragraph>> {
+        let handles = crate::model::paragraph_handles(el.key.as_deref())?;
+        let own = handles.split_once(';').map_or(handles, |(own, _)| own);
+        self.paragraphs.get(&u64::from_str_radix(own, 16).ok()?).cloned()
+    }
+
+    /// `el`, the conditional-style variant `variant` of a text element, picked while filling,
     /// has the paragraph settings of that variant, when the element's variants differ in them.
-    pub(crate) fn pick_paragraph(&mut self, te: &crate::model::TextElement, variant: usize) {
-        if self.variant_paragraphs.is_empty() {
+    pub(crate) fn pick_paragraph(el: &mut crate::model::Element, variant: usize) {
+        let Some((_, variants)) = crate::model::paragraph_handles(el.key.as_deref()).and_then(|h| h.split_once(';')) else {
+            return;
+        };
+        let picked = variants.split(',').nth(variant).unwrap_or_default().to_string();
+        el.key = crate::model::with_paragraph_handles(el.key.as_deref(), (!picked.is_empty()).then_some(&picked));
+    }
+
+    /// `el`, restyled while filling by style properties, has the paragraph settings `p`.
+    pub(crate) fn restyle_paragraph(&mut self, el: &mut crate::model::Element, p: crate::paragraph::Paragraph) {
+        if p.is_default() && crate::model::paragraph_handles(el.key.as_deref()).is_none() {
             return;
         }
-        let key = crate::paragraph::fingerprint(te);
-        if let Some(p) = self.variant_paragraphs.get(&(key, variant)) {
-            if p.is_default() {
-                self.paragraphs.remove(&key);
-            } else {
-                self.paragraphs.insert(key, p.clone());
-            }
-        }
-    }
-
-    /// `te`, restyled while filling by style properties, has the paragraph settings `p`, which
-    /// stand until style properties set others for it.
-    pub(crate) fn restyle_paragraph(&mut self, te: &crate::model::TextElement, p: Arc<crate::paragraph::Paragraph>) {
-        let key = crate::paragraph::fingerprint(te);
-        self.restyled.insert(key);
-        self.paragraphs.insert(key, p);
-    }
-
-    /// Whether style properties have set the paragraph settings of `te` while filling.
-    pub(crate) fn restyled_paragraph(&self, te: &crate::model::TextElement) -> bool {
-        self.restyled.contains(&crate::paragraph::fingerprint(te))
+        let handles = (!p.is_default()).then(|| {
+            let h = crate::paragraph::handle(&p);
+            self.paragraphs.entry(h).or_insert_with(|| Arc::new(p));
+            format!("{h:016x}")
+        });
+        el.key = crate::model::with_paragraph_handles(el.key.as_deref(), handles.as_deref());
     }
 
     /// The room above the first line of a text element (its `spacingBefore`), in points.
@@ -633,20 +635,11 @@ impl FontSet {
         self.paragraph(te).map_or(0.0, |p| p.spacing_before as f32)
     }
 
-    /// The paragraph settings of a text element, when it has any.
+    /// The paragraph settings of a text element being laid out (see
+    /// [`FontSet::enter_paragraph`]), when it has any.
     pub(crate) fn paragraph(&self, te: &crate::model::TextElement) -> Option<Arc<crate::paragraph::Paragraph>> {
-        if self.paragraphs.is_empty() {
-            return None;
-        }
-        self.paragraphs.get(&crate::paragraph::fingerprint(te)).cloned()
-    }
-
-    /// `to`, made from `from` while filling (the rest of a text continuing on the next page),
-    /// has its paragraph settings.
-    pub(crate) fn carry_paragraph(&mut self, from: &crate::model::TextElement, to: &crate::model::TextElement) {
-        if let Some(p) = self.paragraph(from) {
-            self.paragraphs.insert(crate::paragraph::fingerprint(to), p);
-        }
+        let (fingerprint, p) = self.current_paragraph.as_ref()?;
+        (*fingerprint == crate::paragraph::fingerprint(te)).then(|| p.clone())
     }
 
     /// The face whose font draws `id`: itself, or the face a simulated style is drawn from.

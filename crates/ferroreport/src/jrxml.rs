@@ -856,6 +856,7 @@ pub(crate) fn apply_style_properties(
     // Pens without a color of their own take the forecolor.
     let boxed = (p.forecolor.is_some() || p.sets_box()).then(|| merged.box_style(forecolor));
     let pen = (p.forecolor.is_some() || p.graphic_pen.is_set()).then(|| merged.graphic_pen.resolve(1.0, forecolor));
+    let mut restyled = None;
     match &mut el.kind {
         ElementKind::Text(te) => {
             let font = &mut te.style.font;
@@ -895,15 +896,9 @@ pub(crate) fn apply_style_properties(
             if let Some(b) = boxed {
                 te.boxed = b;
             }
-            // The paragraph settings are found by the text element's fingerprint, which the
-            // changes above may have changed. They are those of the variant as the template
-            // styles it (kept with what the properties set over) under the properties, set
-            // again each time: the element filled before with other values left its own under
-            // the same fingerprint.
-            let par = merged.paragraph();
-            if !par.is_default() || fonts.restyled_paragraph(te) {
-                fonts.restyle_paragraph(te, std::sync::Arc::new(par));
-            }
+            // The paragraph settings are those of the variant as the template styles it (kept
+            // with what the properties set over) under the properties.
+            restyled = Some(merged.paragraph());
         }
         ElementKind::Frame { boxed: b, .. } => {
             if let Some(boxed) = boxed {
@@ -949,6 +944,9 @@ pub(crate) fn apply_style_properties(
         }
         _ => {}
     }
+    if let Some(par) = restyled {
+        fonts.restyle_paragraph(el, par);
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -978,13 +976,9 @@ struct Parser {
     xml_themes: Vec<(String, std::result::Result<Vec<u8>, String>)>,
     /// Chart themes already looked up, by name (`None`: drawn without a theme).
     themes: HashMap<String, Option<std::sync::Arc<crate::chart::theme::Theme>>>,
-    /// Paragraph settings of the text elements that have any, by fingerprint (see
-    /// [`crate::paragraph`]).
-    paragraphs: Vec<(u64, crate::paragraph::Paragraph)>,
-    /// Paragraph settings of the conditional-style variants of text elements whose variants
-    /// differ in them, by fingerprint and variant: variants that differ in nothing else have
-    /// one fingerprint, so the filler takes the settings of the variant it picks from here.
-    variant_paragraphs: Vec<(u64, usize, crate::paragraph::Paragraph)>,
+    /// Paragraph settings of the text elements (and conditional-style variants) that have any,
+    /// by [`crate::paragraph::handle`] (see [`crate::model::PARAGRAPH`]).
+    paragraphs: std::collections::BTreeMap<u64, crate::paragraph::Paragraph>,
     /// The application's own classes that parameters, fields and variables are declared with
     /// (simple names): their static fields are taken as enum constants, see [`enum_constants`].
     own_classes: Vec<String>,
@@ -1172,8 +1166,7 @@ impl Parser {
             chart_theme: None,
             xml_themes: Vec::new(),
             themes: HashMap::new(),
-            paragraphs: Vec::new(),
-            variant_paragraphs: Vec::new(),
+            paragraphs: Default::default(),
             own_classes: own_classes(root),
         };
         const RENDER_TYPE: &str = "net.sf.jasperreports.chart.render.type";
@@ -1388,12 +1381,9 @@ impl Parser {
             }
         }
         // Paragraph settings have no place in the model in 1.x: they go in a hidden parameter.
-        if !self.paragraphs.is_empty() || !self.variant_paragraphs.is_empty() {
-            let mut table: serde_json::Map<String, serde_json::Value> =
+        if !self.paragraphs.is_empty() {
+            let table: serde_json::Map<String, serde_json::Value> =
                 self.paragraphs.iter().map(|(key, p)| (format!("{key:016x}"), p.to_json())).collect();
-            for (key, variant, p) in &self.variant_paragraphs {
-                table.insert(format!("{key:016x}/{variant}"), p.to_json());
-            }
             report.parameters.push(Parameter {
                 name: crate::text::PARAGRAPHS.to_string(),
                 class: JavaType::Object,
@@ -2792,6 +2782,8 @@ impl Parser {
         let mut variants = Vec::new();
         // What the style property expressions set over, for each variant.
         let mut layered = Vec::new();
+        // The paragraph handles of each variant, when they differ (model::PARAGRAPH).
+        let mut variant_handles = None;
         // The paragraph settings of each variant.
         let mut paragraphs = Vec::new();
         if !conds.is_empty() {
@@ -2810,12 +2802,9 @@ impl Parser {
                 paragraphs.push(props.paragraph());
                 variants.push(self.styled_parts(n, kind, &props)?);
             }
-            if paragraphs.iter().any(|p| *p != paragraphs[0]) {
-                for (mask, (v, p)) in variants.iter().zip(paragraphs).enumerate() {
-                    if let ElementKind::Text(te) = &v.kind {
-                        self.variant_paragraphs.push((crate::paragraph::fingerprint(te), mask, p));
-                    }
-                }
+            if paragraphs.iter().any(|p| *p != paragraphs[0]) && matches!(parts.kind, ElementKind::Text(_)) {
+                let handles: Vec<String> = paragraphs.into_iter().map(|p| self.paragraph_handle(p)).collect();
+                variant_handles = Some(handles.join(","));
             }
         } else if !dynamic.is_empty() {
             layered.push(own.over(&base).layered_json());
@@ -2842,6 +2831,18 @@ impl Parser {
             conditions.push(style_properties_expr(v6, layered, dynamic, pdf_field));
         }
         let conditional = (!variants.is_empty()).then(|| Box::new(ConditionalStyles { conditions, variants }));
+        // A text's own paragraph settings, found by the handles in its key (model::PARAGRAPH).
+        let mut key = with_element_group(re.attr("key"), "", re.attr("stretchType") == Some("ElementGroupBottom"));
+        if matches!(parts.kind, ElementKind::Text(_)) {
+            let own = self.paragraph_handle(own.over(&base).paragraph());
+            if !own.is_empty() || variant_handles.is_some() {
+                let handles = match variant_handles {
+                    Some(v) => format!("{own};{v}"),
+                    None => own,
+                };
+                key = with_paragraph_handles(key.as_deref(), Some(&handles));
+            }
+        }
 
         Ok(Element {
             tag: re
@@ -2850,7 +2851,7 @@ impl Parser {
                 .and_then(|p| p.attr("value").map(str::to_string).or_else(|| Some(p.text.clone())))
                 .and_then(|v| Tag::parse(&v)),
             // ElementGroupBottom is ContainerBottom with the group's growth (model::ELEMENT_GROUP).
-            key: with_element_group(re.attr("key"), "", re.attr("stretchType") == Some("ElementGroupBottom")),
+            key,
             x: num("x")?,
             y: num("y")?,
             width: num("width")?,
@@ -2963,6 +2964,17 @@ impl Parser {
     }
 
     /// Builds the style-dependent parts of an element from its resolved properties.
+    /// The handle of paragraph settings `p` in element keys (empty for the default settings),
+    /// kept for the hidden parameter (see [`crate::model::PARAGRAPH`]).
+    fn paragraph_handle(&mut self, p: crate::paragraph::Paragraph) -> String {
+        if p.is_default() {
+            return String::new();
+        }
+        let handle = crate::paragraph::handle(&p);
+        self.paragraphs.entry(handle).or_insert(p);
+        format!("{handle:016x}")
+    }
+
     fn styled_parts(&mut self, n: &Node, kind: &str, props: &StyleProps) -> Result<StyledParts> {
         let forecolor = props.forecolor.unwrap_or(Color::BLACK);
         let is_graphic = matches!(kind, "rectangle" | "ellipse");
@@ -3061,14 +3073,15 @@ impl Parser {
                         self.warnings.push(warning);
                     }
                 }
-                let te = TextElement { content, style, boxed: props.box_style(forecolor), stretch, markup, truncate, field };
-                let paragraph = props.paragraph();
-                if !paragraph.is_default() {
-                    let key = crate::paragraph::fingerprint(&te);
-                    self.paragraphs.retain(|(k, _)| *k != key);
-                    self.paragraphs.push((key, paragraph));
-                }
-                ElementKind::Text(te)
+                ElementKind::Text(TextElement {
+                    content,
+                    style,
+                    boxed: props.box_style(forecolor),
+                    stretch,
+                    markup,
+                    truncate,
+                    field,
+                })
             }
             "line" => ElementKind::Line {
                 direction: if n.attr("direction") == Some("BottomUp") { LineDirection::BottomUp } else { LineDirection::TopDown },

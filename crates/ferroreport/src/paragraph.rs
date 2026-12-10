@@ -31,8 +31,11 @@
 //!
 //! The settings live outside [`crate::model::TextStyle`] in 1.x, whose fields cannot grow: the
 //! parser keeps those of the elements that have any in a hidden report parameter
-//! ([`crate::text::PARAGRAPHS`]), keyed by a fingerprint of the text element, and the filler
-//! hands them to the [`crate::fonts::FontSet`] of the render.
+//! ([`crate::text::PARAGRAPHS`]), keyed by a [`handle`] of the settings themselves, and gives
+//! each such element the handles of its own settings in its key ([`crate::model::PARAGRAPH`]).
+//! The filler hands the table to the [`crate::fonts::FontSet`] of the render and tells it whose
+//! text it lays out ([`crate::fonts::FontSet::enter_paragraph`]), so that two elements alike in
+//! everything but their paragraph settings keep their own.
 
 use crate::model::TextElement;
 
@@ -417,16 +420,26 @@ pub(crate) fn segment_x(line: &TabLine, segment: &Segment, p: &Paragraph, halign
     }
 }
 
-/// A fingerprint of a text element, to find its paragraph settings again while filling: its
-/// text and the style that does not change between the template and the filled element (the
-/// font family, which a font set may replace, the rotation and the box are left out).
+/// A fingerprint of a text element: its text and the style that does not change between the
+/// element and the copies the filler lays out of it (the font family, which a font set may
+/// replace, the rotation and the box are left out). The paragraph settings of the element whose
+/// text is laid out apply to texts with its fingerprint only.
 pub(crate) fn fingerprint(te: &TextElement) -> u64 {
     let s = &te.style;
-    let key = format!(
+    fnv(&format!(
         "{:?}|{:?}|{}|{}|{}|{:?}|{:?}|{:?}",
         te.content, te.markup, s.font.size, s.font.bold, s.font.italic, s.halign, s.valign, s.line_spacing
-    );
-    // FNV-1a: stable across runs and builds.
+    ))
+}
+
+/// The handle of paragraph settings in the hidden report parameter and in element keys: a hash
+/// of the settings, the same for the same settings in every report.
+pub(crate) fn handle(p: &Paragraph) -> u64 {
+    fnv(&p.to_json().to_string())
+}
+
+/// FNV-1a: stable across runs and builds.
+fn fnv(key: &str) -> u64 {
     let mut h: u64 = 0xcbf29ce484222325;
     for b in key.bytes() {
         h ^= b as u64;

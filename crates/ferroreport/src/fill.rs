@@ -468,6 +468,8 @@ enum Deferred {
 #[derive(Debug, Clone)]
 struct DeferredText {
     what: Deferred,
+    /// The paragraph settings of a text (see [`FontSet::enter_paragraph`]).
+    paragraph: Option<Arc<crate::paragraph::Paragraph>>,
     forecolor: Color,
     /// Background of an opaque text element (for exporters).
     back: Option<Color>,
@@ -553,20 +555,6 @@ fn freeze(el: &Element, text: Option<String>) -> Element {
         te.content = TextContent::Static(t);
     }
     e
-}
-
-/// [`freeze`], keeping the paragraph settings of a text (see [`crate::paragraph`]).
-fn frozen(fonts: &mut FontSet, el: &Element, text: Option<String>) -> Element {
-    let e = freeze(el, text);
-    carry_paragraph(fonts, el, &e);
-    e
-}
-
-/// `to`, the rest of the text `from` on the next page, keeps its paragraph settings.
-fn carry_paragraph(fonts: &mut FontSet, from: &Element, to: &Element) {
-    if let (ElementKind::Text(a), ElementKind::Text(b)) = (&from.kind, &to.kind) {
-        fonts.carry_paragraph(a, b);
-    }
 }
 
 /// What a placeholder for an element already printed in full is (see [`placeholder`]).
@@ -1313,6 +1301,7 @@ fn prepare_icon_label(
     let fonts = &mut *le.fonts;
     let mut measure = |is_icon: bool, w: f32| {
         let (child, te, text) = if is_icon { (icon, icon_te, &icon_text) } else { (label, label_te, &label_text) };
+        fonts.enter_paragraph(child);
         let (text_width, needed) = text_extent(fonts, te, child.forecolor, w, text);
         // A field that stretches is as tall as its text, in whole points, or as designed.
         let height = if te.stretch { child.height.max((needed - 1e-3).ceil()) } else { child.height };
@@ -1915,9 +1904,7 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                 e.forecolor = v.forecolor;
                 e.backcolor = v.backcolor;
                 e.kind = v.kind.clone();
-                if let ElementKind::Text(te) = &e.kind {
-                    le.fonts.pick_paragraph(te, mask);
-                }
+                FontSet::pick_paragraph(&mut e, mask);
                 // Style properties: evaluated now, or with the value of a text field evaluated
                 // later (PropertyStyleProvider: an element whose evaluation time is not Now).
                 if let Some(styled) = styled {
@@ -2002,6 +1989,7 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                 ElementKind::Text(te) => {
                     let deferred = matches!(&te.content, TextContent::Expression { evaluation_time, .. }
                         if !matches!(evaluation_time, EvaluationTime::Now | EvaluationTime::Band));
+                    le.fonts.enter_paragraph(el);
                     if !deferred {
                         let tv = text_value_full(&te.content, le.scope, le.env)?;
                         m.number = tv.number;
@@ -2327,7 +2315,7 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
         if let Some(a) = limit {
             if y >= a - 1e-3 {
                 // Entirely below the cut: continues on the next page.
-                rest.push(frozen(le.fonts, el, m.text.take()));
+                rest.push(freeze(el, m.text.take()));
                 continue;
             }
             // Whether the element continues on the next page (a frame's children that did not
@@ -2338,10 +2326,11 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                     // A text whose own height does not fit moves whole to the next page, as in
                     // JasperReports; only one that fits and then stretches past the cut splits.
                     ElementKind::Text(_) if y + el.height > a + 1e-3 => {
-                        rest.push(frozen(le.fonts, el, m.text.take()));
+                        rest.push(freeze(el, m.text.take()));
                         continue;
                     }
                     ElementKind::Text(te) if te.stretch && m.text.is_some() => {
+                        le.fonts.enter_paragraph(el);
                         let text = m.text.take().unwrap_or_default();
                         let p = te.boxed.padding;
                         let (cw, room) = ((w - p.left - p.right).max(0.0), a - y - p.top - p.bottom);
@@ -2392,9 +2381,6 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                                 (k, cont)
                             }
                         };
-                        if let Some(c) = &cont {
-                            carry_paragraph(le.fonts, el, c);
-                        }
                         rest.extend(cont);
                         if k == 0 {
                             continue;
@@ -2414,7 +2400,7 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                     // the cut.
                     ElementKind::Frame { children, .. } if crate::iconlabel::of(children).is_some() => {
                         if y + el.height > a + 1e-3 {
-                            rest.push(frozen(le.fonts, el, None));
+                            rest.push(freeze(el, None));
                             continue;
                         }
                         h = a - y;
@@ -2425,7 +2411,7 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                     // the page's end); only one that fits and then stretches past the cut
                     // splits. On a page with nothing else on it, it splits all the same.
                     ElementKind::Frame { .. } if !le.split_tall && y + el.height > a + 1e-3 => {
-                        rest.push(frozen(le.fonts, el, None));
+                        rest.push(freeze(el, None));
                         continue;
                     }
                     ElementKind::Frame { children, boxed } => {
@@ -2556,7 +2542,7 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                     // Elements stretching with their container end at the cut.
                     _ if el.stretch_type != StretchType::NoStretch => h = a - y,
                     _ => {
-                        rest.push(frozen(le.fonts, el, m.text.take()));
+                        rest.push(freeze(el, m.text.take()));
                         continue;
                     }
                 }
@@ -2565,7 +2551,7 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
             // band continues; one that continues there is not printed twice (JasperReports
             // reprints only what is already printed whole: JRFillFrame, JRFillTextField.prepare).
             if el.print_when_detail_overflows && rest.len() == continued {
-                reprint.push(frozen(le.fonts, el, m.text.clone()));
+                reprint.push(freeze(el, m.text.clone()));
             }
         }
         if let Some(link) = &el.link {
@@ -2575,10 +2561,13 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
         }
         match &el.kind {
             ElementKind::Text(te) => {
+                le.fonts.enter_paragraph(el);
+                let paragraph = le.fonts.paragraph_of(el);
                 // Styled when its value is evaluated: its background and borders are drawn then.
                 let later = later_style(el).is_some();
                 let styled_later = |part: StyledPart| DeferredText {
                     what: Deferred::Text(Box::new(te.clone())),
+                    paragraph: paragraph.clone(),
                     forecolor: el.forecolor,
                     back: None,
                     x,
@@ -2633,6 +2622,7 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                             item: PrintItem::Text(placeholder),
                             deferred: Some(DeferredText {
                                 what: Deferred::Text(Box::new(te.clone())),
+                                paragraph: paragraph.clone(),
                                 forecolor: el.forecolor,
                                 back: (el.mode == Mode::Opaque).then_some(el.backcolor),
                                 x,
@@ -2848,6 +2838,7 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                             let what = FromLastFill { settle: settle.clone().unwrap_or_default(), key, printed, at: (bx, by) };
                             let later = DeferredText {
                                 what: Deferred::Content(Box::new(what)),
+                                paragraph: None,
                                 forecolor: el.forecolor,
                                 back: None,
                                 x: x + dx + bx,
@@ -2892,6 +2883,7 @@ fn layout_elements(le: &mut LayoutEnv, original: &[Element], design_h: f32, avai
                         item: PrintItem::Group(Vec::new()),
                         deferred: Some(DeferredText {
                             what: Deferred::Chart(ch.clone()),
+                            paragraph: None,
                             forecolor: el.forecolor,
                             back: None,
                             x,
@@ -5998,6 +5990,7 @@ impl<'a> Filler<'a> {
                     if let Some(styled) = later_style(&el).cloned() {
                         apply_style_properties(&mut el, &styled, 0, part, &ctx, self.env, self.fonts)?;
                     }
+                    self.fonts.enter_paragraph(&el);
                     let ElementKind::Text(te) = &el.kind else { unreachable!("a deferred text is a text element") };
                     let back = (el.mode == Mode::Opaque).then_some(el.backcolor);
                     match part {
@@ -6035,6 +6028,7 @@ impl<'a> Filler<'a> {
                     }
                 }
                 Deferred::Text(te) => {
+                    self.fonts.enter_text_paragraph(te, d.paragraph.clone());
                     let value = text_value_full(&te.content, &ctx, self.env)?;
                     if self.images.skip_cells && te.field.is_none() {
                         text_item(self.fonts, te, d.forecolor, d.x, d.y, d.w, d.h, &value.text, true).0

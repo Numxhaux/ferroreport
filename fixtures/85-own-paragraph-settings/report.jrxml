@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<jasperReport xmlns="http://jasperreports.sourceforge.net/jasperreports" name="own-paragraph-settings" pageWidth="595" pageHeight="842" columnWidth="555" leftMargin="20" rightMargin="20" topMargin="20" bottomMargin="20">
+	<!-- Text elements alike in everything but their paragraph settings (indents, tab stops,
+	     spacingBefore) each keep their own: two $F{note} fields in each row, the same text,
+	     font, size, alignment and line spacing, one with a first line and left indent, custom
+	     tab stops and space before, the other with none; the same for two static texts in the
+	     title, and for two fields of a conditional style whose variants differ only in their
+	     paragraph settings. -->
+	<style name="Base" isDefault="true" fontName="DejaVu Sans" fontSize="9">
+		<box padding="3"><pen lineWidth="0.5" lineColor="#808080"/></box>
+	</style>
+	<style name="Alternating" style="Base">
+		<conditionalStyle>
+			<conditionExpression><![CDATA[$V{REPORT_COUNT} % 2 == 0]]></conditionExpression>
+			<style>
+				<paragraph leftIndent="30" spacingBefore="6"/>
+			</style>
+		</conditionalStyle>
+	</style>
+	<field name="name" class="java.lang.String"/>
+	<field name="note" class="java.lang.String"/>
+	<title>
+		<band height="90">
+			<staticText>
+				<reportElement x="0" y="0" width="270" height="80"/>
+				<textElement/>
+				<text><![CDATA[Item	Qty	Price
+Bolts	12	3.50
+A line long enough to wrap onto a second line in its box.]]></text>
+			</staticText>
+			<staticText>
+				<reportElement x="285" y="0" width="270" height="80"/>
+				<textElement>
+					<paragraph firstLineIndent="15" leftIndent="10" rightIndent="10" spacingBefore="12">
+						<tabStop position="90" alignment="Right"/>
+						<tabStop position="160" alignment="Center"/>
+					</paragraph>
+				</textElement>
+				<text><![CDATA[Item	Qty	Price
+Bolts	12	3.50
+A line long enough to wrap onto a second line in its box.]]></text>
+			</staticText>
+		</band>
+	</title>
+	<detail>
+		<band height="60">
+			<textField isStretchWithOverflow="true">
+				<reportElement x="0" y="0" width="270" height="40"/>
+				<textElement/>
+				<textFieldExpression><![CDATA[$F{note}]]></textFieldExpression>
+			</textField>
+			<textField isStretchWithOverflow="true">
+				<reportElement x="285" y="0" width="270" height="40"/>
+				<textElement>
+					<paragraph firstLineIndent="20" leftIndent="15" spacingBefore="10">
+						<tabStop position="120" alignment="Left"/>
+						<tabStop position="200" alignment="Right"/>
+					</paragraph>
+				</textElement>
+				<textFieldExpression><![CDATA[$F{note}]]></textFieldExpression>
+			</textField>
+			<textField isStretchWithOverflow="true">
+				<reportElement positionType="Float" style="Alternating" x="0" y="42" width="270" height="16"/>
+				<textElement/>
+				<textFieldExpression><![CDATA[$F{note}]]></textFieldExpression>
+			</textField>
+			<textField isStretchWithOverflow="true">
+				<reportElement positionType="Float" style="Alternating" x="285" y="42" width="270" height="16"/>
+				<textElement>
+					<paragraph leftIndent="60" spacingBefore="3"/>
+				</textElement>
+				<textFieldExpression><![CDATA[$F{note}]]></textFieldExpression>
+			</textField>
+		</band>
+	</detail>
+</jasperReport>
