@@ -30,7 +30,7 @@ unicode-linebreak = "0.1"
 hypher = { version = "0.1.8", default-features = false, features = ["alloc", "english", "spanish", "french", "italian", "portuguese", "catalan"], optional = true }
 miniz_oxide = "0.8"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
-chrono-tz = { version = "0.10", default-features = false }
+jiff = { version = "1", default-features = false, features = ["std", "tzdb-bundle-always"] }
 rust_decimal = "1"
 thiserror = "2"
 png = "0.17"
