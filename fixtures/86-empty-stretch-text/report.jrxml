@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Stretching texts (isStretchWithOverflow) with nothing to print keep their designed height, as
+     in JasperReports, where JRFillTextElement.chopTextElement measures nothing when the text,
+     once its markup is read, has no characters (#227). Each field is 9 points high, less than a
+     line of 8-point DejaVu Sans, with a bar floating under it: a text that is measured grows to
+     10 points and pushes the bar and the band down. Each row is one value in plain text, styled
+     markup, HTML, and in a padded frame:
+       column 1 - the field as it is;
+       column 2 - isBlankWhenNull="true" (null is printed as an empty text);
+       column 3 - isBlankWhenNull="true" with 2 points of padding above and below.
+     The empty text, null when blank, <style isBold="true"></style>, <b></b>, <b> </b>,
+     <div></div> and a lone <br/> keep the height; null printed as "null", spaces, a tab,
+     &nbsp;, a letter and a line break take a line (a lone line break, also \r\n, one line;
+     two line breaks, three). The title has an empty static text and an empty stretching
+     text field. -->
+<jasperReport xmlns="http://jasperreports.sourceforge.net/jasperreports" name="empty_stretch" pageWidth="400" pageHeight="500" columnWidth="360" leftMargin="20" rightMargin="20" topMargin="20" bottomMargin="20">
+	<style name="B" isDefault="true" fontName="DejaVu Sans" fontSize="8"/>
+	<field name="markup" class="java.lang.String"/>
+	<field name="case" class="java.lang.String"/>
+	<field name="value" class="java.lang.String"/>
+	<title>
+		<band height="30">
+			<staticText><reportElement x="0" y="0" width="360" height="14"/><textElement><font size="10" isBold="true"/></textElement><text><![CDATA[Empty stretching texts]]></text></staticText>
+			<staticText><reportElement mode="Opaque" x="0" y="16" width="80" height="9" backcolor="#F0F0F0"/><text><![CDATA[]]></text></staticText>
+			<textField isStretchWithOverflow="true"><reportElement mode="Opaque" x="90" y="16" width="80" height="9" backcolor="#F0F0F0"/><textFieldExpression><![CDATA[""]]></textFieldExpression></textField>
+			<rectangle><reportElement positionType="Float" x="0" y="26" width="360" height="2" backcolor="#000000"/><graphicElement><pen lineWidth="0"/></graphicElement></rectangle>
+		</band>
+	</title>
+	<detail>
+		<band height="12">
+			<printWhenExpression><![CDATA["none".equals($F{markup})]]></printWhenExpression>
+			<textField><reportElement x="0" y="0" width="80" height="11"/><textFieldExpression><![CDATA["plain " + $F{case}]]></textFieldExpression></textField>
+			<textField isStretchWithOverflow="true"><reportElement mode="Opaque" x="90" y="0" width="80" height="9" backcolor="#E0F0FF"/><textFieldExpression><![CDATA[$F{value}]]></textFieldExpression></textField>
+			<textField isStretchWithOverflow="true" isBlankWhenNull="true"><reportElement mode="Opaque" x="180" y="0" width="80" height="9" backcolor="#E0F0FF"/><textFieldExpression><![CDATA[$F{value}]]></textFieldExpression></textField>
+			<textField isStretchWithOverflow="true" isBlankWhenNull="true"><reportElement mode="Opaque" x="270" y="0" width="80" height="9" backcolor="#E0F0FF"/><box topPadding="2" bottomPadding="2"/><textFieldExpression><![CDATA[$F{value}]]></textFieldExpression></textField>
+			<rectangle><reportElement positionType="Float" x="90" y="10" width="270" height="1" backcolor="#000000"/><graphicElement><pen lineWidth="0"/></graphicElement></rectangle>
+		</band>
+		<band height="12">
+			<printWhenExpression><![CDATA["styled".equals($F{markup})]]></printWhenExpression>
+			<textField><reportElement x="0" y="0" width="80" height="11"/><textFieldExpression><![CDATA["styled " + $F{case}]]></textFieldExpression></textField>
+			<textField isStretchWithOverflow="true"><reportElement mode="Opaque" x="90" y="0" width="80" height="9" backcolor="#FFF0D0"/><textElement markup="styled"/><textFieldExpression><![CDATA[$F{value}]]></textFieldExpression></textField>
+			<textField isStretchWithOverflow="true" isBlankWhenNull="true"><reportElement mode="Opaque" x="180" y="0" width="80" height="9" backcolor="#FFF0D0"/><textElement markup="styled"/><textFieldExpression><![CDATA[$F{value}]]></textFieldExpression></textField>
+			<textField isStretchWithOverflow="true" isBlankWhenNull="true"><reportElement mode="Opaque" x="270" y="0" width="80" height="9" backcolor="#FFF0D0"/><box topPadding="2" bottomPadding="2"/><textElement markup="styled"/><textFieldExpression><![CDATA[$F{value}]]></textFieldExpression></textField>
+			<rectangle><reportElement positionType="Float" x="90" y="10" width="270" height="1" backcolor="#000000"/><graphicElement><pen lineWidth="0"/></graphicElement></rectangle>
+		</band>
+		<band height="12">
+			<printWhenExpression><![CDATA["html".equals($F{markup})]]></printWhenExpression>
+			<textField><reportElement x="0" y="0" width="80" height="11"/><textFieldExpression><![CDATA["html " + $F{case}]]></textFieldExpression></textField>
+			<textField isStretchWithOverflow="true"><reportElement mode="Opaque" x="90" y="0" width="80" height="9" backcolor="#E0FFE0"/><textElement markup="html"/><textFieldExpression><![CDATA[$F{value}]]></textFieldExpression></textField>
+			<textField isStretchWithOverflow="true" isBlankWhenNull="true"><reportElement mode="Opaque" x="180" y="0" width="80" height="9" backcolor="#E0FFE0"/><textElement markup="html"/><textFieldExpression><![CDATA[$F{value}]]></textFieldExpression></textField>
+			<textField isStretchWithOverflow="true" isBlankWhenNull="true"><reportElement mode="Opaque" x="270" y="0" width="80" height="9" backcolor="#E0FFE0"/><box topPadding="2" bottomPadding="2"/><textElement markup="html"/><textFieldExpression><![CDATA[$F{value}]]></textFieldExpression></textField>
+			<rectangle><reportElement positionType="Float" x="90" y="10" width="270" height="1" backcolor="#000000"/><graphicElement><pen lineWidth="0"/></graphicElement></rectangle>
+		</band>
+		<band height="18">
+			<printWhenExpression><![CDATA["frame".equals($F{markup})]]></printWhenExpression>
+			<textField><reportElement x="0" y="0" width="80" height="11"/><textFieldExpression><![CDATA["frame " + $F{case}]]></textFieldExpression></textField>
+			<frame><reportElement mode="Opaque" x="90" y="0" width="270" height="15" backcolor="#F0E0FF"/>
+				<box padding="2"><pen lineWidth="0.5"/></box>
+				<textField isStretchWithOverflow="true" isBlankWhenNull="true"><reportElement mode="Opaque" x="0" y="0" width="120" height="9" backcolor="#FFFFFF"/><textFieldExpression><![CDATA[$F{value}]]></textFieldExpression></textField>
+				<rectangle><reportElement positionType="Float" x="0" y="9" width="260" height="1" backcolor="#000000"/><graphicElement><pen lineWidth="0"/></graphicElement></rectangle>
+			</frame>
+		</band>
+	</detail>
+</jasperReport>

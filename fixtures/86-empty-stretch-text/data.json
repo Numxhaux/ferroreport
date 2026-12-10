@@ -1,0 +1,112 @@
+[
+ {
+  "markup": "none",
+  "case": "empty",
+  "value": ""
+ },
+ {
+  "markup": "none",
+  "case": "null",
+  "value": null
+ },
+ {
+  "markup": "none",
+  "case": "space",
+  "value": " "
+ },
+ {
+  "markup": "none",
+  "case": "spaces",
+  "value": "   "
+ },
+ {
+  "markup": "none",
+  "case": "newline",
+  "value": "\n"
+ },
+ {
+  "markup": "none",
+  "case": "crlf",
+  "value": "\r\n"
+ },
+ {
+  "markup": "none",
+  "case": "two newlines",
+  "value": "\n\n"
+ },
+ {
+  "markup": "none",
+  "case": "tab",
+  "value": "\t"
+ },
+ {
+  "markup": "none",
+  "case": "text",
+  "value": "x"
+ },
+ {
+  "markup": "styled",
+  "case": "empty",
+  "value": ""
+ },
+ {
+  "markup": "styled",
+  "case": "null",
+  "value": null
+ },
+ {
+  "markup": "styled",
+  "case": "empty style",
+  "value": "<style isBold=\"true\"></style>"
+ },
+ {
+  "markup": "styled",
+  "case": "space style",
+  "value": "<style isBold=\"true\"> </style>"
+ },
+ {
+  "markup": "html",
+  "case": "empty",
+  "value": ""
+ },
+ {
+  "markup": "html",
+  "case": "empty b",
+  "value": "<b></b>"
+ },
+ {
+  "markup": "html",
+  "case": "br",
+  "value": "<br/>"
+ },
+ {
+  "markup": "html",
+  "case": "nbsp",
+  "value": "&nbsp;"
+ },
+ {
+  "markup": "html",
+  "case": "space b",
+  "value": "<b> </b>"
+ },
+ {
+  "markup": "html",
+  "case": "empty div",
+  "value": "<div></div>"
+ },
+ {
+  "markup": "frame",
+  "case": "empty",
+  "value": ""
+ },
+ {
+  "markup": "frame",
+  "case": "null",
+  "value": null
+ },
+ {
+  "markup": "frame",
+  "case": "text",
+  "value": "x"
+ }
+]
