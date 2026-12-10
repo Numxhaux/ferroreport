@@ -4,6 +4,16 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 [semantic versioning](https://semver.org); what that covers is in the README under
 [Stability](README.md#stability).
 
+## Unreleased
+
+- Number patterns: a doubled currency sign (`¤¤`) prints the ISO 4217 code of the requested
+  locale's currency, as Java does (`EUR 1.234,50` in de_DE, `NGN` in en_NG, `XXX` for a tag
+  without a currency) (#252, #254 by @stan270).
+- Charts: the title's `position` (Bottom, Left, Right) is honoured without a chart theme too
+  (#244, #255 by @stan270).
+- A band taller than the page whose last element is a split frame no longer leaves an empty
+  page after it (#242, #256 by @stan270).
+
 ## 1.6.0
 
 Report books (`sectionType="Part"`) with a table of contents; chart themes, built in and XML
