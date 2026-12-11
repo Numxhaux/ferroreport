@@ -898,6 +898,18 @@ fn construct(class: &str, args: Vec<Value>, env: &EvalEnv) -> Result<Value> {
         | "ListOfArrayDataSource"
         | "JRMapArrayDataSource" => match arg(&args, 0, &what)? {
             Value::Json(j) => Value::Json(j),
+            // List expressions (such as subList) wrap the same JSON objects as native values.
+            Value::List(rows) if matches!(class, "JRBeanCollectionDataSource" | "JRMapCollectionDataSource") => {
+                let rows = rows
+                    .iter()
+                    .enumerate()
+                    .map(|(i, row)| match row {
+                        Value::Json(object) if object.is_object() => Ok(object.as_ref().clone()),
+                        _ => Err(Error::eval(format!("{what}: row {i} is not an object"))),
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                Value::Json(serde_json::Value::Array(rows).into())
+            }
             Value::Null => Value::Json(std::sync::Arc::new(serde_json::Value::Array(Vec::new()))),
             other => return Err(Error::eval(format!("{what}: expected a list, got {}", other.type_name()))),
         },
@@ -1052,6 +1064,44 @@ mod tests {
         assert_eq!(run("new ArrayList(10).size()").to_java_string(), "0");
         assert_eq!(run("new java.util.LinkedList().isEmpty()").to_java_string(), "true");
         assert_eq!(run("new java.util.Vector()").type_name(), "List");
+    }
+
+    #[test]
+    fn sub_list_builds_collection_data_sources() {
+        let rows = serde_json::json!([
+            {"name": "first"},
+            {"name": "middle", "nested": {"total": 12.5}},
+            {"name": "last"}
+        ]);
+        let scope = Map(HashMap::from([("items", Value::Json(std::sync::Arc::new(rows.clone())))]));
+        let env = EvalEnv { locale: &EN_US, groovy: false, now: chrono::NaiveDateTime::default() };
+        for (src, expected) in [
+            ("new JRMapCollectionDataSource($F{items}.subList(1, 2))", serde_json::json!([rows[1]])),
+            ("new JRBeanCollectionDataSource(new ArrayList($F{items}).subList(0, 3))", rows.clone()),
+            ("new JRMapCollectionDataSource($F{items}.subList(3, 3))", serde_json::json!([])),
+        ] {
+            match eval(&parse_expr(src, false).unwrap(), &scope, &env).unwrap() {
+                Value::Json(data) => assert_eq!(*data, expected, "{src}"),
+                other => panic!("{src}: expected data source, got {}", other.type_name()),
+            }
+        }
+        let scope = Map(HashMap::from([("items", Value::List(vec![Value::Int(7)].into()))]));
+        let src = "new JRMapCollectionDataSource($F{items}.subList(0, 1))";
+        assert!(eval(&parse_expr(src, false).unwrap(), &scope, &env).is_err());
+    }
+
+    #[test]
+    fn sub_list_stock_java_bounds() {
+        let scope = Map(HashMap::from([("items", Value::List(vec![Value::Int(1), Value::Int(2)].into()))]));
+        let env = EvalEnv { locale: &EN_US, groovy: false, now: chrono::NaiveDateTime::default() };
+        for (src, exception) in [
+            ("$F{items}.subList(-1, 1)", "IndexOutOfBoundsException"),
+            ("$F{items}.subList(0, 3)", "IndexOutOfBoundsException"),
+            ("$F{items}.subList(2, 1)", "IllegalArgumentException"),
+        ] {
+            let error = eval(&parse_expr(src, false).unwrap(), &scope, &env).unwrap_err();
+            assert!(matches!(error, Error::Eval(message) if message.starts_with(exception)), "{src}: expected {exception}");
+        }
     }
 
     #[test]

@@ -4,6 +4,11 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 [semantic versioning](https://semver.org); what that covers is in the README under
 [Stability](README.md#stability).
 
+## Unreleased
+
+- Lists sliced with `subList(from, to)` can supply rows to bean and map collection data sources.
+  Invalid slice bounds report the same exception kinds as Java's ArrayList (#261).
+
 ## 1.7.0
 
 Dates in the report's time zone (`REPORT_TIME_ZONE`, `--time-zone`), with daylight saving and the
