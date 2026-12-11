@@ -4,7 +4,15 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
 [semantic versioning](https://semver.org); what that covers is in the README under
 [Stability](README.md#stability).
 
-## Unreleased
+## 1.7.0
+
+Dates in the report's time zone (`REPORT_TIME_ZONE`, `--time-zone`), with daylight saving and the
+zone names in each supported locale; the ISO currency code for `¤¤`; chart titles at the bottom,
+left or right without a theme; subreports that print their column footer on every page; box
+pens resolved side by side in JasperReports' order; each text keeps its own paragraph settings;
+empty stretching texts keep their height; chart settings that can no longer leak between
+reports parsed in one process (`ferroreport serve`). Every fixture and example of 1.6.0 renders
+as before.
 
 - Number patterns: a doubled currency sign (`¤¤`) prints the ISO 4217 code of the requested
   locale's currency, as Java does (`EUR 1.234,50` in de_DE, `NGN` in en_NG, `XXX` for a tag
