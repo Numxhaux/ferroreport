@@ -8,6 +8,9 @@ mod locale_names;
 pub mod message;
 pub mod number;
 mod styles;
+pub mod zone;
+#[rustfmt::skip]
+mod zone_names;
 
 pub use locale::Locale;
 pub use number::NumberPattern;

@@ -74,6 +74,8 @@ RENDER OPTIONS:
                                 modify, annotate, fill, accessibility, assemble, all (comma
                                 separated; default none). Encrypts the PDF too
     -l, --locale <tag>          Locale for numbers and dates (default: en_US)
+        --time-zone <id>        Time zone dates are written in, as REPORT_TIME_ZONE
+                                (America/Santo_Domingo, Europe/Madrid, GMT-04:00; default: UTC)
         --font <Family=file.ttf[:bold][:italic]>
                                 Register an extra font (repeatable)
         --font-set <Name=Family,Family,...>
@@ -87,7 +89,7 @@ RENDER OPTIONS:
                                 font extension at its root (jasperreports_extension.properties)
                                 is read, as from JasperReports' class path
         --now <YYYY-MM-DDTHH:MM:SS>
-                                Fixed value for `new Date()`
+                                Fixed value for `new Date()`, in UTC
     -q, --quiet                 Do not print timing information
 
 DOCTOR:
@@ -1134,6 +1136,7 @@ fn render(args: &[String]) -> CliResult {
     let mut font_sets = Vec::new();
     let mut font_fallback = false;
     let mut now = None;
+    let mut time_zone: Option<String> = None;
     let mut quiet = false;
     let mut resources = Vec::new();
     let mut format = None;
@@ -1185,6 +1188,7 @@ fn render(args: &[String]) -> CliResult {
             "-p" | "--params" => params = Some(value(a)?),
             "-o" | "--output" => output = Some(value(a)?),
             "-l" | "--locale" => locale = value(a)?,
+            "--time-zone" => time_zone = Some(value(a)?),
             "--font" => fonts.push(value(a)?),
             "--font-set" => font_sets.push(value(a)?),
             "--font-fallback" => font_fallback = true,
@@ -1265,6 +1269,10 @@ fn render(args: &[String]) -> CliResult {
     if let Some(n) = now {
         let dt = ferroreport::data::parse_datetime(&n).ok_or("--now expects YYYY-MM-DDTHH:MM:SS")?;
         renderer = renderer.now(dt);
+    }
+    if let Some(zone) = &time_zone {
+        ferroreport::format::zone::TimeZone::parse(zone).ok_or_else(|| format!("--time-zone: unknown time zone `{zone}`"))?;
+        renderer = renderer.time_zone(zone);
     }
     for spec in &fonts {
         let (family, rest) = spec.split_once('=').ok_or("--font expects Family=file.ttf")?;
@@ -1401,9 +1409,9 @@ fn watch(args: &[String]) -> CliResult {
     while let Some(a) = it.next() {
         match a.as_str() {
             "-d" | "--data" | "-p" | "--params" | "-r" | "--resources" => watched.extend(it.next().map(PathBuf::from)),
-            "-o" | "--output" | "-f" | "--format" | "-l" | "--locale" | "--font" | "--font-set" | "--now" | "--db" | "--pdfa"
-            | "--attach" | "--max-row" | "--max-pages" | "--max-rows" | "--timeout" | "--user-password" | "--owner-password"
-            | "--permissions" => {
+            "-o" | "--output" | "-f" | "--format" | "-l" | "--locale" | "--time-zone" | "--font" | "--font-set" | "--now"
+            | "--db" | "--pdfa" | "--attach" | "--max-row" | "--max-pages" | "--max-rows" | "--timeout" | "--user-password"
+            | "--owner-password" | "--permissions" => {
                 it.next();
             }
             s if s.starts_with("--sign-") => {

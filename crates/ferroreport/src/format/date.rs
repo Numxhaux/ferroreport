@@ -4,7 +4,14 @@ use super::locale::Locale;
 use chrono::{Datelike, NaiveDateTime, Timelike};
 
 /// Formats `dt` with a SimpleDateFormat pattern. Unknown letters are rejected with `None`.
+///
+/// `dt` is a date and time on the clock of the report's time zone ([`super::zone::current`]),
+/// which `z`, `zzzz`, `Z` and `X` write. A time that zone's clock skips is written as Java
+/// writes it, later by the length of the skip.
 pub fn format_date(pattern: &str, dt: &NaiveDateTime, locale: &Locale) -> Option<String> {
+    let zone = super::zone::current();
+    let normalized = zone.normalize(*dt);
+    let dt = &normalized;
     let chars: Vec<char> = pattern.chars().collect();
     let mut out = String::new();
     // Java uses the standalone month names for `L`, and for `M` when the pattern has one field only.
@@ -76,10 +83,20 @@ pub fn format_date(pattern: &str, dt: &NaiveDateTime, locale: &Locale) -> Option
             'm' => out.push_str(&pad(dt.minute() as i64, n)),
             's' => out.push_str(&pad(dt.second() as i64, n)),
             'S' => out.push_str(&pad((dt.nanosecond() / 1_000_000) as i64, n)),
-            // The report's time zone is UTC: `UTC` in every locale, its long name in the locale's language.
-            'z' => out.push_str(if n >= 4 { locale.utc_long_name() } else { "UTC" }),
-            'Z' => out.push_str("+0000"),
-            'X' => out.push('Z'),
+            // The zone's name in the locale's language: for UTC, `UTC` in every locale.
+            'z' => out.push_str(&zone.name(*dt, n >= 4, locale)),
+            'Z' | 'X' => {
+                // Java writes whole minutes, the seconds of an old local mean time cut off.
+                let minutes = zone.offset_at(*dt).0 / 60;
+                let (sign, hours, minutes) = (if minutes < 0 { '-' } else { '+' }, minutes.abs() / 60, minutes.abs() % 60);
+                match (c, n) {
+                    ('Z', _) => out.push_str(&format!("{sign}{hours:02}{minutes:02}")),
+                    (_, _) if hours == 0 && minutes == 0 => out.push('Z'),
+                    (_, 1) => out.push_str(&format!("{sign}{hours:02}")),
+                    (_, 2) => out.push_str(&format!("{sign}{hours:02}{minutes:02}")),
+                    _ => out.push_str(&format!("{sign}{hours:02}:{minutes:02}")),
+                }
+            }
             'G' => {
                 // Java's default GregorianCalendar starts AD at Julian 0001-01-01,
                 // which is proleptic Gregorian 0000-12-30 (Chrono day -1).

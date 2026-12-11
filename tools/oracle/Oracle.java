@@ -29,6 +29,15 @@ public class Oracle {
         long t1 = System.nanoTime();
         Map<String, Class<?>> types = new HashMap<>();
         if (report.getFields() != null) for (JRField f : report.getFields()) types.put(f.getName(), f.getValueClass());
+        // A REPORT_TIME_ZONE in the parameters is the machine's zone too, as ferroreport reads
+        // the dates of the rows: on the report's clock.
+        if (args.length > 3) {
+            JsonNode zone = mapper.readTree(new File(args[3])).get(JRParameter.REPORT_TIME_ZONE);
+            if (zone != null && zone.isTextual()) {
+                ZONE = TimeZone.getTimeZone(zone.asText());
+                TimeZone.setDefault(ZONE);
+            }
+        }
         List<Map<String, ?>> rows = new ArrayList<>();
         if (!args[1].equals("-")) {
             for (JsonNode row : mapper.readTree(new File(args[1]))) {
@@ -39,7 +48,7 @@ public class Oracle {
         }
         Map<String, Object> params = new HashMap<>();
         params.put(JRParameter.REPORT_LOCALE, Locale.US);
-        params.put(JRParameter.REPORT_TIME_ZONE, TimeZone.getTimeZone("UTC"));
+        params.put(JRParameter.REPORT_TIME_ZONE, ZONE);
         if (args.length > 3) {
             Map<String, Class<?>> ptypes = new HashMap<>();
             for (JRParameter p : report.getParameters()) ptypes.put(p.getName(), p.getValueClass());
@@ -89,6 +98,8 @@ public class Oracle {
             (t1 - t0) / 1e6, (t2 - t1) / 1e6, (t3 - t2) / 1e6, print.getPages().size());
     }
 
+    static TimeZone ZONE = TimeZone.getTimeZone("UTC");
+
     static Object convert(JsonNode v, Class<?> type) {
         if (v == null || v.isNull()) return null;
         if (v.isArray() && (type == null || type == Object.class || java.util.Collection.class.isAssignableFrom(type))) {
@@ -122,10 +133,13 @@ public class Oracle {
             if (type == Float.class) return (float) v.asDouble();
             if (type == BigDecimal.class) return new BigDecimal(v.asText());
             if (type == Boolean.class) return v.asBoolean();
+            if (type == TimeZone.class) return TimeZone.getTimeZone(v.asText());
+            if (type == Locale.class) return Locale.forLanguageTag(v.asText().replace('_', '-'));
             if (Date.class.isAssignableFrom(type)) {
+                if (v.isIntegralNumber()) return new Date(v.asLong());
                 String s = v.asText();
                 SimpleDateFormat f = new SimpleDateFormat(s.length() > 10 ? "yyyy-MM-dd'T'HH:mm:ss" : "yyyy-MM-dd");
-                f.setTimeZone(TimeZone.getTimeZone("UTC"));
+                f.setTimeZone(ZONE);
                 Date d = f.parse(s);
                 if (type == java.sql.Timestamp.class) return new java.sql.Timestamp(d.getTime());
                 if (type == java.sql.Date.class) return new java.sql.Date(d.getTime());

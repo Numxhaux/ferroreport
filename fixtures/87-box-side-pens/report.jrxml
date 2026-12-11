@@ -1,0 +1,138 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Box pens of elements and their styles (#223). JasperReports resolves each attribute of a
+     side pen (topPen, leftPen...) in this order: the element's side pen, the element's box pen
+     (<pen>), its style's side pen, its style's box pen, then the same in the style's parent,
+     and so on; a line without a color takes the style's forecolor, then the element's. A
+     conditional style that applies flattens the style and its parents first, side by side.
+     Style properties (net.sf.jasperreports.style.box.*) go into the element's own box. -->
+<jasperReport xmlns="http://jasperreports.sourceforge.net/jasperreports" name="box_side_pens" pageWidth="595" pageHeight="400" columnWidth="555" leftMargin="20" rightMargin="20" topMargin="20" bottomMargin="20" whenNoDataType="AllSectionsNoDetail">
+	<style name="Base" isDefault="true" fontName="DejaVu Sans" fontSize="7"/>
+	<style name="SideTop">
+		<box><topPen lineWidth="4" lineColor="#0000FF" lineStyle="Dashed"/></box>
+	</style>
+	<style name="BoxDashed">
+		<box><pen lineWidth="2" lineColor="#FF9900" lineStyle="Dashed"/></box>
+	</style>
+	<style name="SideAndBox">
+		<box><pen lineWidth="1" lineColor="#909090"/><topPen lineWidth="3" lineColor="#0000FF"/></box>
+	</style>
+	<style name="ParentSide">
+		<box><topPen lineWidth="4" lineColor="#FF00FF"/></box>
+	</style>
+	<style name="ChildBox" style="ParentSide">
+		<box><pen lineWidth="1.5" lineColor="#FF9900"/></box>
+	</style>
+	<style name="ParentBox">
+		<box><pen lineWidth="3" lineColor="#FF00FF"/></box>
+	</style>
+	<style name="ChildSide" style="ParentBox">
+		<box><topPen lineColor="#0000FF"/></box>
+	</style>
+	<style name="CondChild" style="ParentSide">
+		<box><pen lineWidth="1.5" lineColor="#FF9900"/></box>
+		<conditionalStyle>
+			<conditionExpression><![CDATA[Boolean.TRUE]]></conditionExpression>
+			<style isItalic="true"/>
+		</conditionalStyle>
+	</style>
+	<style name="ForeBox" forecolor="#FF0000">
+		<box><pen lineWidth="2"/></box>
+	</style>
+	<style name="ParentFore" forecolor="#00C000">
+		<box><pen lineWidth="2"/></box>
+	</style>
+	<style name="ChildFore" style="ParentFore" forecolor="#FF0000"/>
+	<style name="ParentPen">
+		<box><pen lineWidth="2"/></box>
+	</style>
+	<style name="ChildForeOnly" style="ParentPen" forecolor="#FF0000"/>
+	<style name="CondFore">
+		<box><pen lineWidth="2"/></box>
+		<conditionalStyle>
+			<conditionExpression><![CDATA[Boolean.TRUE]]></conditionExpression>
+			<style forecolor="#00C000"/>
+		</conditionalStyle>
+	</style>
+	<style name="SideWidth">
+		<box><topPen lineWidth="3"/></box>
+	</style>
+	<title>
+		<band height="360">
+			<!-- Row 1: the element's box pen against its style's side pen. -->
+			<staticText><reportElement style="SideTop" x="0" y="0" width="125" height="44"/>
+				<box padding="4"><pen lineWidth="1" lineColor="#FF0000"/></box>
+				<text><![CDATA[A element pen 1 red, style topPen 4 blue dashed]]></text></staticText>
+			<staticText><reportElement style="SideTop" x="143" y="0" width="125" height="44"/>
+				<box padding="4"><pen lineWidth="2"/></box>
+				<text><![CDATA[B element pen width 2, style topPen 4 blue dashed]]></text></staticText>
+			<staticText><reportElement style="SideTop" x="286" y="0" width="125" height="44"/>
+				<box padding="4"><pen lineStyle="Dotted"/></box>
+				<text><![CDATA[C element pen dotted, style topPen 4 blue dashed]]></text></staticText>
+			<staticText><reportElement style="BoxDashed" x="429" y="0" width="125" height="44"/>
+				<box padding="4"><leftPen lineWidth="3" lineColor="#00C000"/></box>
+				<text><![CDATA[D element leftPen 3 green, style pen 2 orange dashed]]></text></staticText>
+			<!-- Row 2: styles and their parents. -->
+			<staticText><reportElement style="SideAndBox" x="0" y="70" width="125" height="44"/>
+				<box padding="4"/>
+				<text><![CDATA[E style pen 1 gray and topPen 3 blue]]></text></staticText>
+			<staticText><reportElement style="ChildBox" x="143" y="70" width="125" height="44"/>
+				<box padding="4"/>
+				<text><![CDATA[F style pen 1.5 orange, parent topPen 4 magenta]]></text></staticText>
+			<staticText><reportElement style="ChildSide" x="286" y="70" width="125" height="44"/>
+				<box padding="4"/>
+				<text><![CDATA[G style topPen blue, parent pen 3 magenta]]></text></staticText>
+			<staticText><reportElement style="CondChild" x="429" y="70" width="125" height="44"/>
+				<box padding="4"/>
+				<text><![CDATA[H as F with a conditional style that applies]]></text></staticText>
+			<!-- Row 3: line colors from the forecolor. -->
+			<staticText><reportElement style="ForeBox" x="0" y="140" width="125" height="44" forecolor="#0000FF"/>
+				<box padding="4"/>
+				<text><![CDATA[I element forecolor blue, style forecolor red and pen 2]]></text></staticText>
+			<staticText><reportElement style="SideWidth" x="143" y="140" width="125" height="44" forecolor="#00C000"/>
+				<box padding="4"><leftPen lineWidth="2"/></box>
+				<text><![CDATA[J element forecolor green and leftPen 2, style topPen 3]]></text></staticText>
+			<staticText><reportElement style="ForeBox" x="286" y="140" width="125" height="44"/>
+				<box padding="4"><pen lineColor="#00C000"/><topPen lineWidth="4"/></box>
+				<text><![CDATA[K element pen green and topPen 4, style forecolor red and pen 2]]></text></staticText>
+			<frame><reportElement style="SideTop" x="429" y="140" width="125" height="44"/>
+				<box padding="4"><pen lineWidth="1" lineColor="#FF0000"/></box>
+				<staticText><reportElement x="0" y="0" width="115" height="34"/>
+					<text><![CDATA[L frame: element pen 1 red, style topPen 4 blue dashed]]></text></staticText>
+			</frame>
+			<!-- Row 4: style properties, fixed and from an expression. -->
+			<staticText><reportElement style="SideTop" x="0" y="210" width="125" height="44">
+					<property name="net.sf.jasperreports.style.box.pen.lineWidth" value="2"/>
+				</reportElement>
+				<box padding="4"><leftPen lineWidth="1" lineColor="#FF0000"/></box>
+				<text><![CDATA[M property pen width 2, element leftPen 1 red, style topPen 4]]></text></staticText>
+			<textField><reportElement style="SideTop" x="143" y="210" width="125" height="44">
+					<propertyExpression name="net.sf.jasperreports.style.box.pen.lineColor"><![CDATA["#FF0000"]]></propertyExpression>
+				</reportElement>
+				<box padding="4"><leftPen lineWidth="3"/></box>
+				<textFieldExpression><![CDATA["N property expression pen red, element leftPen 3, style topPen 4"]]></textFieldExpression></textField>
+			<textField><reportElement style="ChildBox" x="286" y="210" width="125" height="44">
+					<propertyExpression name="net.sf.jasperreports.style.box.top.pen.lineStyle"><![CDATA["Dotted"]]></propertyExpression>
+				</reportElement>
+				<box padding="4"/>
+				<textFieldExpression><![CDATA["O property expression topPen dotted, style as F"]]></textFieldExpression></textField>
+			<textField><reportElement style="CondChild" x="429" y="210" width="125" height="44">
+					<propertyExpression name="net.sf.jasperreports.style.box.pen.lineStyle"><![CDATA["Dashed"]]></propertyExpression>
+				</reportElement>
+				<box padding="4"/>
+				<textFieldExpression><![CDATA["P property expression pen dashed, style as H"]]></textFieldExpression></textField>
+			<!-- Row 5: forecolors of styles and their parents. -->
+			<staticText><reportElement style="ChildFore" x="0" y="280" width="125" height="44"/>
+				<box padding="4"/>
+				<text><![CDATA[Q style forecolor red, parent forecolor green and pen 2]]></text></staticText>
+			<staticText><reportElement style="ChildForeOnly" x="143" y="280" width="125" height="44" forecolor="#0000FF"/>
+				<box padding="4"/>
+				<text><![CDATA[R element forecolor blue, style forecolor red, parent pen 2]]></text></staticText>
+			<staticText><reportElement style="CondFore" x="286" y="280" width="125" height="44" forecolor="#0000FF"/>
+				<box padding="4"/>
+				<text><![CDATA[S element forecolor blue, style pen 2, conditional forecolor green]]></text></staticText>
+			<staticText><reportElement x="429" y="280" width="125" height="44" forecolor="#0000FF"/>
+				<box padding="4"><pen lineWidth="2"/><topPen lineColor="#FF0000"/></box>
+				<text><![CDATA[T element forecolor blue, pen 2, topPen red, no style]]></text></staticText>
+		</band>
+	</title>
+</jasperReport>

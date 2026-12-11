@@ -54,7 +54,9 @@ pub fn json_to_value(v: &serde_json::Value, ty: JavaType) -> Result<Value> {
         JavaType::Date | JavaType::Timestamp | JavaType::SqlDate | JavaType::Time => match v {
             J::String(s) => Value::Date(parse_datetime(s).ok_or_else(bad)?),
             J::Number(n) => {
-                Value::Date(chrono::DateTime::from_timestamp_millis(n.as_i64().ok_or_else(bad)?).ok_or_else(bad)?.naive_utc())
+                // Milliseconds since 1970: an instant, on the report's clock.
+                let utc = chrono::DateTime::from_timestamp_millis(n.as_i64().ok_or_else(bad)?).ok_or_else(bad)?.naive_utc();
+                Value::Date(crate::format::zone::current().local(utc))
             }
             _ => return Err(bad()),
         },

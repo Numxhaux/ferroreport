@@ -13,6 +13,54 @@ Every release of ferroreport, newest first. From 1.0.0 on, versions follow
   (#244, #255 by @stan270).
 - A band taller than the page whose last element is a split frame no longer leaves an empty
   page after it (#242, #256 by @stan270).
+- Chart settings that `ChartElement` has no field for (the chart theme, the title's position,
+  `foregroundAlpha`, `renderType`, a meter's `shape`, a high-low chart's open and close ticks)
+  now travel with the parsed chart instead of a table shared by the whole process, so two
+  reports parsed in one process (`ferroreport serve`, say) with otherwise identical charts no
+  longer draw with each other's settings. A chart with any of them keeps them in
+  `dataset.increment_when`, as `model::CHART_SETTINGS` describes (#246).
+- Subreports that go on over several pages print their column footer on every page, right
+  under the last row that fits and above the subreport's page footer, with the values of that
+  page (running totals so far, the page's and the column's totals), as JasperReports does; room
+  is kept for it, so each page holds the rows JasperReports puts there and the summary lands
+  on the same page. Floating column footers (`isFloatColumnFooter`) print the same way. Before,
+  the column footer printed only at the very end of the subreport (#198).
+- Text elements that differ only in their paragraph settings (indents, tab stops,
+  `spacingBefore`) each keep their own: two `$F{note}` fields of the same font, size, alignment
+  and line spacing, one with a left indent and tab stops, were both printed with the settings of
+  the one parsed last (#240). The settings now go with each element, through conditional
+  styles, style properties, fields evaluated later and texts that continue on the next page.
+  Fixture 85.
+- The sides of a box (`topPen`, `leftPen`, `bottomPen`, `rightPen`) take each of their attributes
+  (width, style and color) in JasperReports' order: the element's side pen, the element's box
+  pen (`<pen>`), then its style's side pen, its style's box pen, and the same in the style's
+  parents. An element with only a box pen now draws it on every side even when its style sets
+  a side pen (before, the style's side pen won); a style's box pen comes before its parent's
+  side pen. A conditional style that applies still merges the style and its parents pen by pen
+  first, and style properties (`net.sf.jasperreports.style.box.*`) go into the element's own
+  pens, as in JasperReports. A side without a color is drawn in the style's forecolor (the
+  parent's first) before the element's own, as JasperReports draws it (#223).
+- Dates are written in the report's time zone, `REPORT_TIME_ZONE`, instead of always in UTC
+  (#236). Give it as a parameter (`{"REPORT_TIME_ZONE": "America/Santo_Domingo"}`, also in the
+  HTTP API's `params`), with `--time-zone` or with `Renderer::time_zone`: a tz database name, one
+  of Java's three-letter IDs (`PST`, `EST`) or an offset (`GMT-04:00`); an ID ferroreport does
+  not know stops the render. `z`, `zzzz`, `Z` and `X`, and the `long` and `full` time styles,
+  write the zone's name in the report's locale and its offset, daylight saving time included, as
+  Java 21 does: `12:30:45 PM AST`, `hora estándar del Atlántico`, `-0400`, `+05:30`. The names
+  are Java's for every zone and every supported locale. `new Date()`, `new Date(millis)` and
+  milliseconds since 1970 in the rows are written on the zone's clock; dates in the rows are taken
+  as written on that clock, as JasperReports reads them on a machine set to that zone. Subreports,
+  tables and lists inherit the zone. Checked against JasperReports 6.20.6 and 7.1.1 on Java 21
+  for 21 zones (half-hour and 45-minute offsets, southern-hemisphere and 30-minute daylight
+  saving, Europe/Dublin) in 16 locales. UTC stays the default: nothing changes without a zone.
+- A stretching text field (`textAdjust="StretchHeight"`, `isStretchWithOverflow="true"`) with
+  no text to print keeps its designed height, as in JasperReports 6.20.6 and 7.1.1: an empty
+  value, null with `isBlankWhenNull`, and styled or HTML markup with no text in it, such as
+  `<style isBold="true"></style>`, `<b></b>`, `<b> </b>` or a lone `<br/>`. It grew to the
+  height of one line (a 9-point field in 8-point DejaVu Sans became 10 points), pushing the
+  elements floating under it and its band down. A text that is a single line break (`\n` or
+  `\r\n`) now stretches to one line, as in JasperReports, instead of two. Spaces, a tab and null
+  printed as `null` still take a line (#227).
 
 ## 1.6.0
 

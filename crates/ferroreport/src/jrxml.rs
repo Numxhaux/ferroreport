@@ -238,6 +238,20 @@ impl PenProps {
     fn is_set(&self) -> bool {
         self.width.is_some() || self.color.is_some() || self.style.is_some()
     }
+    fn to_json(&self) -> serde_json::Value {
+        serde_json::json!([
+            self.width,
+            self.color.map(|c| format!("#{:02X}{:02X}{:02X}", c.r, c.g, c.b)),
+            self.style.map(|s| format!("{s:?}"))
+        ])
+    }
+    fn from_json(p: &serde_json::Value) -> PenProps {
+        PenProps {
+            width: p.get(0).and_then(serde_json::Value::as_f64).map(|w| w as f32),
+            color: p.get(1).and_then(serde_json::Value::as_str).and_then(parse_color),
+            style: p.get(2).and_then(serde_json::Value::as_str).and_then(line_style),
+        }
+    }
     fn resolve(&self, default_width: f32, default_color: Color) -> Pen {
         Pen {
             width: self.width.unwrap_or(default_width),
@@ -279,8 +293,13 @@ struct StyleProps {
     radius: Option<f32>,
     /// all, top, left, bottom, right
     padding: [Option<f32>; 5],
-    /// box pen, top, left, bottom, right
+    /// box pen, top, left, bottom, right: what every layer sets, side by side (the last layer
+    /// that sets an attribute of a pen wins), as a conditional style consolidates a style
     box_pens: [PenProps; 5],
+    /// The top, left, bottom and right pens as JasperReports resolves them through the layers
+    /// (see [`StyleProps::side_pen`]); `None` for a single layer, whose sides are its
+    /// `box_pens`.
+    box_sides: Option<[PenProps; 4]>,
     graphic_pen: PenProps,
     /// Set only by style properties (`net.sf.jasperreports.style.*`), which take precedence over
     /// the element's own attributes for them.
@@ -388,8 +407,37 @@ impl StyleProps {
             out.padding[i] = self.padding[i].or(base.padding[i]);
             out.box_pens[i] = self.box_pens[i].over(&base.box_pens[i]);
         }
+        out.box_sides = Some(std::array::from_fn(|i| self.side_pen(i).over(&base.style_side_pen(i))));
         out.graphic_pen = self.graphic_pen.over(&base.graphic_pen);
         out
+    }
+
+    /// `self` set into `base` side by side, as one layer: what a conditional style that applies
+    /// does to the style and its parents (`JRFillElementContainer.evaluateConditionalStyle`
+    /// appends them all into one style), and what style properties do to the element's own box.
+    fn flat_over(&self, base: &StyleProps) -> StyleProps {
+        StyleProps { box_sides: None, ..self.over(base) }
+    }
+
+    /// Side `i` (top, left, bottom, right) of the box: JasperReports (6.20.6 and 7.1.1,
+    /// `JRBaseBoxPen` and `StyleResolver.getParentLineWidth`...) takes each of its attributes
+    /// from the side pen of the element, then its box pen, then the same pens of its style, of
+    /// the style's parent, and so on. A pen that sets one attribute leaves the others to what
+    /// comes after.
+    fn side_pen(&self, i: usize) -> PenProps {
+        match &self.box_sides {
+            Some(sides) => sides[i].clone(),
+            None => self.box_pens[i + 1].over(&self.box_pens[0]),
+        }
+    }
+
+    /// [`Self::side_pen`] of a style, as what is under the layer above it: a line without a
+    /// color takes the style's forecolor (a style's box is drawn in its forecolor, which comes
+    /// before the forecolor of the element or the style above).
+    fn style_side_pen(&self, i: usize) -> PenProps {
+        let mut pen = self.side_pen(i);
+        pen.color = pen.color.or(self.forecolor);
+        pen
     }
 
     /// Sets what the style property `net.sf.jasperreports.style.<name>` with `value` sets, as
@@ -539,13 +587,7 @@ impl StyleProps {
     /// the box, the pen of a graphic element, the line spacing and the paragraph settings (as
     /// JSON).
     fn layered_json(&self) -> serde_json::Value {
-        let pen = |p: &PenProps| {
-            serde_json::json!([
-                p.width,
-                p.color.map(|c| format!("#{:02X}{:02X}{:02X}", c.r, c.g, c.b)),
-                p.style.map(|s| format!("{s:?}"))
-            ])
-        };
+        let pen = PenProps::to_json;
         let mut out = serde_json::json!({
             "padding": self.padding,
             "pens": self.box_pens.iter().map(pen).collect::<Vec<_>>(),
@@ -560,13 +602,27 @@ impl StyleProps {
         out
     }
 
+    /// [`Self::layered_json`] of the element's own properties (`self`, style properties
+    /// included) over its style `base`, with the box pens of `self` alone and the sides of the
+    /// style under them: style properties go into the element's own box
+    /// ([`apply_style_properties`]).
+    fn layered_json_over(&self, base: &StyleProps) -> serde_json::Value {
+        let mut out = self.over(base).layered_json();
+        out["pens"] = self.box_pens.iter().map(PenProps::to_json).collect();
+        out["sides"] = (0..4).map(|i| base.style_side_pen(i).to_json()).collect();
+        out
+    }
+
+    /// The sides of the style under the element's own box that [`Self::layered_json_over`]
+    /// wrote (none in what an earlier version wrote: its pens hold the style's too).
+    fn layered_sides(v: &serde_json::Value) -> Option<[PenProps; 4]> {
+        let sides = v.get("sides")?.as_array()?;
+        (sides.len() == 4).then(|| std::array::from_fn(|i| PenProps::from_json(&sides[i])))
+    }
+
     /// The properties [`Self::layered_json`] wrote.
     fn from_layered_json(v: &serde_json::Value) -> StyleProps {
-        let pen = |p: &serde_json::Value| PenProps {
-            width: p.get(0).and_then(serde_json::Value::as_f64).map(|w| w as f32),
-            color: p.get(1).and_then(serde_json::Value::as_str).and_then(parse_color),
-            style: p.get(2).and_then(serde_json::Value::as_str).and_then(line_style),
-        };
+        let pen = PenProps::from_json;
         let mut out = StyleProps::default();
         for i in 0..5 {
             out.padding[i] = v["padding"].get(i).and_then(serde_json::Value::as_f64).map(|p| p as f32);
@@ -739,7 +795,7 @@ impl StyleProps {
 
     fn box_style(&self, forecolor: Color) -> BoxStyle {
         let all = self.padding[0].unwrap_or(0.0);
-        let side = |i: usize| self.box_pens[i].over(&self.box_pens[0]).resolve(0.0, forecolor);
+        let side = |i: usize| self.side_pen(i - 1).resolve(0.0, forecolor);
         BoxStyle {
             padding: Padding {
                 top: self.padding[1].unwrap_or(all),
@@ -841,7 +897,8 @@ pub(crate) fn apply_style_properties(
 ) {
     let v6 = info["v6"].as_bool().unwrap_or(false);
     let p = StyleProps::from_style_properties(values.iter().map(|(n, v)| (n.as_str(), v.as_str())), v6);
-    let under = StyleProps::from_layered_json(&info["layered"][variant]);
+    let layered = &info["layered"][variant];
+    let under = StyleProps::from_layered_json(layered);
     if let Some(m) = p.mode {
         el.mode = m;
     }
@@ -851,11 +908,16 @@ pub(crate) fn apply_style_properties(
     if let Some(c) = p.forecolor {
         el.forecolor = c;
     }
-    let merged = p.over(&under);
+    // The properties' box pens go into the element's own, which comes before its style's.
+    let mut merged = p.flat_over(&under);
+    if let Some(sides) = StyleProps::layered_sides(layered) {
+        merged.box_sides = Some(std::array::from_fn(|i| merged.side_pen(i).over(&sides[i])));
+    }
     let forecolor = el.forecolor;
     // Pens without a color of their own take the forecolor.
     let boxed = (p.forecolor.is_some() || p.sets_box()).then(|| merged.box_style(forecolor));
     let pen = (p.forecolor.is_some() || p.graphic_pen.is_set()).then(|| merged.graphic_pen.resolve(1.0, forecolor));
+    let mut restyled = None;
     match &mut el.kind {
         ElementKind::Text(te) => {
             let font = &mut te.style.font;
@@ -895,15 +957,9 @@ pub(crate) fn apply_style_properties(
             if let Some(b) = boxed {
                 te.boxed = b;
             }
-            // The paragraph settings are found by the text element's fingerprint, which the
-            // changes above may have changed. They are those of the variant as the template
-            // styles it (kept with what the properties set over) under the properties, set
-            // again each time: the element filled before with other values left its own under
-            // the same fingerprint.
-            let par = merged.paragraph();
-            if !par.is_default() || fonts.restyled_paragraph(te) {
-                fonts.restyle_paragraph(te, std::sync::Arc::new(par));
-            }
+            // The paragraph settings are those of the variant as the template styles it (kept
+            // with what the properties set over) under the properties.
+            restyled = Some(merged.paragraph());
         }
         ElementKind::Frame { boxed: b, .. } => {
             if let Some(boxed) = boxed {
@@ -949,6 +1005,9 @@ pub(crate) fn apply_style_properties(
         }
         _ => {}
     }
+    if let Some(par) = restyled {
+        fonts.restyle_paragraph(el, par);
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -978,13 +1037,9 @@ struct Parser {
     xml_themes: Vec<(String, std::result::Result<Vec<u8>, String>)>,
     /// Chart themes already looked up, by name (`None`: drawn without a theme).
     themes: HashMap<String, Option<std::sync::Arc<crate::chart::theme::Theme>>>,
-    /// Paragraph settings of the text elements that have any, by fingerprint (see
-    /// [`crate::paragraph`]).
-    paragraphs: Vec<(u64, crate::paragraph::Paragraph)>,
-    /// Paragraph settings of the conditional-style variants of text elements whose variants
-    /// differ in them, by fingerprint and variant: variants that differ in nothing else have
-    /// one fingerprint, so the filler takes the settings of the variant it picks from here.
-    variant_paragraphs: Vec<(u64, usize, crate::paragraph::Paragraph)>,
+    /// Paragraph settings of the text elements (and conditional-style variants) that have any,
+    /// by [`crate::paragraph::handle`] (see [`crate::model::PARAGRAPH`]).
+    paragraphs: std::collections::BTreeMap<u64, crate::paragraph::Paragraph>,
     /// The application's own classes that parameters, fields and variables are declared with
     /// (simple names): their static fields are taken as enum constants, see [`enum_constants`].
     own_classes: Vec<String>,
@@ -1172,8 +1227,7 @@ impl Parser {
             chart_theme: None,
             xml_themes: Vec::new(),
             themes: HashMap::new(),
-            paragraphs: Vec::new(),
-            variant_paragraphs: Vec::new(),
+            paragraphs: Default::default(),
             own_classes: own_classes(root),
         };
         const RENDER_TYPE: &str = "net.sf.jasperreports.chart.render.type";
@@ -1388,12 +1442,9 @@ impl Parser {
             }
         }
         // Paragraph settings have no place in the model in 1.x: they go in a hidden parameter.
-        if !self.paragraphs.is_empty() || !self.variant_paragraphs.is_empty() {
-            let mut table: serde_json::Map<String, serde_json::Value> =
+        if !self.paragraphs.is_empty() {
+            let table: serde_json::Map<String, serde_json::Value> =
                 self.paragraphs.iter().map(|(key, p)| (format!("{key:016x}"), p.to_json())).collect();
-            for (key, variant, p) in &self.variant_paragraphs {
-                table.insert(format!("{key:016x}/{variant}"), p.to_json());
-            }
             report.parameters.push(Parameter {
                 name: crate::text::PARAGRAPHS.to_string(),
                 class: JavaType::Object,
@@ -2460,7 +2511,7 @@ impl Parser {
             theme: theme.clone(),
             title_position,
         };
-        let element = ChartElement {
+        let mut element = ChartElement {
             dial,
             axes,
             axis_color,
@@ -2529,7 +2580,7 @@ impl Parser {
             value_format,
             boxed,
         };
-        crate::chart::set_settings(&element, settings);
+        crate::chart::set_settings(&mut element, settings);
         Ok(element)
     }
 
@@ -2777,7 +2828,7 @@ impl Parser {
         // the element: fixed ones here, those with an expression when it is filled.
         let v6 = n.name != "element";
         let (fixed, dynamic) = self.style_properties(re, v6, matches!(kind, "staticText" | "textField"));
-        let own = fixed.over(&own);
+        let own = fixed.flat_over(&own);
         let parts = self.styled_parts(n, kind, &own.over(&base))?;
 
         // Conditional styles of the element's style (or of the default style): one variant per
@@ -2792,6 +2843,8 @@ impl Parser {
         let mut variants = Vec::new();
         // What the style property expressions set over, for each variant.
         let mut layered = Vec::new();
+        // The paragraph handles of each variant, when they differ (model::PARAGRAPH).
+        let mut variant_handles = None;
         // The paragraph settings of each variant.
         let mut paragraphs = Vec::new();
         if !conds.is_empty() {
@@ -2800,25 +2853,22 @@ impl Parser {
                 let mut props = base.clone();
                 for (i, (_, cprops)) in conds.iter().enumerate() {
                     if mask & (1 << i) != 0 {
-                        props = cprops.over(&props);
+                        props = cprops.flat_over(&props);
                     }
                 }
-                let props = own.over(&props);
                 if !dynamic.is_empty() {
-                    layered.push(props.layered_json());
+                    layered.push(own.layered_json_over(&props));
                 }
+                let props = own.over(&props);
                 paragraphs.push(props.paragraph());
                 variants.push(self.styled_parts(n, kind, &props)?);
             }
-            if paragraphs.iter().any(|p| *p != paragraphs[0]) {
-                for (mask, (v, p)) in variants.iter().zip(paragraphs).enumerate() {
-                    if let ElementKind::Text(te) = &v.kind {
-                        self.variant_paragraphs.push((crate::paragraph::fingerprint(te), mask, p));
-                    }
-                }
+            if paragraphs.iter().any(|p| *p != paragraphs[0]) && matches!(parts.kind, ElementKind::Text(_)) {
+                let handles: Vec<String> = paragraphs.into_iter().map(|p| self.paragraph_handle(p)).collect();
+                variant_handles = Some(handles.join(","));
             }
         } else if !dynamic.is_empty() {
-            layered.push(own.over(&base).layered_json());
+            layered.push(own.layered_json_over(&base));
             variants.push(parts.clone());
         }
         let mut conditions: Vec<Expr> = conds.into_iter().map(|(e, _)| e).collect();
@@ -2842,6 +2892,18 @@ impl Parser {
             conditions.push(style_properties_expr(v6, layered, dynamic, pdf_field));
         }
         let conditional = (!variants.is_empty()).then(|| Box::new(ConditionalStyles { conditions, variants }));
+        // A text's own paragraph settings, found by the handles in its key (model::PARAGRAPH).
+        let mut key = with_element_group(re.attr("key"), "", re.attr("stretchType") == Some("ElementGroupBottom"));
+        if matches!(parts.kind, ElementKind::Text(_)) {
+            let own = self.paragraph_handle(own.over(&base).paragraph());
+            if !own.is_empty() || variant_handles.is_some() {
+                let handles = match variant_handles {
+                    Some(v) => format!("{own};{v}"),
+                    None => own,
+                };
+                key = with_paragraph_handles(key.as_deref(), Some(&handles));
+            }
+        }
 
         Ok(Element {
             tag: re
@@ -2850,7 +2912,7 @@ impl Parser {
                 .and_then(|p| p.attr("value").map(str::to_string).or_else(|| Some(p.text.clone())))
                 .and_then(|v| Tag::parse(&v)),
             // ElementGroupBottom is ContainerBottom with the group's growth (model::ELEMENT_GROUP).
-            key: with_element_group(re.attr("key"), "", re.attr("stretchType") == Some("ElementGroupBottom")),
+            key,
             x: num("x")?,
             y: num("y")?,
             width: num("width")?,
@@ -2963,6 +3025,17 @@ impl Parser {
     }
 
     /// Builds the style-dependent parts of an element from its resolved properties.
+    /// The handle of paragraph settings `p` in element keys (empty for the default settings),
+    /// kept for the hidden parameter (see [`crate::model::PARAGRAPH`]).
+    fn paragraph_handle(&mut self, p: crate::paragraph::Paragraph) -> String {
+        if p.is_default() {
+            return String::new();
+        }
+        let handle = crate::paragraph::handle(&p);
+        self.paragraphs.entry(handle).or_insert(p);
+        format!("{handle:016x}")
+    }
+
     fn styled_parts(&mut self, n: &Node, kind: &str, props: &StyleProps) -> Result<StyledParts> {
         let forecolor = props.forecolor.unwrap_or(Color::BLACK);
         let is_graphic = matches!(kind, "rectangle" | "ellipse");
@@ -3061,14 +3134,15 @@ impl Parser {
                         self.warnings.push(warning);
                     }
                 }
-                let te = TextElement { content, style, boxed: props.box_style(forecolor), stretch, markup, truncate, field };
-                let paragraph = props.paragraph();
-                if !paragraph.is_default() {
-                    let key = crate::paragraph::fingerprint(&te);
-                    self.paragraphs.retain(|(k, _)| *k != key);
-                    self.paragraphs.push((key, paragraph));
-                }
-                ElementKind::Text(te)
+                ElementKind::Text(TextElement {
+                    content,
+                    style,
+                    boxed: props.box_style(forecolor),
+                    stretch,
+                    markup,
+                    truncate,
+                    field,
+                })
             }
             "line" => ElementKind::Line {
                 direction: if n.attr("direction") == Some("BottomUp") { LineDirection::BottomUp } else { LineDirection::TopDown },
