@@ -265,9 +265,14 @@ fn list_method<'a>(
             if name == "take" { list[..n].to_vec() } else { list[n..].to_vec() }.into_value()
         }
         ("subList", None) => {
-            let (a, b) = (arg(0)?.as_i64().unwrap_or(0), arg(1)?.as_i64().unwrap_or(0));
-            if a < 0 || b < a || b as usize > list.len() {
+            let indices = values()?;
+            let [a, b] = indices.as_slice() else { return Err(fail("subList: expected two indices")) };
+            let (Some(a), Some(b)) = (a.as_i64(), b.as_i64()) else { return Err(fail("subList: expected numeric indices")) };
+            if a < 0 || b > list.len() as i64 {
                 return Err(fail("IndexOutOfBoundsException in subList"));
+            }
+            if a > b {
+                return Err(fail("IllegalArgumentException in subList: fromIndex > toIndex"));
             }
             list[a as usize..b as usize].to_vec().into_value()
         }
